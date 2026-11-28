@@ -1,0 +1,292 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function magicianExists(magicianId) {
+      return exists(/databases/$(database)/documents/magicians/$(magicianId));
+    }
+
+    function isValidMode(mode) {
+      return mode is string && mode.size() <= 32 && mode in ['borrowed_phone', 'magician_only', 'accomplice', 'multi_spectator'];
+    }
+
+    function isValidRevealStyle(style) {
+      return style is string && style.size() <= 32 && style in ['fade', 'typewriter', 'vault', 'golden-burst', 'shutter'];
+    }
+
+    function isValidTrigger(trigger) {
+      return trigger is string && trigger.size() <= 32 && trigger in ['manual', 'on_select', 'on_search', 'delayed_3s', 'gesture_only'];
+    }
+
+    function isValidSessionStatus(status) {
+      return status is string && status.size() <= 20 && status in ['active', 'completed', 'expired'];
+    }
+
+    // Validation Blueprint 1: MagicianProfile
+    function isValidMagicianProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'magicianCode', 'displayName', 'email',
+          'defaultExpiryMinutes', 'stealthBlackout', 'hapticCues',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'magicianCode', 'displayName', 'email',
+          'defaultExpiryMinutes', 'stealthBlackout', 'hapticCues',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.magicianCode is string && data.magicianCode.size() >= 4 && data.magicianCode.size() <= 32 && data.magicianCode.matches('^[A-Z0-9\\-]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.defaultExpiryMinutes is number && data.defaultExpiryMinutes >= 5 && data.defaultExpiryMinutes <= 240
+        && data.stealthBlackout is bool
+        && data.hapticCues is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint 2: PerformancePreset
+    function isValidPreset(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'mode', 'effectId', 'forceEnabled',
+          'forceValue', 'revealStyle', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'mode', 'effectId', 'forceEnabled',
+          'forceValue', 'revealStyle', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidMode(data.mode)
+        && data.effectId is string && data.effectId.size() >= 1 && data.effectId.size() <= 64
+        && data.forceEnabled is bool
+        && data.forceValue is string && data.forceValue.size() <= 300
+        && isValidRevealStyle(data.revealStyle)
+        && data.notes is string && data.notes.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint 3: CustomEffect
+    function isValidCustomEffect(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'predictionText', 'imageUrl',
+          'choices', 'triggerCondition', 'revealAnimation', 'script',
+          'setupInstructions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'predictionText', 'imageUrl',
+          'choices', 'triggerCondition', 'revealAnimation', 'script',
+          'setupInstructions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 50
+        && data.predictionText is string && data.predictionText.size() <= 500
+        && data.imageUrl is string && data.imageUrl.size() <= 150000
+        && data.choices is list && data.choices.size() <= 12
+        && (data.choices.size() == 0 || (data.choices[0] is string && data.choices[0].size() <= 120))
+        && isValidTrigger(data.triggerCondition)
+        && isValidRevealStyle(data.revealAnimation)
+        && data.script is string && data.script.size() <= 2000
+        && data.setupInstructions is string && data.setupInstructions.size() <= 1500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint 4: SessionLog
+    function isValidSessionLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sessionCode', 'mode', 'effectId', 'spectatorCount',
+          'eventsCount', 'lastReveal', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sessionCode', 'mode', 'effectId', 'spectatorCount',
+          'eventsCount', 'lastReveal', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.sessionCode is string && data.sessionCode.size() >= 4 && data.sessionCode.size() <= 32 && data.sessionCode.matches('^[A-Z0-9\\-]+$')
+        && isValidMode(data.mode)
+        && data.effectId is string && data.effectId.size() >= 1 && data.effectId.size() <= 64
+        && data.spectatorCount is number && data.spectatorCount >= 0 && data.spectatorCount <= 500
+        && data.eventsCount is number && data.eventsCount >= 0 && data.eventsCount <= 10000
+        && data.lastReveal is string && data.lastReveal.size() <= 500
+        && isValidSessionStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: /magicians/{magicianId} (PII strictly isolated to owner)
+    match /magicians/{magicianId} {
+      allow get: if isValidId(magicianId) && isOwner(magicianId);
+      allow list: if false;
+
+      allow create: if isValidId(magicianId)
+        && isOwner(magicianId)
+        && isValidMagicianProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(magicianId)
+        && isOwner(magicianId)
+        && isValidMagicianProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().magicianCode == existing().magicianCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Preferences & Profile
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'email', 'defaultExpiryMinutes',
+            'stealthBlackout', 'hapticCues', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      // Subcollection: /magicians/{magicianId}/presets/{presetId}
+      match /presets/{presetId} {
+        allow get: if isValidId(magicianId) && isValidId(presetId) && isOwner(magicianId);
+        allow list: if isOwner(magicianId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(magicianId)
+          && isValidId(presetId)
+          && isOwner(magicianId)
+          && isValidPreset(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && magicianExists(magicianId);
+
+        allow update: if isValidId(magicianId)
+          && isValidId(presetId)
+          && isOwner(magicianId)
+          && isValidPreset(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit Preset
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'mode', 'effectId', 'forceEnabled',
+              'forceValue', 'revealStyle', 'notes', 'updatedAt'
+            ])
+          )
+          && magicianExists(magicianId);
+
+        allow delete: if isValidId(magicianId)
+          && isValidId(presetId)
+          && isOwner(magicianId)
+          && existing().ownerId == request.auth.uid
+          && magicianExists(magicianId);
+      }
+
+      // Subcollection: /magicians/{magicianId}/customEffects/{effectId}
+      match /customEffects/{effectId} {
+        allow get: if isValidId(magicianId) && isValidId(effectId) && isOwner(magicianId);
+        allow list: if isOwner(magicianId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(magicianId)
+          && isValidId(effectId)
+          && isOwner(magicianId)
+          && isValidCustomEffect(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && magicianExists(magicianId);
+
+        allow update: if isValidId(magicianId)
+          && isValidId(effectId)
+          && isOwner(magicianId)
+          && isValidCustomEffect(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit Custom Effect
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'predictionText', 'imageUrl',
+              'choices', 'triggerCondition', 'revealAnimation',
+              'script', 'setupInstructions', 'updatedAt'
+            ])
+          )
+          && magicianExists(magicianId);
+
+        allow delete: if isValidId(magicianId)
+          && isValidId(effectId)
+          && isOwner(magicianId)
+          && existing().ownerId == request.auth.uid
+          && magicianExists(magicianId);
+      }
+
+      // Subcollection: /magicians/{magicianId}/sessionLogs/{logId}
+      match /sessionLogs/{logId} {
+        allow get: if isValidId(magicianId) && isValidId(logId) && isOwner(magicianId);
+        allow list: if isOwner(magicianId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(magicianId)
+          && isValidId(logId)
+          && isOwner(magicianId)
+          && isValidSessionLog(incoming())
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && magicianExists(magicianId);
+
+        allow update: if isValidId(magicianId)
+          && isValidId(logId)
+          && isOwner(magicianId)
+          && isValidSessionLog(incoming())
+          && existing().status == 'active'
+          && incoming().ownerId == existing().ownerId
+          && incoming().sessionCode == existing().sessionCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Sync Active Session Metrics
+            (incoming().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'effectId', 'spectatorCount', 'eventsCount', 'lastReveal', 'updatedAt'
+            ])) ||
+            // Action: Finalize / Complete or Expire Session (Terminal State)
+            (incoming().status in ['completed', 'expired'] && incoming().diff(existing()).affectedKeys().hasOnly([
+              'effectId', 'spectatorCount', 'eventsCount', 'lastReveal', 'status', 'updatedAt'
+            ]))
+          )
+          && magicianExists(magicianId);
+
+        allow delete: if isValidId(magicianId)
+          && isValidId(logId)
+          && isOwner(magicianId)
+          && existing().ownerId == request.auth.uid
+          && magicianExists(magicianId);
+      }
+    }
+  }
+}

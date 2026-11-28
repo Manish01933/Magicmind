@@ -1,0 +1,6 @@
+{
+  "name": "Magic Mind — Professional Mobile Mentalism System",
+  "description": "Spectator-device-based real-time mobile mentalism platform with dedicated Receiver/Transmitter architecture, live search APIs, 15 performance effects, and custom effect creator.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

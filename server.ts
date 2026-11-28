@@ -1,0 +1,661 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { RealtimeMagicEngine } from './src/server/realtimeEngine.ts';
+import { RemoteFlashEngine } from './src/server/remoteFlashEngine.ts';
+import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
+import {
+  searchDictionary,
+  searchImages,
+  searchLocations,
+  searchVideos,
+  searchWeb,
+} from './src/server/searchService.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Lightweight sliding-window rate limiter per IP
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+const rateMap = new Map<string, RateBucket>();
+
+function rateLimit(maxRequests: number, windowMs: number) {
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${req.path}:${ip}`;
+    const now = Date.now();
+    const bucket = rateMap.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      rateMap.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (bucket.count >= maxRequests) {
+      return res.status(429).json({ error: 'Rate limit exceeded. Please pause briefly.' });
+    }
+    bucket.count += 1;
+    return next();
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '512kb' }));
+
+  const engine = new RealtimeMagicEngine();
+  const remoteEngine = new RemoteFlashEngine();
+
+  // Health endpoint
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, timestamp: Date.now() });
+  });
+
+  // Create new performance session (with unique token + collision-free 4-word remote path)
+  app.post('/api/sessions', rateLimit(40, 60_000), (req, res) => {
+    const body = req.body || {};
+    const validModes = ['borrowed_phone', 'magician_only', 'accomplice', 'multi_spectator'];
+    const mode = validModes.includes(body.mode) ? body.mode : 'borrowed_phone';
+    const fourWords = Array.isArray(body.fourWords)
+      ? body.fourWords.map((w: unknown) => String(w || ''))
+      : undefined;
+    const created = engine.createSession({
+      magicianId: typeof body.magicianId === 'string' ? body.magicianId : 'guest-magician',
+      magicianName: typeof body.magicianName === 'string' ? body.magicianName : 'Performer',
+      mode,
+      effectId: typeof body.effectId === 'string' ? body.effectId : 'web-search',
+      expiryMinutes: Number(body.expiryMinutes) || 45,
+      forceEnabled: Boolean(body.forceEnabled),
+      forceValue: typeof body.forceValue === 'string' ? body.forceValue : undefined,
+      revealStyle: typeof body.revealStyle === 'string' ? body.revealStyle : 'golden-burst',
+      shortSlug: typeof body.shortSlug === 'string' ? body.shortSlug : undefined,
+      fourWords,
+      backExitMode: typeof body.backExitMode === 'string' ? body.backExitMode : 'google_replace',
+      burnAfterExit: body.burnAfterExit !== undefined ? Boolean(body.burnAfterExit) : true,
+      customEffectData: body.customEffectData || null,
+      externalPathExists: (p) => {
+        const parts = p.split('/').filter(Boolean);
+        return parts.length === 4 && Boolean(remoteEngine.resolveByPathWords(parts[0], parts[1], parts[2], parts[3]));
+      },
+    });
+    res.status(201).json(created);
+  });
+
+  // Expose real deployment public URL configuration (never hardcoded placeholder or third-party shortener)
+  app.get('/api/config/public-url', (req, res) => {
+    const explicitPublic = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const envAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+
+    let publicBaseUrl = explicitPublic;
+    let source: 'PUBLIC_APP_URL' | 'APP_URL' | 'request_host' = 'PUBLIC_APP_URL';
+
+    if (!publicBaseUrl && envAppUrl && /^https?:\/\//i.test(envAppUrl)) {
+      publicBaseUrl = envAppUrl;
+      source = 'APP_URL';
+    }
+    if (!publicBaseUrl && forwardedHost) {
+      publicBaseUrl = `${proto}://${forwardedHost}`;
+      source = 'request_host';
+    }
+
+    const isPreviewDomain = /ais-dev-.*\.run\.app/i.test(publicBaseUrl) || /localhost|127\.0\.0\.1/i.test(publicBaseUrl);
+    return res.json({
+      publicBaseUrl,
+      source,
+      isPreviewDomain,
+    });
+  });
+
+  // Validate spectator receiver session token (used by GET /r/:token and frontend verification)
+  app.get('/api/r/:token/validate', rateLimit(180, 60_000), (req, res) => {
+    const check = engine.validateReceiverToken(req.params.token);
+    if (!check.valid) {
+      const code = check.status === 'not_found' ? 404 : 410;
+      return res.status(code).json({
+        valid: false,
+        status: check.status,
+        error:
+          check.status === 'expired'
+            ? 'This session link has expired.'
+            : check.status === 'ended'
+            ? 'This performance session has ended.'
+            : 'Invalid or unknown session token.',
+      });
+    }
+    return res.json(check);
+  });
+
+  // Dedicated backend route for GET /r/:token (validates token on server; returns JSON for API clients or forwards valid/rejected SPA to browser)
+  app.get('/r/:token', rateLimit(180, 60_000), (req, res, next) => {
+    const check = engine.validateReceiverToken(req.params.token);
+    const wantsJson =
+      req.headers.accept?.includes('application/json') &&
+      !req.headers.accept?.includes('text/html');
+    if (wantsJson) {
+      if (!check.valid) {
+        return res.status(check.status === 'not_found' ? 404 : 410).json({
+          valid: false,
+          status: check.status,
+          error:
+            check.status === 'expired'
+              ? 'This session link has expired.'
+              : check.status === 'ended'
+              ? 'This performance session has ended.'
+              : 'Invalid or unknown session token.',
+        });
+      }
+      return res.json(check);
+    }
+    if (!check.valid) {
+      res.status(check.status === 'not_found' ? 404 : 410);
+    }
+    return next();
+  });
+
+  // Unified 4-word remote link resolver (maps /:w1/:w2/:w3/:w4 to either Mentalism Receiver or Remote Flash session)
+  app.get('/api/resolve-words/:w1/:w2/:w3/:w4', rateLimit(180, 60_000), (req, res) => {
+    const { w1, w2, w3, w4 } = req.params;
+
+    const mentalism = engine.resolveFourWordPath(w1, w2, w3, w4);
+    if (mentalism.valid) {
+      return res.json({
+        valid: true,
+        kind: 'mentalism',
+        sessionCode: mentalism.sessionCode,
+        fourWordPath: mentalism.fourWordPath,
+        status: mentalism.status,
+        expiresAt: mentalism.expiresAt,
+      });
+    }
+    if (mentalism.status === 'expired' || mentalism.status === 'ended') {
+      return res.status(410).json({
+        valid: false,
+        kind: 'mentalism',
+        status: mentalism.status,
+        error:
+          mentalism.status === 'expired'
+            ? 'This session link has expired.'
+            : 'This performance session has ended.',
+      });
+    }
+
+    const flashView = remoteEngine.resolveByPathWords(w1, w2, w3, w4);
+    if (flashView) {
+      if (flashView.status !== 'active') {
+        return res.status(410).json({
+          valid: false,
+          kind: 'remote_flash',
+          status: flashView.status,
+          error: 'This remote flash session has expired or ended.',
+        });
+      }
+      return res.json({
+        valid: true,
+        kind: 'remote_flash',
+        sessionId: flashView.sessionId,
+        pathString: flashView.pathString,
+        status: flashView.status,
+        expiresAt: flashView.expiresAt,
+      });
+    }
+
+    return res.status(404).json({
+      valid: false,
+      status: 'not_found',
+      error: 'No active session matches this 4-word link.',
+    });
+  });
+
+  // Update custom 4-word path for an active mentalism session (collision-checked & secret-verified)
+  app.post('/api/sessions/:code/four-words', rateLimit(60, 60_000), (req, res) => {
+    const code = req.params.code;
+    const secret = String(req.headers['x-control-secret'] || '');
+    if (!secret || !engine.verifyControlSecret(code, secret)) {
+      return res.status(403).json({ error: 'Unauthorized session token.' });
+    }
+    const rawWords = Array.isArray(req.body?.fourWords)
+      ? req.body.fourWords.map((w: unknown) => String(w || ''))
+      : undefined;
+    const result = engine.updateFourWords(code, rawWords, (p) => {
+      const parts = p.split('/').filter(Boolean);
+      return parts.length === 4 && Boolean(remoteEngine.resolveByPathWords(parts[0], parts[1], parts[2], parts[3]));
+    });
+    if (!result.ok) {
+      return res.status(409).json({ error: result.error || 'Unable to update 4-word path.' });
+    }
+    return res.json({ state: result.state });
+  });
+
+  // Resolve single permanent Master Remote URL (/s) to magician's active live session
+  app.get('/api/master', rateLimit(120, 60_000), (_req, res) => {
+    const resolved = engine.resolveMasterChannel();
+    return res.json(resolved);
+  });
+
+  // Resolve short memorable Chrome URL (/go/:slug) to active session (or clean redirect to Google)
+  app.get('/api/go/:slug', rateLimit(120, 60_000), (req, res) => {
+    const resolved = engine.resolveShortSlug(req.params.slug);
+    return res.json(resolved);
+  });
+
+  // Public session lookup (safe subset only)
+  app.get('/api/sessions/:code', rateLimit(120, 60_000), (req, res) => {
+    const meta = engine.getPublicSessionMeta(req.params.code);
+    if (!meta) {
+      return res.status(404).json({ error: 'Session not found or expired.' });
+    }
+    return res.json(meta);
+  });
+
+  // HTTP control endpoint fallback (authenticated via session control secret or accomplice key)
+  app.post('/api/sessions/:code/control', rateLimit(120, 60_000), (req, res) => {
+    const code = req.params.code;
+    const controlSecret = String(req.headers['x-control-secret'] || '');
+    const accompliceKey = String(req.headers['x-accomplice-key'] || '');
+
+    let actor: 'magician' | 'accomplice' | null = null;
+    if (controlSecret && engine.verifyControlSecret(code, controlSecret)) {
+      actor = 'magician';
+    } else if (accompliceKey && engine.verifyAccompliceKey(code, accompliceKey)) {
+      actor = 'accomplice';
+    }
+
+    if (!actor) {
+      return res.status(403).json({ error: 'Unauthorized session control token.' });
+    }
+
+    const command = String(req.body?.command || '');
+    const payload = (req.body?.payload && typeof req.body.payload === 'object') ? req.body.payload : {};
+    const updated = engine.handleControllerCommand(code, actor, command, payload);
+    if (!updated) {
+      return res.status(404).json({ error: 'Session not found.' });
+    }
+    return res.json({ state: updated });
+  });
+
+  // Genuine Search APIs (Web, Images, Videos, Locations, Dictionary)
+  app.get('/api/search', rateLimit(60, 60_000), async (req, res) => {
+    const type = String(req.query.type || 'web');
+    const q = String(req.query.q || '').trim();
+    if (!q) {
+      return res.status(400).json({ error: 'Search query parameter "q" is required.' });
+    }
+
+    try {
+      if (type === 'web') {
+        const data = await searchWeb(q);
+        return res.json({ type, query: q, ...data });
+      }
+      if (type === 'images') {
+        const results = await searchImages(q);
+        return res.json({ type, query: q, results });
+      }
+      if (type === 'videos') {
+        const results = await searchVideos(q);
+        return res.json({ type, query: q, results });
+      }
+      if (type === 'locations') {
+        const results = await searchLocations(q);
+        return res.json({ type, query: q, results });
+      }
+      if (type === 'dictionary') {
+        const result = await searchDictionary(q);
+        return res.json({ type, query: q, result });
+      }
+      return res.status(400).json({ error: 'Unsupported search type.' });
+    } catch (err) {
+      console.error('Search endpoint error:', err);
+      return res.status(500).json({ error: 'Search service temporarily unavailable.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // ADVANCED REMOTE MAGIC & FLASH CONTROL MODULE APIs (Isolated & Additive)
+  // ---------------------------------------------------------------------------
+  app.post('/api/remote-sessions', rateLimit(40, 60_000), (req, res) => {
+    const body = req.body || {};
+    const pathWords = Array.isArray(body.pathWords)
+      ? body.pathWords.map((w: unknown) => String(w || ''))
+      : undefined;
+    const created = remoteEngine.createSession({
+      mode: typeof body.mode === 'string' ? (body.mode as 'qr_remote') : 'qr_remote',
+      expiryMinutes: Number(body.expiryMinutes) || 45,
+      pathWords,
+    });
+    return res.status(201).json(created);
+  });
+
+  app.get('/api/remote-sessions/by-path/:w1/:w2/:w3/:w4', rateLimit(120, 60_000), (req, res) => {
+    const { w1, w2, w3, w4 } = req.params;
+    const view = remoteEngine.resolveByPathWords(w1, w2, w3, w4);
+    if (!view) {
+      return res.status(404).json({ error: 'Remote flash session not found or expired.' });
+    }
+    return res.json(view);
+  });
+
+  app.get('/api/remote-sessions/:id', rateLimit(120, 60_000), (req, res) => {
+    const view = remoteEngine.getPublicMeta(req.params.id);
+    if (!view) {
+      return res.status(404).json({ error: 'Remote flash session not found.' });
+    }
+    return res.json(view);
+  });
+
+  app.post('/api/remote-sessions/:id/command', rateLimit(180, 60_000), (req, res) => {
+    const id = req.params.id;
+    const secret = String(req.headers['x-control-secret'] || '');
+    if (!secret || !remoteEngine.verifyControlSecret(id, secret)) {
+      return res.status(403).json({ error: 'Unauthorized remote session token.' });
+    }
+    const command = String(req.body?.command || '');
+    const payload =
+      req.body?.payload && typeof req.body.payload === 'object'
+        ? (req.body.payload as Record<string, unknown>)
+        : {};
+    const updated = remoteEngine.handleControllerCommand(id, command, payload);
+    if (!updated) {
+      return res.status(404).json({ error: 'Remote flash session not found.' });
+    }
+    return res.json({ state: updated });
+  });
+
+  // Create HTTP server and attach WebSocket Receiver/Transmitter hub on /ws
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  interface SocketMeta {
+    role?: 'magician' | 'accomplice' | 'spectator';
+    sessionCode?: string;
+    spectatorId?: string;
+    remoteRole?: 'magician' | 'spectator';
+    remoteSessionId?: string;
+    remoteDeviceId?: string;
+    msgCount: number;
+    windowStart: number;
+    isAlive: boolean;
+  }
+
+  const socketMetaMap = new WeakMap<WebSocket, SocketMeta>();
+
+  wss.on('connection', (ws) => {
+    const meta: SocketMeta = {
+      msgCount: 0,
+      windowStart: Date.now(),
+      isAlive: true,
+    };
+    socketMetaMap.set(ws, meta);
+
+    ws.on('pong', () => {
+      meta.isAlive = true;
+    });
+
+    ws.on('message', (raw) => {
+      // Per-socket message rate guard (allow rapid drawing strokes: 180 msgs / 10s)
+      const now = Date.now();
+      if (now - meta.windowStart > 10_000) {
+        meta.windowStart = now;
+        meta.msgCount = 0;
+      }
+      meta.msgCount += 1;
+      if (meta.msgCount > 240) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Rate limit exceeded' }));
+        return;
+      }
+
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      const type = String(msg.type || '');
+      if (type === 'ping') {
+        ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+        return;
+      }
+
+      if (type === 'join') {
+        const role = String(msg.role || '');
+        const sessionCode = String(msg.sessionCode || '').toUpperCase().trim();
+        if (!sessionCode) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Missing session code.' }));
+          return;
+        }
+
+        if (role === 'magician') {
+          const ok = engine.registerMagicianSocket(sessionCode, String(msg.controlSecret || ''), ws);
+          if (!ok) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Invalid magician control credentials or session expired.' }));
+            return;
+          }
+          meta.role = 'magician';
+          meta.sessionCode = sessionCode;
+          return;
+        }
+
+        if (role === 'accomplice') {
+          const ok = engine.registerAccompliceSocket(sessionCode, String(msg.accompliceKey || ''), ws);
+          if (!ok) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Invalid accomplice access key.' }));
+            return;
+          }
+          meta.role = 'accomplice';
+          meta.sessionCode = sessionCode;
+          return;
+        }
+
+        if (role === 'spectator') {
+          const joined = engine.registerSpectatorSocket(
+            sessionCode,
+            ws,
+            typeof msg.spectatorId === 'string' ? msg.spectatorId : undefined,
+            typeof msg.label === 'string' ? msg.label : undefined
+          );
+          if (!joined) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Session not found.' }));
+            return;
+          }
+          meta.role = 'spectator';
+          meta.sessionCode = sessionCode;
+          meta.spectatorId = joined.spectatorId;
+          return;
+        }
+        return;
+      }
+
+      // Remote Magic & Flash Control WebSocket namespace (strictly isolated from mentalism channels)
+      if (type === 'remote:join') {
+        const rRole = String(msg.role || '');
+        const remoteSessionId = String(msg.sessionId || '').toUpperCase().trim();
+        if (!remoteSessionId) {
+          ws.send(JSON.stringify({ type: 'remote:error', message: 'Missing remote session ID.' }));
+          return;
+        }
+        if (rRole === 'magician') {
+          const ok = remoteEngine.registerMagicianSocket(
+            remoteSessionId,
+            String(msg.controlSecret || ''),
+            ws
+          );
+          if (!ok) {
+            ws.send(JSON.stringify({ type: 'remote:error', message: 'Invalid remote session token or expired.' }));
+            return;
+          }
+          meta.remoteRole = 'magician';
+          meta.remoteSessionId = remoteSessionId;
+          return;
+        }
+        if (rRole === 'spectator') {
+          const capRaw = String(msg.torchCapability || 'unsupported');
+          const cap: FlashlightHardwareCapability =
+            capRaw === 'native_android' || capRaw === 'browser_torch' ? capRaw : 'unsupported';
+          const joined = remoteEngine.registerSpectatorSocket(
+            remoteSessionId,
+            ws,
+            typeof msg.deviceId === 'string' ? msg.deviceId : undefined,
+            typeof msg.label === 'string' ? msg.label : undefined,
+            cap
+          );
+          if (!joined) {
+            ws.send(JSON.stringify({ type: 'remote:error', message: 'Remote session not found.' }));
+            return;
+          }
+          meta.remoteRole = 'spectator';
+          meta.remoteSessionId = remoteSessionId;
+          meta.remoteDeviceId = joined.deviceId;
+          return;
+        }
+        return;
+      }
+
+      if (type === 'remote:command' && meta.remoteRole === 'magician' && meta.remoteSessionId) {
+        const command = String(msg.command || '');
+        const payload =
+          msg.payload && typeof msg.payload === 'object'
+            ? (msg.payload as Record<string, unknown>)
+            : {};
+        remoteEngine.handleControllerCommand(meta.remoteSessionId, command, payload);
+        return;
+      }
+
+      if (
+        type === 'remote:device_status' &&
+        meta.remoteRole === 'spectator' &&
+        meta.remoteSessionId &&
+        meta.remoteDeviceId
+      ) {
+        const payload =
+          msg.payload && typeof msg.payload === 'object'
+            ? (msg.payload as Record<string, unknown>)
+            : {};
+        remoteEngine.updateDeviceStatus(meta.remoteSessionId, meta.remoteDeviceId, {
+          torchCapability:
+            payload.torchCapability === 'native_android' ||
+            payload.torchCapability === 'browser_torch' ||
+            payload.torchCapability === 'unsupported'
+              ? (payload.torchCapability as FlashlightHardwareCapability)
+              : undefined,
+          flashlightState:
+            payload.flashlightState === 'on' ||
+            payload.flashlightState === 'off' ||
+            payload.flashlightState === 'flashing' ||
+            payload.flashlightState === 'unsupported'
+              ? (payload.flashlightState as FlashlightLiveState)
+              : undefined,
+          screenState:
+            payload.screenState === 'black' ||
+            payload.screenState === 'flashing' ||
+            payload.screenState === 'reveal' ||
+            payload.screenState === 'standby'
+              ? payload.screenState
+              : undefined,
+          reducedFlashSafeMode:
+            typeof payload.reducedFlashSafeMode === 'boolean'
+              ? payload.reducedFlashSafeMode
+              : undefined,
+          label: typeof payload.label === 'string' ? payload.label : undefined,
+        });
+        return;
+      }
+
+      if (
+        type === 'remote:spectator_touch' &&
+        meta.remoteRole === 'spectator' &&
+        meta.remoteSessionId &&
+        meta.remoteDeviceId
+      ) {
+        const act = typeof msg.action === 'string' ? (msg.action as RemoteActionType) : undefined;
+        remoteEngine.handleSpectatorTouch(meta.remoteSessionId, meta.remoteDeviceId, act);
+        return;
+      }
+
+      if (!meta.sessionCode || !meta.role) return;
+
+      if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
+        const command = String(msg.command || '');
+        const payload = (msg.payload && typeof msg.payload === 'object')
+          ? (msg.payload as Record<string, unknown>)
+          : {};
+        engine.handleControllerCommand(meta.sessionCode, meta.role, command, payload);
+        return;
+      }
+
+      if (type === 'spectator:action' && meta.role === 'spectator' && meta.spectatorId) {
+        const action = String(msg.action || '');
+        const payload = (msg.payload && typeof msg.payload === 'object')
+          ? (msg.payload as Record<string, unknown>)
+          : {};
+        engine.handleSpectatorInteraction(meta.sessionCode, meta.spectatorId, action, payload);
+      }
+    });
+
+    ws.on('close', () => {
+      if (meta.sessionCode && meta.role) {
+        engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
+      }
+      if (meta.remoteSessionId && meta.remoteRole) {
+        remoteEngine.unregisterSocket(meta.remoteSessionId, meta.remoteRole, ws, meta.remoteDeviceId);
+      }
+    });
+  });
+
+  // WebSocket liveness heartbeat
+  const heartbeat = setInterval(() => {
+    wss.clients.forEach((client) => {
+      const meta = socketMetaMap.get(client);
+      if (!meta) return;
+      if (!meta.isAlive) {
+        client.terminate();
+        return;
+      }
+      meta.isAlive = false;
+      client.ping();
+    });
+  }, 30_000);
+
+  wss.on('close', () => {
+    clearInterval(heartbeat);
+    engine.dispose();
+    remoteEngine.dispose();
+  });
+
+  // Frontend Vite middleware (dev) or static dist bundle (prod)
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Magic Mind real-time server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Magic Mind server:', err);
+  process.exit(1);
+});

@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "MagicianProfile": {
+      "title": "MagicianProfile",
+      "description": "Private authenticated magician account profile and personal performance preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID of the magician."
+        },
+        "magicianCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Unique human-readable Magician ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Performer display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Private magician email address (PII)."
+        },
+        "defaultExpiryMinutes": {
+          "type": "number",
+          "description": "Default receiver session expiry duration in minutes."
+        },
+        "stealthBlackout": {
+          "type": "boolean",
+          "description": "Whether transmitter defaults to blackout stealth screen."
+        },
+        "hapticCues": {
+          "type": "boolean",
+          "description": "Whether vibration/notification cues are enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "uid",
+        "magicianCode",
+        "displayName",
+        "email",
+        "defaultExpiryMinutes",
+        "stealthBlackout",
+        "hapticCues",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PerformancePreset": {
+      "title": "PerformancePreset",
+      "description": "Saved performance preset binding mode, effect, force settings, and script notes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["borrowed_phone", "magician_only", "accomplice", "multi_spectator"]
+        },
+        "effectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "forceEnabled": {
+          "type": "boolean"
+        },
+        "forceValue": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "revealStyle": {
+          "type": "string",
+          "enum": ["fade", "typewriter", "vault", "golden-burst", "shutter"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "mode",
+        "effectId",
+        "forceEnabled",
+        "forceValue",
+        "revealStyle",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomEffect": {
+      "title": "CustomEffect",
+      "description": "User-authored custom mentalism effect created in Custom Magic Creator.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "predictionText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "choices": {
+          "type": "array",
+          "description": "Up to 12 audience choice labels."
+        },
+        "triggerCondition": {
+          "type": "string",
+          "enum": ["manual", "on_select", "on_search", "delayed_3s", "gesture_only"]
+        },
+        "revealAnimation": {
+          "type": "string",
+          "enum": ["fade", "typewriter", "vault", "golden-burst", "shutter"]
+        },
+        "script": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "setupInstructions": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "predictionText",
+        "imageUrl",
+        "choices",
+        "triggerCondition",
+        "revealAnimation",
+        "script",
+        "setupInstructions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SessionLog": {
+      "title": "SessionLog",
+      "description": "Historical performance session audit record owned by a magician.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["borrowed_phone", "magician_only", "accomplice", "multi_spectator"]
+        },
+        "effectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "spectatorCount": {
+          "type": "number"
+        },
+        "eventsCount": {
+          "type": "number"
+        },
+        "lastReveal": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "expired"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "sessionCode",
+        "mode",
+        "effectId",
+        "spectatorCount",
+        "eventsCount",
+        "lastReveal",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/magicians/{magicianId}": {
+      "schema": {
+        "$ref": "#/entities/MagicianProfile"
+      },
+      "description": "Private magician account profile containing PII (email) and performer preferences."
+    },
+    "/magicians/{magicianId}/presets/{presetId}": {
+      "schema": {
+        "$ref": "#/entities/PerformancePreset"
+      },
+      "description": "Saved performance presets belonging to a specific magician."
+    },
+    "/magicians/{magicianId}/customEffects/{effectId}": {
+      "schema": {
+        "$ref": "#/entities/CustomEffect"
+      },
+      "description": "Custom effects created by a specific magician."
+    },
+    "/magicians/{magicianId}/sessionLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/SessionLog"
+      },
+      "description": "Performance session summaries and logs belonging to a specific magician."
+    }
+  }
+}
