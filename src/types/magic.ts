@@ -178,6 +178,37 @@ export interface SessionEvent {
 
 export type BackExitMode = 'google_replace' | 'history_back' | 'stay';
 
+export type SyncRevealMode = 'standby' | 'google_images' | 'amazon_product' | 'wikipedia' | 'number';
+
+export interface SyncRevealPayload {
+  mode: SyncRevealMode;
+  query: string;
+  updatedAt: number;
+  images?: SearchImageResult[];
+  wikipedia?: {
+    title: string;
+    description?: string;
+    extract: string;
+    thumbnailUrl?: string;
+    url: string;
+  };
+  amazon?: {
+    query: string;
+    title: string;
+    imageUrl?: string;
+    priceText: string;
+    rating: string;
+    reviewsCount: string;
+    deliveryText: string;
+    amazonUrl: string;
+  };
+  numberData?: {
+    value: string;
+    digitsCount: number;
+    note?: string;
+  };
+}
+
 export interface PublicCustomEffectPayload {
   id: string;
   title: string;
@@ -210,6 +241,7 @@ export interface ActiveSessionState {
   revealActive: boolean;
   revealPayload: string;
   revealImageUrl?: string;
+  syncReveal?: SyncRevealPayload | null;
   confirmed: boolean;
   accompliceCue?: string;
   oneAheadStep: number;
@@ -245,6 +277,7 @@ export interface SpectatorSessionView {
   revealActive: boolean;
   revealPayload: string;
   revealImageUrl?: string;
+  syncReveal?: SyncRevealPayload | null;
   confirmed: boolean;
   oneAheadStep: number;
   oneAheadPrompts: string[];

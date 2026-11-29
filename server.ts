@@ -8,12 +8,15 @@ import { RealtimeMagicEngine } from './src/server/realtimeEngine.ts';
 import { RemoteFlashEngine } from './src/server/remoteFlashEngine.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
+  lookupAmazonProduct,
+  lookupWikipediaArticle,
   searchDictionary,
   searchImages,
   searchLocations,
   searchVideos,
   searchWeb,
 } from './src/server/searchService.ts';
+import type { SyncRevealMode, SyncRevealPayload } from './src/types/magic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -324,6 +327,56 @@ async function startServer() {
     } catch (err) {
       console.error('Search endpoint error:', err);
       return res.status(500).json({ error: 'Search service temporarily unavailable.' });
+    }
+  });
+
+  // SyncReveal Live Lookup + Instant WebSocket Push to Spectator's Face-Down Phone
+  app.post('/api/sessions/:code/sync-reveal', rateLimit(90, 60_000), async (req, res) => {
+    const code = req.params.code;
+    const controlSecret = String(req.headers['x-control-secret'] || '');
+    if (!controlSecret || !engine.verifyControlSecret(code, controlSecret)) {
+      return res.status(403).json({ error: 'Unauthorized session token.' });
+    }
+
+    const modeRaw = String(req.body?.mode || 'google_images');
+    const validModes: SyncRevealMode[] = ['standby', 'google_images', 'amazon_product', 'wikipedia', 'number'];
+    const mode: SyncRevealMode = validModes.includes(modeRaw as SyncRevealMode)
+      ? (modeRaw as SyncRevealMode)
+      : 'google_images';
+    const query = String(req.body?.query || '').trim().slice(0, 200);
+
+    if (mode === 'standby' || !query) {
+      const updated = engine.handleControllerCommand(code, 'magician', 'sync_standby', {});
+      return res.json({ state: updated });
+    }
+
+    try {
+      const payload: SyncRevealPayload = {
+        mode,
+        query,
+        updatedAt: Date.now(),
+      };
+
+      if (mode === 'google_images') {
+        payload.images = await searchImages(query);
+      } else if (mode === 'wikipedia') {
+        payload.wikipedia = await lookupWikipediaArticle(query);
+      } else if (mode === 'amazon_product') {
+        payload.amazon = await lookupAmazonProduct(query);
+      } else if (mode === 'number') {
+        const digitsOnly = query.replace(/[^0-9.\-]/g, '');
+        payload.numberData = {
+          value: query,
+          digitsCount: digitsOnly.length || query.length,
+          note: String(req.body?.note || '').trim().slice(0, 120) || undefined,
+        };
+      }
+
+      const updated = engine.handleControllerCommand(code, 'magician', 'sync_push', { syncReveal: payload });
+      return res.json({ state: updated, syncReveal: payload });
+    } catch (err) {
+      console.error('SyncReveal push error:', err);
+      return res.status(500).json({ error: 'Could not push SyncReveal prediction.' });
     }
   });
 

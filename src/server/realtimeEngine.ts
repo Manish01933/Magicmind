@@ -11,6 +11,7 @@ import type {
   SessionEvent,
   SpectatorSeat,
   SpectatorSessionView,
+  SyncRevealPayload,
 } from '../types/magic.ts';
 
 interface InternalSession {
@@ -177,6 +178,7 @@ export class RealtimeMagicEngine {
       revealActive: false,
       revealPayload: '',
       revealImageUrl: undefined,
+      syncReveal: null,
       confirmed: false,
       accompliceCue: '',
       oneAheadStep: 0,
@@ -843,11 +845,44 @@ export class RealtimeMagicEngine {
         break;
       }
 
+      case 'sync_push': {
+        const sr = payload.syncReveal as SyncRevealPayload | undefined;
+        if (sr && typeof sr.mode === 'string') {
+          state.syncReveal = sr;
+          state.activeEffectId = 'sync-reveal';
+          state.revealActive = false;
+          this.pushEvent(session, {
+            source: actor,
+            type: 'cue_sent',
+            summary: `SyncReveal pushed (${sr.mode}): "${sr.query}"`,
+            payload: { mode: sr.mode, query: sr.query },
+          });
+        }
+        break;
+      }
+
+      case 'sync_standby': {
+        state.activeEffectId = 'sync-reveal';
+        state.revealActive = false;
+        state.syncReveal = {
+          mode: 'standby',
+          query: '',
+          updatedAt: Date.now(),
+        };
+        this.pushEvent(session, {
+          source: actor,
+          type: 'effect_changed',
+          summary: 'SyncReveal standby active on spectator phone (Google Search ready)',
+        });
+        break;
+      }
+
       case 'reset_session': {
         state.revealActive = false;
         state.confirmed = false;
         state.revealPayload = '';
         state.accompliceCue = '';
+        state.syncReveal = state.activeEffectId === 'sync-reveal' ? { mode: 'standby', query: '', updatedAt: Date.now() } : null;
         state.slugBurned = false;
         state.oneAheadStep = 0;
         state.oneAheadAnswers = [];
@@ -935,6 +970,7 @@ export class RealtimeMagicEngine {
       revealActive: showReveal,
       revealPayload: showReveal ? state.revealPayload : '',
       revealImageUrl: showReveal ? state.revealImageUrl : undefined,
+      syncReveal: state.syncReveal || null,
       confirmed: state.confirmed,
       oneAheadStep: state.oneAheadStep,
       oneAheadPrompts: state.oneAheadPrompts,

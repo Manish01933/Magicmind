@@ -10,7 +10,10 @@ import {
   Clock,
   Copy,
   Eye,
+  FileText,
   Globe,
+  Hash,
+  Image as ImageIcon,
   Layers,
   Link2,
   LogOut,
@@ -21,6 +24,7 @@ import {
   RotateCcw,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   Sliders,
   Smartphone,
   Sparkles,
@@ -53,6 +57,7 @@ import type {
   PublicCustomEffectPayload,
   RevealAnimationStyle,
   SessionLogRecord,
+  SyncRevealMode,
 } from '../types/magic.ts';
 import { CustomMagicCreator } from './CustomMagicCreator.tsx';
 import { DrawingCanvasMirror } from './DrawingCanvasMirror.tsx';
@@ -61,10 +66,11 @@ import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { QRCodeBox } from './QRCodeBox.tsx';
 import { RemoteFlashPanel } from './RemoteFlashPanel.tsx';
 import { SpectatorReceiver } from './SpectatorReceiver.tsx';
+import { SyncRevealNotesApp } from './SyncRevealNotesApp.tsx';
 import { TransmitterPad } from './TransmitterPad.tsx';
 import { UserManualModal } from './UserManualModal.tsx';
 
-type NavTab = 'control' | 'remote' | 'effects' | 'transmitter' | 'presets' | 'creator';
+type NavTab = 'control' | 'syncreveal' | 'remote' | 'effects' | 'transmitter' | 'presets' | 'creator';
 
 interface MagicianDashboardProps {
   userUid: string | null;
@@ -150,6 +156,12 @@ export function MagicianDashboard({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewSeats, setPreviewSeats] = useState<string[]>(['Spectator A']);
   const [soloSpectatorFull, setSoloSpectatorFull] = useState(false);
+
+  // SyncReveal — Disguised Notes App & Face-Down Spectator Prediction
+  const [syncRevealMode, setSyncRevealMode] = useState<Exclude<SyncRevealMode, 'standby'>>('google_images');
+  const [syncManualQuery, setSyncManualQuery] = useState('');
+  const [syncPushing, setSyncPushing] = useState(false);
+  const [notesAppOpen, setNotesAppOpen] = useState(false);
 
   // Secret control local inputs
   const [forceInput, setForceInput] = useState('');
@@ -577,9 +589,57 @@ export function MagicianDashboard({
     }
   };
 
+  const handleSyncRevealPush = async (
+    mode: Exclude<SyncRevealMode, 'standby'> | 'standby',
+    query: string
+  ) => {
+    if (!sessionCode || !controlSecret) return;
+    setSyncPushing(true);
+    try {
+      await fetch(`/api/sessions/${encodeURIComponent(sessionCode)}/sync-reveal`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Control-Secret': controlSecret,
+        },
+        body: JSON.stringify({ mode, query }),
+      });
+    } finally {
+      setSyncPushing(false);
+    }
+  };
+
+  const handleLaunchSyncRevealNotes = async (modeOverride?: Exclude<SyncRevealMode, 'standby'>) => {
+    const targetMode = modeOverride || syncRevealMode;
+    setSyncRevealMode(targetMode);
+    if (!sessionCode || sessionState?.status !== 'active') {
+      await handleGenerateSession({ effectId: 'sync-reveal' });
+    } else {
+      await sendCommand('sync_standby', {});
+    }
+    setNotesAppOpen(true);
+  };
+
   const latestActiveSeat = sessionState?.spectators.slice().reverse().find((s) => s.latestInput);
   const latestDrawingSeat = sessionState?.spectators.find((s) => s.drawingStrokes.length > 0);
   const connectedSpectators = sessionState?.spectators.filter((s) => s.connected).length ?? 0;
+
+  // SyncReveal Full-Screen Disguised Notes App on Magician's Phone
+  if (notesAppOpen && sessionCode && controlSecret) {
+    return (
+      <SyncRevealNotesApp
+        sessionCode={sessionCode}
+        controlSecret={controlSecret}
+        initialMode={syncRevealMode}
+        connectedSpectators={connectedSpectators}
+        onExit={() => setNotesAppOpen(false)}
+        onPushed={(m, q) => {
+          setSyncRevealMode(m);
+          setSyncManualQuery(q);
+        }}
+      />
+    );
+  }
 
   // Mode 2: Full-screen Solo Spectator Hand-Off Overlay
   if (soloSpectatorFull && sessionCode) {
@@ -616,6 +676,7 @@ export function MagicianDashboard({
           {(
             [
               ['control', 'Control Room'],
+              ['syncreveal', 'SyncReveal'],
               ['remote', 'Remote & Flash'],
               ['effects', '15 Effects'],
               ['transmitter', 'Transmitter'],
@@ -909,8 +970,31 @@ export function MagicianDashboard({
                   </div>
                 </div>
 
-                {/* Quick Jump: Popular Effects */}
+                {/* Quick Jump: SyncReveal & Popular Effects */}
                 <div className="lg:col-span-5 bg-[#0C111E] border border-slate-800/80 rounded-2xl p-6 flex flex-col justify-between space-y-4">
+                  <div className="p-4 rounded-xl bg-[#070B14] border border-amber-400/35 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5" />
+                        SyncReveal — Face-Down Phone + Notes App
+                      </p>
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      Audience keeps their phone face-down on Google, types &amp; deletes any thought in your Notes App, and finds it open on Google Images, Amazon, Wikipedia, or Number.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={creatingSession}
+                      onClick={() => {
+                        void handleGenerateSession({ effectId: 'sync-reveal' });
+                        setActiveTab('syncreveal');
+                      }}
+                      className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-lg transition-colors"
+                    >
+                      Launch SyncReveal Session
+                    </button>
+                  </div>
+
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-slate-100">Quick-Launch Signature Effects</h2>
                     <button
@@ -922,7 +1006,7 @@ export function MagicianDashboard({
                     </button>
                   </div>
                   <div className="space-y-2">
-                    {EFFECT_LIBRARY.slice(0, 6).map((ef) => (
+                    {EFFECT_LIBRARY.slice(0, 5).map((ef) => (
                       <button
                         key={ef.id}
                         type="button"
@@ -2025,15 +2109,241 @@ export function MagicianDashboard({
             onLoadLive={handleLoadCustomLive}
           />
         )}
+        {/* TAB: SYNCREVEAL — LIVE SEARCH & NOTES PREDICTION */}
+        {activeTab === 'syncreveal' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 bg-[#0C111E] border border-amber-400/30 rounded-2xl p-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-2xl text-amber-200">
+                    SyncReveal — Live Search Prediction
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Spectator keeps their phone face-down on Google. They type &amp; delete any thought in your disguised Notes App and find it already open on their phone.
+                  </p>
+                </div>
+                {connectedSpectators > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/35 text-xs font-semibold text-emerald-300">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    LIVE CONNECTED · {connectedSpectators}
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-md bg-slate-800/80 border border-slate-700 text-xs text-slate-400">
+                    0 Spectator Connected
+                  </span>
+                )}
+              </div>
+
+              {/* 4 SyncReveal Routines */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(
+                  [
+                    [
+                      'google_images',
+                      'Google Image Prediction',
+                      'Celebrity, animal, or object opens as live Google Images.',
+                      ImageIcon,
+                    ],
+                    [
+                      'amazon_product',
+                      'Amazon Product Prediction',
+                      'Any product opens as an authentic Amazon shopping listing.',
+                      ShoppingBag,
+                    ],
+                    [
+                      'wikipedia',
+                      'Wikipedia Prediction',
+                      'Any person, place, or topic opens as a real Wikipedia article.',
+                      BookOpen,
+                    ],
+                    [
+                      'number',
+                      'Number Prediction',
+                      'Any number, date, or PIN opens inside a Google result card.',
+                      Hash,
+                    ],
+                  ] as Array<
+                    [
+                      Exclude<SyncRevealMode, 'standby'>,
+                      string,
+                      string,
+                      React.ComponentType<{ className?: string }>,
+                    ]
+                  >
+                ).map(([modeId, title, desc, Icon]) => (
+                  <button
+                    key={modeId}
+                    type="button"
+                    onClick={() => setSyncRevealMode(modeId)}
+                    className={`p-4 text-left rounded-xl border transition-colors flex items-start gap-3 ${
+                      syncRevealMode === modeId
+                        ? 'bg-[#111B33] border-amber-400'
+                        : 'bg-[#070B14] border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-5 h-5 shrink-0 mt-0.5 ${
+                        syncRevealMode === modeId ? 'text-amber-300' : 'text-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-100">{title}</p>
+                      <p className="text-xs text-slate-400 mt-0.5">{desc}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {/* Primary Notes App Launcher */}
+              <div className="p-4 rounded-xl bg-[#070B14] border border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-100">
+                      Disguised Notes App (Auto-Sync on Delete)
+                    </p>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Hand your phone to the spectator. When they type any thought and delete it (or tap Done), it silently loads on their face-down phone.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled={creatingSession}
+                    onClick={() => void handleLaunchSyncRevealNotes()}
+                    className="flex-1 min-w-[200px] h-12 px-5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold rounded-xl inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <FileText className="w-4 h-4" />
+                    Open Disguised Notes App
+                  </button>
+
+                  {sessionCode && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncRevealPush('standby', '')}
+                      className="h-12 px-4 bg-[#141F36] hover:bg-[#1E2E4F] text-slate-200 text-xs font-medium rounded-xl"
+                    >
+                      Reset to Google Standby
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Direct Quick Push (Optional without opening Notes) */}
+              {sessionCode && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (syncManualQuery.trim()) {
+                      void handleSyncRevealPush(syncRevealMode, syncManualQuery.trim());
+                    }
+                  }}
+                  className="space-y-2 pt-2 border-t border-slate-800/80"
+                >
+                  <label className="text-xs text-slate-400">
+                    Or Push Directly to Spectator Phone ({syncRevealMode.replace('_', ' ')})
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={syncManualQuery}
+                      onChange={(e) => setSyncManualQuery(e.target.value)}
+                      placeholder="e.g. Eiffel Tower, iPhone 16, Albert Einstein, 4729"
+                      className="flex-1 h-11 px-3.5 bg-[#060911] border border-slate-800 rounded-xl text-sm text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={syncPushing || !syncManualQuery.trim()}
+                      className="h-11 px-5 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-40 text-white text-xs font-semibold rounded-xl shrink-0"
+                    >
+                      {syncPushing ? 'Pushing...' : 'Push Live'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Right Column: Spectator Step-by-Step + Live Link */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="bg-[#0C111E] border border-slate-800/80 rounded-2xl p-6 space-y-4">
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Spectator Phone Link (2-Second Setup)
+                </h3>
+                {!sessionCode ? (
+                  <button
+                    type="button"
+                    disabled={creatingSession}
+                    onClick={() => void handleGenerateSession({ effectId: 'sync-reveal' })}
+                    className="w-full h-11 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold rounded-xl"
+                  >
+                    {creatingSession ? 'Creating Session...' : 'Start SyncReveal Session'}
+                  </button>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="p-3.5 rounded-xl bg-[#05070B] border border-emerald-400/35 flex items-center justify-between gap-2">
+                      <span className="font-mono-tabular text-base font-bold text-white break-all">
+                        {streetMasterDisplay}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(streetMasterUrl, 'sync-street')}
+                        className="h-8 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg shrink-0"
+                      >
+                        {copiedTarget === 'sync-street' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-400">
+                      Current status on spectator phone:{' '}
+                      <span className="text-amber-300 font-medium">
+                        {sessionState?.syncReveal?.query
+                          ? `${sessionState.syncReveal.mode}: "${sessionState.syncReveal.query}"`
+                          : 'Google Search Standby (Ready)'}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('control');
+                        setPreviewOpen(true);
+                      }}
+                      className="w-full h-10 bg-[#141F36] hover:bg-[#1E2E4F] text-slate-200 text-xs font-medium rounded-xl"
+                    >
+                      Inspect Spectator Screen in Preview
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-[#0C111E] border border-slate-800/80 rounded-2xl p-6 space-y-3 text-xs text-slate-400 leading-relaxed">
+                <h3 className="text-sm font-semibold text-slate-100">Performance Routine</h3>
+                <p>
+                  <strong className="text-slate-200">1.</strong> Open{' '}
+                  <span className="font-mono-tabular text-emerald-300">{streetMasterDisplay}</span> in spectator&apos;s Chrome (Google Search screen appears). Hand phone back and have them place it{' '}
+                  <strong className="text-slate-200">face-down</strong>.
+                </p>
+                <p>
+                  <strong className="text-slate-200">2.</strong> Tap{' '}
+                  <strong className="text-amber-300">Open Disguised Notes App</strong> on your phone and ask them to type any thought, show everyone, and delete it.
+                </p>
+                <p>
+                  <strong className="text-slate-200">3.</strong> The instant they clear/delete the note (or tap Done), their face-down phone silently loads the exact Google Image, Amazon Product, Wikipedia article, or Number!
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* TAB 6: ADVANCED REMOTE MAGIC & FLASH CONTROL MODULE */}
         {activeTab === 'remote' && <RemoteFlashPanel />}
       </main>
 
       {/* Mobile Ergonomic Bottom Tab Bar (Thumb Zone, Compact <= 15% Height) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#080C16]/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-6 h-16 pb-safe">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#080C16]/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-7 h-16 pb-safe">
         {(
           [
             ['control', 'Control', Sliders],
+            ['syncreveal', 'Notes', FileText],
             ['remote', 'Flash', Zap],
             ['effects', 'Effects', Layers],
             ['transmitter', 'Transmit', Radio],
@@ -2049,8 +2359,8 @@ export function MagicianDashboard({
               activeTab === id ? 'text-amber-300' : 'text-slate-500'
             }`}
           >
-            <Icon className="w-5 h-5" />
-            <span className="text-[10px] font-medium">{label}</span>
+            <Icon className="w-4 h-4" />
+            <span className="text-[9px] font-medium truncate max-w-full px-0.5">{label}</span>
           </button>
         ))}
       </nav>

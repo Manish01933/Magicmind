@@ -581,6 +581,36 @@ export const SCHOLAR_WORDS = [
   'velvet',
 ];
 
+const SYNC_REVEAL_EFFECT: MagicEffectDefinition = {
+  id: 'sync-reveal',
+  number: 0,
+  title: 'SyncReveal — Face-Down Phone Prediction',
+  shortTitle: 'SyncReveal',
+  category: 'Search & Web',
+  description:
+    'Audience puts their phone face-down on Google. They type any thought into your disguised Notes App and delete it—when they flip their phone, Google Images, Amazon, Wikipedia, or Number is already loaded.',
+  difficulty: 'Beginner',
+  duration: '2 min',
+  setupInstructions: [
+    'Open the short Receiver link (/s) on the spectator phone and let them place it face-down on the table.',
+    'Open the SyncReveal Notes App on your phone and ask them to type any thought, show everyone, and delete it.',
+    'The spectator flips their phone over to find their exact thought already open.',
+  ],
+  performanceScript: [
+    '"I searched for a prediction on your phone a moment ago—keep it face down on the table."',
+    '"Type whatever comes to mind into my Notes app, show everyone, and delete it."',
+    '"Now pick up your phone and look at what was waiting on your screen."',
+  ],
+  revealSequence: ['Notes App captures the typed value on Delete or Done and silently pushes the live match.'],
+  resetSteps: 'Tap Standby in SyncReveal to return the spectator phone to clean Google Search.',
+  errorHandlingNotes: 'Works on any smartphone browser with zero Bluetooth or pairing.',
+  supportsForce: false,
+  defaultForceValue: 'Eiffel Tower',
+  spectatorHeading: 'Google',
+  spectatorSubheading: 'Search Google or type a URL',
+};
+
 export function getEffectById(id: string): MagicEffectDefinition {
+  if (id === 'sync-reveal') return SYNC_REVEAL_EFFECT;
   return EFFECT_LIBRARY.find((e) => e.id === id) || EFFECT_LIBRARY[0];
 }

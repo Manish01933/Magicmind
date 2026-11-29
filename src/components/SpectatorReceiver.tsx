@@ -39,6 +39,7 @@ import type {
   SearchVideoResult,
   SearchWebResult,
 } from '../types/magic.ts';
+import { SyncRevealSpectatorView } from './SyncRevealSpectatorView.tsx';
 
 interface SpectatorReceiverProps {
   sessionCode: string;
@@ -389,6 +390,10 @@ export function SpectatorReceiver({ sessionCode, initialLabel, embedded = false 
         </div>
       </div>
     );
+  }
+
+  if (effectId === 'sync-reveal' || Boolean(view?.syncReveal)) {
+    return <SyncRevealSpectatorView syncReveal={view?.syncReveal} embedded={embedded} />;
   }
 
   const heading = view?.customEffectData?.title || effectDef.spectatorHeading;

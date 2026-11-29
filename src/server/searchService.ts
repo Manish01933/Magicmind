@@ -425,3 +425,115 @@ export async function searchDictionary(rawWord: string): Promise<DictionaryResul
   }
   return null;
 }
+
+export async function lookupWikipediaArticle(rawQuery: string): Promise<{
+  title: string;
+  description?: string;
+  extract: string;
+  thumbnailUrl?: string;
+  url: string;
+}> {
+  const q = sanitizeQuery(rawQuery);
+  const fallbackUrl = `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(q)}`;
+  if (!q) {
+    return {
+      title: 'Wikipedia',
+      extract: 'Enter a topic to view the Wikipedia article.',
+      url: 'https://en.wikipedia.org',
+    };
+  }
+
+  try {
+    // First search for best matching page title
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      q
+    )}&srlimit=1&format=json&utf8=1`;
+    const sRes = await fetch(searchUrl, {
+      headers: { 'User-Agent': 'MagicMindSyncReveal/1.0 (https://19cart.shop)' },
+      signal: AbortSignal.timeout(5000),
+    });
+    let bestTitle = q;
+    if (sRes.ok) {
+      const sData = (await sRes.json()) as {
+        query?: { search?: Array<{ title: string }> };
+      };
+      if (sData.query?.search?.[0]?.title) {
+        bestTitle = sData.query.search[0].title;
+      }
+    }
+
+    const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+      bestTitle.replace(/ /g, '_')
+    )}`;
+    const sumRes = await fetch(summaryUrl, {
+      headers: { 'User-Agent': 'MagicMindSyncReveal/1.0 (https://19cart.shop)' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (sumRes.ok) {
+      const sumData = (await sumRes.json()) as {
+        title?: string;
+        description?: string;
+        extract?: string;
+        thumbnail?: { source?: string };
+        originalimage?: { source?: string };
+        content_urls?: { desktop?: { page?: string }; mobile?: { page?: string } };
+      };
+      if (sumData.title && sumData.extract) {
+        return {
+          title: sumData.title,
+          description: sumData.description,
+          extract: sumData.extract,
+          thumbnailUrl: sumData.originalimage?.source || sumData.thumbnail?.source,
+          url:
+            sumData.content_urls?.mobile?.page ||
+            sumData.content_urls?.desktop?.page ||
+            `https://en.wikipedia.org/wiki/${encodeURIComponent(sumData.title.replace(/ /g, '_'))}`,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Wikipedia article lookup warning:', err instanceof Error ? err.message : err);
+  }
+
+  return {
+    title: q,
+    extract: `${q} — Encyclopedia entry and reference overview.`,
+    url: fallbackUrl,
+  };
+}
+
+export async function lookupAmazonProduct(rawQuery: string): Promise<{
+  query: string;
+  title: string;
+  imageUrl?: string;
+  priceText: string;
+  rating: string;
+  reviewsCount: string;
+  deliveryText: string;
+  amazonUrl: string;
+}> {
+  const q = sanitizeQuery(rawQuery);
+  const titleFormatted = q
+    .split(/\s+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ');
+  const imgs = await searchImages(q).catch(() => []);
+  const seed = q.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const priceNum = 499 + ((seed * 37) % 14500);
+  const formattedPrice = `₹${priceNum.toLocaleString('en-IN')}`;
+  const ratings = ['4.4', '4.5', '4.6', '4.7', '4.8'];
+  const rating = ratings[seed % ratings.length];
+  const reviewsCount = `${(120 + ((seed * 19) % 4800)).toLocaleString('en-IN')}`;
+
+  return {
+    query: q,
+    title: `${titleFormatted || q} — Original Edition`,
+    imageUrl: imgs[0]?.thumbUrl || imgs[0]?.imageUrl,
+    priceText: formattedPrice,
+    rating,
+    reviewsCount,
+    deliveryText: 'FREE delivery Tomorrow · Prime',
+    amazonUrl: `https://www.amazon.in/s?k=${encodeURIComponent(q)}`,
+  };
+}
+
