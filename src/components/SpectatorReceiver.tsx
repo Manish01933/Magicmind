@@ -159,6 +159,16 @@ export function SpectatorReceiver({ sessionCode, initialLabel, embedded = false 
     return () => window.removeEventListener('popstate', handlePopState);
   }, [embedded, sendAction]);
 
+  // Keep browser tab title clean and neutral on spectator devices (no "Magic Mind" title)
+  useEffect(() => {
+    if (embedded || typeof document === 'undefined') return;
+    const prevTitle = document.title;
+    document.title = effectId === 'web-search' ? 'Web Search' : 'Search';
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [embedded, effectId]);
+
   // Clear local interaction visuals when magician switches effect or resets
   useEffect(() => {
     setQueryText('');
@@ -427,13 +437,12 @@ export function SpectatorReceiver({ sessionCode, initialLabel, embedded = false 
 
       {/* Main spectator interaction body */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-5 pb-12">
-        {selectedItemBanner && (
+        {selectedItemBanner && effectId !== 'web-search' && (
           <div className="mb-4 px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm text-blue-900 font-medium min-w-0">
               <Check className="w-4 h-4 text-blue-600 shrink-0" />
               <span className="truncate">Selected: {selectedItemBanner}</span>
             </div>
-            <span className="text-xs text-blue-600 shrink-0">Locked</span>
           </div>
         )}
 

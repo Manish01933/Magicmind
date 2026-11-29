@@ -90,7 +90,12 @@ async function startServer() {
 
   // Expose real deployment public URL configuration (never hardcoded placeholder or third-party shortener)
   app.get('/api/config/public-url', (req, res) => {
-    const explicitPublic = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const rawExplicit = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const explicitPublic = rawExplicit
+      ? /^https?:\/\//i.test(rawExplicit)
+        ? rawExplicit
+        : `https://${rawExplicit}`
+      : '';
     const envAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
     const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
       .split(',')[0]

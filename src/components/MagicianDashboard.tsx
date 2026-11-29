@@ -266,12 +266,20 @@ export function MagicianDashboard({
     };
   }, [userUid]);
 
-  const cleanDomain = (publicDomain || (typeof window !== 'undefined' ? window.location.origin : '')).replace(
-    /\/+$/,
-    ''
-  );
+  const rawCleanDomain = (
+    publicDomain || (typeof window !== 'undefined' ? window.location.origin : '')
+  ).replace(/\/+$/, '');
+  const cleanDomain =
+    rawCleanDomain && !/^https?:\/\//i.test(rawCleanDomain)
+      ? `https://${rawCleanDomain}`
+      : rawCleanDomain;
+  const cleanHostDisplay = cleanDomain.replace(/^https?:\/\//i, '');
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin.replace(/\/+$/, '') : '';
+  const isDifferentHost = Boolean(currentOrigin && cleanDomain && currentOrigin !== cleanDomain);
   const isPreviewDomain =
     /ais-dev-.*\.run\.app/i.test(cleanDomain) || /localhost|127\.0\.0\.1/i.test(cleanDomain);
+  const streetMasterUrl = cleanDomain ? `${cleanDomain}/s` : '';
+  const streetMasterDisplay = cleanHostDisplay ? `${cleanHostDisplay}/s` : '/s';
   const activeFourWordPath = sessionState?.fourWordPath || '';
   const fourWordUrl = activeFourWordPath && cleanDomain ? `${cleanDomain}${activeFourWordPath}` : '';
   const receiverUrl = sessionCode && cleanDomain ? `${cleanDomain}/r/${sessionCode}` : '';
@@ -1386,6 +1394,20 @@ export function MagicianDashboard({
                       </div>
                     )}
 
+                    {/* Cross-Host Warning Banner (e.g. opened in AI Studio preview instead of own deployed domain) */}
+                    {isDifferentHost && (
+                      <div className="p-3 rounded-xl bg-blue-950/40 border border-blue-400/35 flex items-start gap-2.5 text-[11px] text-blue-200">
+                        <AlertTriangle className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <p className="font-semibold">Open Dashboard Directly on {cleanHostDisplay}</p>
+                          <p className="text-blue-200/80">
+                            For spectator phones to sync with your session, open your Magician Dashboard on{' '}
+                            <span className="font-mono-tabular text-white">{cleanDomain}</span> in Chrome (not inside AI Studio Preview).
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Burned / Auto-Vanished Banner */}
                     {sessionState?.slugBurned && (
                       <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-400/35 flex items-center justify-between gap-3">
@@ -1406,6 +1428,35 @@ export function MagicianDashboard({
                         </button>
                       </div>
                     )}
+
+                    {/* 2-Second Borrowed-Phone Street Master Link (/s) */}
+                    <div className="p-3.5 rounded-xl bg-[#05070B] border border-emerald-400/35 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] uppercase tracking-wider text-emerald-300 font-semibold">
+                          Fastest Borrowed-Phone Link (Type in 2 Seconds)
+                        </span>
+                        <span className="text-[10px] font-mono-tabular text-emerald-400">
+                          ALWAYS SAME
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-mono-tabular text-lg sm:text-xl font-bold text-white tracking-wide break-all">
+                          {streetMasterDisplay}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={linkVerification.status !== 'verified' || !streetMasterUrl}
+                          onClick={() => void copyText(streetMasterUrl, 'street-master')}
+                          className="h-9 px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          {copiedTarget === 'street-master' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Just type <span className="font-mono-tabular text-emerald-300">{streetMasterDisplay}</span> in spectator’s Chrome — auto-syncs to your active session and redirects to Google.com when idle or after Back.
+                      </p>
+                    </div>
 
                     {/* Primary 4-Word Easy Remote Link */}
                     <div className="space-y-2.5">
