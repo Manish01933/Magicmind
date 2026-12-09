@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { RealtimeMagicEngine } from './src/server/realtimeEngine.ts';
 import { RemoteFlashEngine } from './src/server/remoteFlashEngine.ts';
+import { SyncRevealHub, type AmazonRegion, type SyncRevealTargetMode } from './src/server/syncRevealHub.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
   lookupAmazonProduct,
@@ -55,10 +56,55 @@ async function startServer() {
 
   const engine = new RealtimeMagicEngine();
   const remoteEngine = new RemoteFlashEngine();
+  const syncHub = new SyncRevealHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, timestamp: Date.now() });
+  });
+
+  // ---------------------------------------------------------------------------
+  // SYNCREVEAL — DIRECT ZERO-FRICTION REAL REDIRECT APIs
+  // ---------------------------------------------------------------------------
+  app.get('/api/sync/state', (_req, res) => {
+    return res.json(syncHub.getPublicState());
+  });
+
+  app.post('/api/sync/config', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body || {};
+    const state = syncHub.updateConfig({
+      armed: typeof body.armed === 'boolean' ? body.armed : undefined,
+      mode: typeof body.mode === 'string' ? (body.mode as SyncRevealTargetMode) : undefined,
+      amazonRegion: typeof body.amazonRegion === 'string' ? (body.amazonRegion as AmazonRegion) : undefined,
+    });
+    return res.json({ state });
+  });
+
+  app.post('/api/sync/trigger', rateLimit(120, 60_000), async (req, res) => {
+    const body = req.body || {};
+    const query = String(body.query || '').trim();
+    if (!query) {
+      return res.status(400).json({ error: 'Query is required.' });
+    }
+    const trigger = await syncHub.triggerPrediction({
+      mode: typeof body.mode === 'string' ? (body.mode as SyncRevealTargetMode) : undefined,
+      query,
+      amazonRegion: typeof body.amazonRegion === 'string' ? (body.amazonRegion as AmazonRegion) : undefined,
+    });
+    return res.json({ trigger, state: syncHub.getPublicState() });
+  });
+
+  app.get('/api/sync/poll', rateLimit(240, 60_000), (req, res) => {
+    const since = Number(req.query.since) || Date.now();
+    const result = syncHub.pollForSpectator(since);
+    if (result.redirect) {
+      syncHub.markDeliveredByPoll(result.redirect.id);
+    }
+    return res.json(result);
+  });
+
+  app.post('/api/sync/clear', (_req, res) => {
+    return res.json({ state: syncHub.clearHistory() });
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -642,6 +688,38 @@ async function startServer() {
         return;
       }
 
+      // SyncReveal instant WebSocket channel (Magician Studio/Notes <-> Spectator Face-Down Phone)
+      if (type === 'sync:join') {
+        const sRole = String(msg.role || '');
+        if (sRole === 'magician') {
+          syncHub.registerMagician(ws);
+        } else if (sRole === 'spectator') {
+          syncHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'sync:config') {
+        syncHub.updateConfig({
+          armed: typeof msg.armed === 'boolean' ? msg.armed : undefined,
+          mode: typeof msg.mode === 'string' ? (msg.mode as SyncRevealTargetMode) : undefined,
+          amazonRegion: typeof msg.amazonRegion === 'string' ? (msg.amazonRegion as AmazonRegion) : undefined,
+        });
+        return;
+      }
+
+      if (type === 'sync:trigger') {
+        const q = String(msg.query || '').trim();
+        if (q) {
+          void syncHub.triggerPrediction({
+            mode: typeof msg.mode === 'string' ? (msg.mode as SyncRevealTargetMode) : undefined,
+            query: q,
+            amazonRegion: typeof msg.amazonRegion === 'string' ? (msg.amazonRegion as AmazonRegion) : undefined,
+          });
+        }
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -663,6 +741,7 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      syncHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

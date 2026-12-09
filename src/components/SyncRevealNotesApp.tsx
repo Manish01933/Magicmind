@@ -10,40 +10,45 @@ import {
   BookOpen,
   Hash,
 } from 'lucide-react';
-import type { SyncRevealMode } from '../types/magic.ts';
+import type { AmazonRegion, SyncRevealTargetMode } from '../server/syncRevealHub.ts';
 
 interface SyncRevealNotesAppProps {
-  sessionCode: string;
-  controlSecret: string;
-  initialMode: Exclude<SyncRevealMode, 'standby'>;
+  initialMode: SyncRevealTargetMode;
+  amazonRegion?: AmazonRegion;
   connectedSpectators: number;
   onExit: () => void;
-  onPushed?: (mode: Exclude<SyncRevealMode, 'standby'>, query: string) => void;
+  onPushed?: (mode: SyncRevealTargetMode, query: string, targetUrl?: string) => void;
+  /** Optional legacy session credentials when opened from Classic Magic Mind dashboard */
+  sessionCode?: string;
+  controlSecret?: string;
 }
 
-const MODE_LABELS: Record<Exclude<SyncRevealMode, 'standby'>, { label: string; hint: string }> = {
-  google_images: { label: 'Google Images', hint: 'Type any image, animal, object, or celebrity' },
-  amazon_product: { label: 'Amazon Product', hint: 'Type any product name (e.g. AirPods, Watch)' },
-  wikipedia: { label: 'Wikipedia', hint: 'Type any topic, person, or place' },
-  number: { label: 'Number', hint: 'Type any number, date, or PIN sequence' },
+const MODE_LABELS: Record<SyncRevealTargetMode, { label: string; short: string }> = {
+  google_images: { label: 'Google Images', short: 'Images' },
+  amazon_product: { label: 'Amazon Product', short: 'Amazon' },
+  wikipedia: { label: 'Wikipedia', short: 'Wiki' },
+  number: { label: 'Number', short: 'Number' },
 };
 
 export function SyncRevealNotesApp({
-  sessionCode,
-  controlSecret,
   initialMode,
+  amazonRegion = 'amazon.in',
   connectedSpectators,
   onExit,
   onPushed,
+  sessionCode,
+  controlSecret,
 }: SyncRevealNotesAppProps) {
-  const [noteMode, setNoteMode] = useState<Exclude<SyncRevealMode, 'standby'>>(initialMode);
+  const [noteMode, setNoteMode] = useState<SyncRevealTargetMode>(initialMode);
   const [noteText, setNoteText] = useState('');
   const [pushState, setPushState] = useState<'idle' | 'sending' | 'locked'>('idle');
   const [showSecretBar, setShowSecretBar] = useState(false);
 
-  // Auto-Capture on Delete ("Type, show everyone, and delete it!")
+  // Smart Auto-Capture on Delete ("Type anything, show everyone, then delete it")
   const peakTextRef = useRef<string>('');
-  const lastPushedQueryRef = useRef<string>('');
+  const prevLenRef = useRef<number>(0);
+  const lastPushedKeyRef = useRef<string>('');
+  const lastBackTapRef = useRef<number>(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const formattedDate = useMemo(() => {
@@ -58,31 +63,68 @@ export function SyncRevealNotesApp({
   }, []);
 
   useEffect(() => {
+    setNoteMode(initialMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = 'Notes';
     textareaRef.current?.focus();
+    return () => {
+      document.title = prevTitle;
+    };
   }, []);
 
   const triggerSyncPush = async (rawQuery: string) => {
-    const clean = rawQuery.trim();
+    const clean = rawQuery.replace(/[\r\n\t]+/g, ' ').trim();
     if (clean.length < 1) return;
-    if (lastPushedQueryRef.current === `${noteMode}:${clean}`) return;
 
-    lastPushedQueryRef.current = `${noteMode}:${clean}`;
+    const dedupeKey = `${noteMode}:${clean.toLowerCase()}`;
+    if (lastPushedKeyRef.current === dedupeKey && pushState === 'locked') return;
+
+    lastPushedKeyRef.current = dedupeKey;
     setPushState('sending');
+
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(sessionCode)}/sync-reveal`, {
+      if (sessionCode && controlSecret) {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionCode)}/sync-reveal`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Control-Secret': controlSecret,
+          },
+          body: JSON.stringify({ mode: noteMode, query: clean }),
+        });
+        if (res.ok) {
+          setPushState('locked');
+          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+            navigator.vibrate([35]);
+          }
+          onPushed?.(noteMode, clean);
+        } else {
+          setPushState('idle');
+        }
+        return;
+      }
+
+      const res = await fetch('/api/sync/trigger', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Control-Secret': controlSecret,
-        },
-        body: JSON.stringify({ mode: noteMode, query: clean }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: noteMode,
+          query: clean,
+          amazonRegion,
+        }),
       });
       if (res.ok) {
+        const data = (await res.json()) as {
+          trigger?: { targetUrl?: string };
+        };
         setPushState('locked');
         if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-          navigator.vibrate([35]);
+          navigator.vibrate([40]);
         }
-        onPushed?.(noteMode, clean);
+        onPushed?.(noteMode, clean, data.trigger?.targetUrl);
       } else {
         setPushState('idle');
       }
@@ -92,19 +134,23 @@ export function SyncRevealNotesApp({
   };
 
   const handleTextChange = (next: string) => {
+    const prevLen = prevLenRef.current;
+    prevLenRef.current = next.length;
     setNoteText(next);
+
     const trimmed = next.trim();
 
-    // Update peak buffer as user types upward
-    if (trimmed.length >= peakTextRef.current.trim().length) {
+    // User is typing forward -> capture the newest full phrase
+    if (next.length > prevLen && trimmed.length > 0) {
       peakTextRef.current = next;
       if (pushState === 'locked') {
         setPushState('idle');
+        lastPushedKeyRef.current = '';
       }
       return;
     }
 
-    // User started deleting! Once fully cleared (or down to empty), auto-push peak value
+    // User deleted everything -> auto-trigger real redirect on the spectator's face-down phone!
     if (trimmed.length === 0 && peakTextRef.current.trim().length >= 1) {
       const captured = peakTextRef.current.trim();
       peakTextRef.current = '';
@@ -116,56 +162,76 @@ export function SyncRevealNotesApp({
     const target = noteText.trim() || peakTextRef.current.trim();
     if (target) {
       void triggerSyncPush(target);
-      textareaRef.current?.blur();
-    } else {
-      textareaRef.current?.blur();
     }
+    textareaRef.current?.blur();
   };
 
-  const handleClearAndLock = () => {
+  const handleDeleteNoteTap = () => {
     const target = noteText.trim() || peakTextRef.current.trim();
     setNoteText('');
+    prevLenRef.current = 0;
     peakTextRef.current = '';
     if (target) {
       void triggerSyncPush(target);
     }
   };
 
+  const handleBackTap = () => {
+    const now = Date.now();
+    if (now - lastBackTapRef.current < 380) {
+      onExit();
+    } else {
+      lastBackTapRef.current = now;
+    }
+  };
+
+  const handleModeSwitch = (nextMode: SyncRevealTargetMode) => {
+    setNoteMode(nextMode);
+    lastPushedKeyRef.current = '';
+    // Keep server hub mode in sync
+    if (!sessionCode) {
+      void fetch('/api/sync/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: nextMode }),
+      }).catch(() => {
+        // ignore network hiccup
+      });
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-[#FAF9F6] text-[#1C1C1E] flex flex-col select-none">
-      {/* Authentic iOS / Mobile Notes Top Bar (Zero Magic Mind Branding) */}
-      <header className="px-3 sm:px-5 h-13 flex items-center justify-between border-b border-black/5 bg-[#FAF9F6]">
+      {/* Authentic Everyday Mobile Notes Header — Zero Magic Branding */}
+      <header className="px-3 sm:px-5 h-14 flex items-center justify-between border-b border-black/5 bg-[#FAF9F6]">
         <button
           type="button"
-          onDoubleClick={onExit}
-          onClick={(e) => {
-            if (e.detail >= 2) onExit();
-          }}
-          title="Double-tap to return to dashboard"
-          className="inline-flex items-center gap-0.5 text-[#D97706] text-base font-medium min-h-[44px] px-1"
+          onClick={handleBackTap}
+          title="Double-tap Notes to return to SyncReveal"
+          className="inline-flex items-center gap-0.5 text-[#D97706] text-base font-medium min-h-[44px] px-1 active:opacity-60"
         >
           <ChevronLeft className="w-5 h-5" />
           <span>Notes</span>
         </button>
 
-        <div className="flex items-center gap-3">
-          {/* Subtle 6px status indicator disguised inside toolbar */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
+          {/* Subtle 6px dot tucked into toolbar corner — emerald confirms spectator phone redirected */}
           <button
             type="button"
             onClick={() => setShowSecretBar((v) => !v)}
-            aria-label="More options"
-            className="p-2 text-[#D97706] min-h-[44px] min-w-[44px] flex items-center justify-center relative"
+            aria-label="Share note"
+            className="p-2 text-[#D97706] min-h-[44px] min-w-[44px] flex items-center justify-center relative active:opacity-60"
           >
             <Share className="w-5 h-5" />
             <span
-              className={`w-1.5 h-1.5 rounded-full absolute bottom-2 right-2 ${
+              className={`w-1.5 h-1.5 rounded-full absolute bottom-2 right-2 transition-colors ${
                 pushState === 'locked'
                   ? 'bg-emerald-500'
                   : pushState === 'sending'
                   ? 'bg-amber-500'
                   : connectedSpectators > 0
-                  ? 'bg-blue-500/60'
-                  : 'bg-slate-400/40'
+                  ? 'bg-blue-500/70'
+                  : 'bg-slate-400/35'
               }`}
             />
           </button>
@@ -173,8 +239,8 @@ export function SyncRevealNotesApp({
           <button
             type="button"
             onClick={() => setShowSecretBar((v) => !v)}
-            aria-label="Note options"
-            className="p-2 text-[#D97706] min-h-[44px] min-w-[44px] flex items-center justify-center"
+            aria-label="More options"
+            className="p-2 text-[#D97706] min-h-[44px] min-w-[44px] flex items-center justify-center active:opacity-60"
           >
             <MoreHorizontal className="w-5 h-5" />
           </button>
@@ -182,14 +248,14 @@ export function SyncRevealNotesApp({
           <button
             type="button"
             onClick={handleDoneTap}
-            className="text-[#D97706] text-base font-semibold min-h-[44px] px-2"
+            className="text-[#D97706] text-base font-semibold min-h-[44px] px-2 active:opacity-60"
           >
             Done
           </button>
         </div>
       </header>
 
-      {/* Discreet Magician Mode Strip (Hidden by default; toggle via Share/More icon) */}
+      {/* Hidden Performer Strip (toggle via Share or ... icon) */}
       {showSecretBar && (
         <div className="bg-[#F3EFE6] border-b border-black/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -199,16 +265,13 @@ export function SyncRevealNotesApp({
                 ['amazon_product', 'Amazon', ShoppingBag],
                 ['wikipedia', 'Wiki', BookOpen],
                 ['number', 'Number', Hash],
-              ] as Array<[Exclude<SyncRevealMode, 'standby'>, string, React.ComponentType<{ className?: string }>]>
+              ] as Array<[SyncRevealTargetMode, string, React.ComponentType<{ className?: string }>]>
             ).map(([m, label, Icon]) => (
               <button
                 key={m}
                 type="button"
-                onClick={() => {
-                  setNoteMode(m);
-                  lastPushedQueryRef.current = '';
-                }}
-                className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 font-medium transition-colors ${
+                onClick={() => handleModeSwitch(m)}
+                className={`px-2.5 min-h-[36px] rounded-lg inline-flex items-center gap-1 font-medium transition-colors ${
                   noteMode === m
                     ? 'bg-[#D97706] text-white'
                     : 'bg-white text-slate-700 border border-slate-200'
@@ -222,21 +285,25 @@ export function SyncRevealNotesApp({
 
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-slate-600">
-              {connectedSpectators > 0 ? `${connectedSpectators} phone live` : '0 connected'} ·{' '}
-              {pushState === 'locked' ? 'Synced' : pushState === 'sending' ? 'Syncing...' : MODE_LABELS[noteMode].label}
+              {connectedSpectators > 0 ? `${connectedSpectators} live` : '0 live'} ·{' '}
+              {pushState === 'locked'
+                ? 'Redirected'
+                : pushState === 'sending'
+                ? 'Sending...'
+                : MODE_LABELS[noteMode].label}
             </span>
             <button
               type="button"
               onClick={onExit}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-medium"
+              className="px-3 min-h-[36px] rounded-lg bg-slate-900 text-white text-[11px] font-medium"
             >
-              Exit Notes
+              Exit
             </button>
           </div>
         </div>
       )}
 
-      {/* Clean Everyday Notes Canvas */}
+      {/* Clean Blank Note Canvas */}
       <main className="flex-1 max-w-2xl w-full mx-auto px-5 py-4 flex flex-col">
         <p className="text-center text-xs text-[#8E8E93] mb-4">{formattedDate}</p>
 
@@ -244,16 +311,19 @@ export function SyncRevealNotesApp({
           ref={textareaRef}
           value={noteText}
           onChange={(e) => handleTextChange(e.target.value)}
-          placeholder="Type thought here..."
-          className="flex-1 w-full bg-transparent resize-none text-xl sm:text-2xl leading-relaxed text-[#1C1C1E] placeholder:text-[#C7C7CC] focus:outline-none select-text"
+          placeholder="Start typing..."
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          className="flex-1 w-full bg-transparent resize-none text-2xl sm:text-3xl leading-relaxed text-[#1C1C1E] placeholder:text-[#C7C7CC] focus:outline-none select-text"
         />
 
-        {/* Bottom Notes Utility Toolbar (Clear button looks like a normal Delete/Erase note action & triggers SyncReveal!) */}
-        <div className="pt-3 pb-4 border-t border-black/5 flex items-center justify-between text-[#D97706]">
+        {/* Bottom Notes Bar — looks like normal Delete & character count */}
+        <div className="pt-3 pb-5 border-t border-black/5 flex items-center justify-between text-[#D97706]">
           <button
             type="button"
-            onClick={handleClearAndLock}
-            className="inline-flex items-center gap-1.5 text-sm font-medium min-h-[44px] px-2"
+            onClick={handleDeleteNoteTap}
+            className="inline-flex items-center gap-1.5 text-sm font-medium min-h-[44px] px-2 active:opacity-60"
           >
             <Eraser className="w-4 h-4" />
             <span>Delete</span>
@@ -262,10 +332,10 @@ export function SyncRevealNotesApp({
           <button
             type="button"
             onClick={handleDoneTap}
-            className="inline-flex items-center gap-1.5 text-sm font-medium min-h-[44px] px-2"
+            className="inline-flex items-center gap-1.5 text-sm font-medium min-h-[44px] px-2 active:opacity-60"
           >
             {pushState === 'locked' ? <Check className="w-4 h-4 text-emerald-600" /> : null}
-            <span className={pushState === 'locked' ? 'text-emerald-700' : 'text-[#8E8E93] text-xs'}>
+            <span className={pushState === 'locked' ? 'text-emerald-700 text-xs' : 'text-[#8E8E93] text-xs'}>
               {noteText.length} characters
             </span>
           </button>
