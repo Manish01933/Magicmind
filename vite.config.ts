@@ -11,16 +11,18 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
+        injectRegister: null,
+        selfDestroying: true,
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Magic Mind — Mobile Mentalism & Remote Flash',
-          short_name: 'Magic Mind',
-          description: 'Professional mobile mentalism, remote magic control, sound trigger, and screen flash illusion platform.',
-          theme_color: '#05070B',
-          background_color: '#05070B',
-          display: 'standalone',
+          name: 'Favorites',
+          short_name: 'Favorites',
+          description: 'Fast mobile browser home.',
+          theme_color: '#FFFFFF',
+          background_color: '#FFFFFF',
+          display: 'browser',
           start_url: '/',
           scope: '/',
           icons: [
@@ -80,7 +82,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

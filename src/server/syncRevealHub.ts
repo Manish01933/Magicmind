@@ -1,13 +1,48 @@
 import crypto from 'crypto';
 import type { WebSocket } from 'ws';
+import { isOpenRouterConfigured, smartNormalizePredictionQuery } from './openRouterService.ts';
 
-export type SyncRevealTargetMode = 'google_images' | 'amazon_product' | 'wikipedia' | 'number';
+export type SyncRevealTargetMode =
+  | 'google'
+  | 'google_images'
+  | 'imdb'
+  | 'amazon'
+  | 'amazon_product'
+  | 'youtube'
+  | 'ebay'
+  | 'instagram'
+  | 'facebook'
+  | 'twitter'
+  | 'wikipedia'
+  | 'number';
+
 export type AmazonRegion = 'amazon.in' | 'amazon.com' | 'amazon.co.uk';
+export type SpectatorLookMode = 'favorites' | 'chrome_google';
+
+export const VALID_SYNC_MODES: ReadonlySet<SyncRevealTargetMode> = new Set([
+  'google',
+  'google_images',
+  'imdb',
+  'amazon',
+  'amazon_product',
+  'youtube',
+  'ebay',
+  'instagram',
+  'facebook',
+  'twitter',
+  'wikipedia',
+  'number',
+]);
+
+export function isValidSyncMode(val: unknown): val is SyncRevealTargetMode {
+  return typeof val === 'string' && VALID_SYNC_MODES.has(val as SyncRevealTargetMode);
+}
 
 export interface SyncTriggerRecord {
   id: string;
   mode: SyncRevealTargetMode;
   query: string;
+  originalQuery?: string;
   targetUrl: string;
   resolvedTitle?: string;
   triggeredAt: number;
@@ -16,8 +51,10 @@ export interface SyncTriggerRecord {
 
 export interface SyncHubPublicState {
   armed: boolean;
+  aiSmartFix: boolean;
   mode: SyncRevealTargetMode;
   amazonRegion: AmazonRegion;
+  spectatorLook: SpectatorLookMode;
   spectatorCount: number;
   lastTrigger: SyncTriggerRecord | null;
   history: SyncTriggerRecord[];
@@ -39,7 +76,7 @@ async function resolveWikipediaUrl(query: string): Promise<{ url: string; title?
       clean
     )}&limit=1&namespace=0&format=json`;
     const res = await fetch(apiUrl, {
-      headers: { 'User-Agent': 'SyncReveal/1.0' },
+      headers: { 'User-Agent': 'FavoritesBrowserSync/1.0' },
       signal: AbortSignal.timeout(2500),
     });
     if (res.ok) {
@@ -66,42 +103,93 @@ export async function buildRealDestinationUrl(
   amazonRegion: AmazonRegion = 'amazon.in'
 ): Promise<{ targetUrl: string; resolvedTitle?: string }> {
   const query = rawQuery.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 180);
+  const enc = encodeURIComponent(query);
 
-  if (mode === 'google_images') {
-    return {
-      targetUrl: `https://www.google.com/search?tbm=isch&udm=2&q=${encodeURIComponent(query)}`,
-      resolvedTitle: `${query} — Google Images`,
-    };
+  switch (mode) {
+    case 'google_images':
+      return {
+        targetUrl: `https://www.google.com/search?tbm=isch&udm=2&q=${enc}`,
+        resolvedTitle: `${query} — Google Images`,
+      };
+
+    case 'imdb':
+      return {
+        targetUrl: `https://m.imdb.com/find/?q=${enc}`,
+        resolvedTitle: `${query} — IMDb`,
+      };
+
+    case 'amazon':
+    case 'amazon_product': {
+      const host =
+        amazonRegion === 'amazon.com' || amazonRegion === 'amazon.co.uk' ? amazonRegion : 'amazon.in';
+      return {
+        targetUrl: `https://www.${host}/s?k=${enc}`,
+        resolvedTitle: `${query} — ${host}`,
+      };
+    }
+
+    case 'youtube':
+      return {
+        targetUrl: `https://m.youtube.com/results?search_query=${enc}`,
+        resolvedTitle: `${query} — YouTube`,
+      };
+
+    case 'ebay':
+      return {
+        targetUrl: `https://www.ebay.com/sch/i.html?_nkw=${enc}`,
+        resolvedTitle: `${query} — eBay`,
+      };
+
+    case 'instagram': {
+      const cleanHandle = query.replace(/^@/, '').trim();
+      if (query.startsWith('@') && /^[a-zA-Z0-9._]{1,30}$/.test(cleanHandle)) {
+        return {
+          targetUrl: `https://www.instagram.com/${encodeURIComponent(cleanHandle)}/`,
+          resolvedTitle: `@${cleanHandle} — Instagram`,
+        };
+      }
+      return {
+        targetUrl: `https://www.instagram.com/explore/search/keyword/?q=${enc}`,
+        resolvedTitle: `${query} — Instagram`,
+      };
+    }
+
+    case 'facebook':
+      return {
+        targetUrl: `https://m.facebook.com/search/top/?q=${enc}`,
+        resolvedTitle: `${query} — Facebook`,
+      };
+
+    case 'twitter':
+      return {
+        targetUrl: `https://x.com/search?q=${enc}`,
+        resolvedTitle: `${query} — X (Twitter)`,
+      };
+
+    case 'wikipedia': {
+      const wiki = await resolveWikipediaUrl(query);
+      return {
+        targetUrl: wiki.url,
+        resolvedTitle: wiki.title ? `${wiki.title} — Wikipedia` : `${query} — Wikipedia`,
+      };
+    }
+
+    case 'google':
+    case 'number':
+    default:
+      return {
+        targetUrl: `https://www.google.com/search?q=${enc}`,
+        resolvedTitle: `${query} — Google`,
+      };
   }
-
-  if (mode === 'amazon_product') {
-    const host =
-      amazonRegion === 'amazon.com' || amazonRegion === 'amazon.co.uk' ? amazonRegion : 'amazon.in';
-    return {
-      targetUrl: `https://www.${host}/s?k=${encodeURIComponent(query)}`,
-      resolvedTitle: `${query} — ${host}`,
-    };
-  }
-
-  if (mode === 'wikipedia') {
-    const wiki = await resolveWikipediaUrl(query);
-    return {
-      targetUrl: wiki.url,
-      resolvedTitle: wiki.title ? `${wiki.title} — Wikipedia` : `${query} — Wikipedia`,
-    };
-  }
-
-  // Number prediction -> Real Google Search result
-  return {
-    targetUrl: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
-    resolvedTitle: `${query} — Google Search`,
-  };
 }
 
 export class SyncRevealHub {
   private armed = true;
-  private mode: SyncRevealTargetMode = 'google_images';
+  private aiSmartFix = true;
+  private mode: SyncRevealTargetMode = 'google';
   private amazonRegion: AmazonRegion = 'amazon.in';
+  private spectatorLook: SpectatorLookMode = 'favorites';
   private magicianSockets = new Set<WebSocket>();
   private spectators = new Map<WebSocket, SpectatorEntry>();
   private lastTrigger: SyncTriggerRecord | null = null;
@@ -110,8 +198,10 @@ export class SyncRevealHub {
   getPublicState(): SyncHubPublicState {
     return {
       armed: this.armed,
+      aiSmartFix: this.aiSmartFix,
       mode: this.mode,
       amazonRegion: this.amazonRegion,
+      spectatorLook: this.spectatorLook,
       spectatorCount: this.spectators.size,
       lastTrigger: this.lastTrigger ? { ...this.lastTrigger } : null,
       history: this.history.slice(0, 20),
@@ -135,6 +225,7 @@ export class SyncRevealHub {
       type: 'sync:ready',
       spectatorId: entry.id,
       armed: this.armed,
+      spectatorLook: this.spectatorLook,
       joinedAt: entry.joinedAt,
     });
 
@@ -152,18 +243,18 @@ export class SyncRevealHub {
 
   updateConfig(params: {
     armed?: boolean;
+    aiSmartFix?: boolean;
     mode?: SyncRevealTargetMode;
     amazonRegion?: AmazonRegion;
+    spectatorLook?: SpectatorLookMode;
   }): SyncHubPublicState {
     if (typeof params.armed === 'boolean') {
       this.armed = params.armed;
     }
-    if (
-      params.mode === 'google_images' ||
-      params.mode === 'amazon_product' ||
-      params.mode === 'wikipedia' ||
-      params.mode === 'number'
-    ) {
+    if (typeof params.aiSmartFix === 'boolean') {
+      this.aiSmartFix = params.aiSmartFix;
+    }
+    if (isValidSyncMode(params.mode)) {
       this.mode = params.mode;
     }
     if (
@@ -172,6 +263,12 @@ export class SyncRevealHub {
       params.amazonRegion === 'amazon.co.uk'
     ) {
       this.amazonRegion = params.amazonRegion;
+    }
+    if (params.spectatorLook === 'favorites' || params.spectatorLook === 'chrome_google') {
+      this.spectatorLook = params.spectatorLook;
+      for (const [ws] of this.spectators.entries()) {
+        this.send(ws, { type: 'sync:look', spectatorLook: this.spectatorLook });
+      }
     }
     this.broadcastMagicians();
     return this.getPublicState();
@@ -186,14 +283,14 @@ export class SyncRevealHub {
 
   /**
    * Poll fallback for spectator phones whose WebSocket briefly slept while face-down.
-   * Returns a redirect if a trigger occurred AFTER the spectator joined (within last 2 minutes).
    */
   pollForSpectator(sinceTs: number): {
     armed: boolean;
+    spectatorLook: SpectatorLookMode;
     redirect?: SyncTriggerRecord;
   } {
     if (!this.armed) {
-      return { armed: false };
+      return { armed: false, spectatorLook: this.spectatorLook };
     }
     const now = Date.now();
     if (
@@ -201,9 +298,9 @@ export class SyncRevealHub {
       this.lastTrigger.triggeredAt >= sinceTs &&
       now - this.lastTrigger.triggeredAt <= 120_000
     ) {
-      return { armed: true, redirect: this.lastTrigger };
+      return { armed: true, spectatorLook: this.spectatorLook, redirect: this.lastTrigger };
     }
-    return { armed: true };
+    return { armed: true, spectatorLook: this.spectatorLook };
   }
 
   async triggerPrediction(params: {
@@ -214,31 +311,34 @@ export class SyncRevealHub {
     const cleanQuery = (params.query || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 180);
     if (!cleanQuery) return null;
 
-    const targetMode: SyncRevealTargetMode =
-      params.mode === 'google_images' ||
-      params.mode === 'amazon_product' ||
-      params.mode === 'wikipedia' ||
-      params.mode === 'number'
-        ? params.mode
-        : this.mode;
-
+    const targetMode: SyncRevealTargetMode = isValidSyncMode(params.mode) ? params.mode : this.mode;
     const region = params.amazonRegion || this.amazonRegion;
     this.mode = targetMode;
     this.armed = true;
 
-    const { targetUrl, resolvedTitle } = await buildRealDestinationUrl(targetMode, cleanQuery, region);
+    let finalQuery = cleanQuery;
+    let originalQuery: string | undefined;
+    if (this.aiSmartFix && isOpenRouterConfigured()) {
+      const normalized = await smartNormalizePredictionQuery(cleanQuery, targetMode);
+      if (normalized.corrected && normalized.query) {
+        originalQuery = cleanQuery;
+        finalQuery = normalized.query;
+      }
+    }
+
+    const { targetUrl, resolvedTitle } = await buildRealDestinationUrl(targetMode, finalQuery, region);
 
     const record: SyncTriggerRecord = {
       id: `tr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       mode: targetMode,
-      query: cleanQuery,
+      query: finalQuery,
+      originalQuery,
       targetUrl,
       resolvedTitle,
       triggeredAt: Date.now(),
       deliveredCount: 0,
     };
 
-    // Push real redirect command instantaneously to every connected spectator phone
     let delivered = 0;
     for (const [ws] of this.spectators.entries()) {
       if (ws.readyState === 1) {

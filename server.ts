@@ -6,7 +6,13 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { RealtimeMagicEngine } from './src/server/realtimeEngine.ts';
 import { RemoteFlashEngine } from './src/server/remoteFlashEngine.ts';
-import { SyncRevealHub, type AmazonRegion, type SyncRevealTargetMode } from './src/server/syncRevealHub.ts';
+import {
+  SyncRevealHub,
+  type AmazonRegion,
+  type SpectatorLookMode,
+  type SyncRevealTargetMode,
+} from './src/server/syncRevealHub.ts';
+import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
   lookupAmazonProduct,
@@ -63,6 +69,27 @@ async function startServer() {
     res.json({ ok: true, timestamp: Date.now() });
   });
 
+  // Safe AI provider status (never returns any API keys)
+  app.get('/api/ai/status', (_req, res) => {
+    res.json(getAiProviderStatus());
+  });
+
+  // Ensure spectator Chrome clone routes (/s, /m) and sync polling never cache in browser
+  app.use(['/s', '/m', '/api/sync'], (_req, res, next) => {
+    const origSetHeader = res.setHeader.bind(res);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+      if (name.toLowerCase() === 'cache-control') {
+        return origSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      }
+      return origSetHeader(name, value);
+    }) as typeof res.setHeader;
+    next();
+  });
+
   // ---------------------------------------------------------------------------
   // SYNCREVEAL — DIRECT ZERO-FRICTION REAL REDIRECT APIs
   // ---------------------------------------------------------------------------
@@ -74,10 +101,12 @@ async function startServer() {
     const body = req.body || {};
     const state = syncHub.updateConfig({
       armed: typeof body.armed === 'boolean' ? body.armed : undefined,
+      aiSmartFix: typeof body.aiSmartFix === 'boolean' ? body.aiSmartFix : undefined,
       mode: typeof body.mode === 'string' ? (body.mode as SyncRevealTargetMode) : undefined,
       amazonRegion: typeof body.amazonRegion === 'string' ? (body.amazonRegion as AmazonRegion) : undefined,
+      spectatorLook: typeof body.spectatorLook === 'string' ? (body.spectatorLook as SpectatorLookMode) : undefined,
     });
-    return res.json({ state });
+    return res.json(state);
   });
 
   app.post('/api/sync/trigger', rateLimit(120, 60_000), async (req, res) => {
@@ -104,7 +133,7 @@ async function startServer() {
   });
 
   app.post('/api/sync/clear', (_req, res) => {
-    return res.json({ state: syncHub.clearHistory() });
+    return res.json(syncHub.clearHistory());
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -477,9 +506,18 @@ async function startServer() {
     return res.json({ state: updated });
   });
 
-  // Create HTTP server and attach WebSocket Receiver/Transmitter hub on /ws
+  // Create HTTP server and attach WebSocket Receiver/Transmitter hub on /ws (noServer so Vite ws can share the HTTP server cleanly)
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
+    if (pathname === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
 
   interface SocketMeta {
     role?: 'magician' | 'accomplice' | 'spectator';
@@ -702,8 +740,10 @@ async function startServer() {
       if (type === 'sync:config') {
         syncHub.updateConfig({
           armed: typeof msg.armed === 'boolean' ? msg.armed : undefined,
+          aiSmartFix: typeof msg.aiSmartFix === 'boolean' ? msg.aiSmartFix : undefined,
           mode: typeof msg.mode === 'string' ? (msg.mode as SyncRevealTargetMode) : undefined,
           amazonRegion: typeof msg.amazonRegion === 'string' ? (msg.amazonRegion as AmazonRegion) : undefined,
+          spectatorLook: typeof msg.spectatorLook === 'string' ? (msg.spectatorLook as SpectatorLookMode) : undefined,
         });
         return;
       }
@@ -775,7 +815,11 @@ async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server, path: '/__vite_hmr' },
+        ws: { server, path: '/__vite_hmr' },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

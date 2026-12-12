@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { callOpenRouterChat, isOpenRouterConfigured } from './openRouterService.ts';
 import type {
   DictionaryResult,
   SearchImageResult,
@@ -42,7 +43,21 @@ export async function searchWeb(rawQuery: string): Promise<{ results: SearchWebR
   const results: SearchWebResult[] = [];
   let summary: string | undefined;
 
-  // 1. Primary: Gemini Search Grounding (real Google Search grounding via server-side key)
+  // 1A. Primary when OPENROUTER_API_KEY is configured on server (e.g. Railway)
+  if (isOpenRouterConfigured()) {
+    const orSummary = await callOpenRouterChat({
+      systemPrompt: 'Provide a concise, neutral 2-sentence overview for the user search query. Plain text only.',
+      userPrompt: q,
+      maxTokens: 120,
+      timeoutMs: 3500,
+      temperature: 0.2,
+    });
+    if (orSummary) {
+      summary = orSummary.slice(0, 420);
+    }
+  }
+
+  // 1B. Gemini Search Grounding (when GEMINI_API_KEY is configured)
   const ai = getGeminiClient();
   if (ai) {
     try {

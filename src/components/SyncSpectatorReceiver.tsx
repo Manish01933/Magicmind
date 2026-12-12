@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, Search } from 'lucide-react';
+import { Mic, MoreVertical, Search, X } from 'lucide-react';
+import type { SpectatorLookMode } from '../server/syncRevealHub.ts';
+import {
+  FAVORITE_SITES,
+  FavoriteSiteIcon,
+  type FavoriteSiteConfig,
+} from './FavoriteSiteIcons.tsx';
 
 interface SyncTriggerPayload {
   id: string;
@@ -11,7 +17,7 @@ interface SyncTriggerPayload {
 }
 
 interface SyncSpectatorReceiverProps {
-  /** When true (inside Magician rehearsal simulator), shows destination URL instead of navigating the dashboard away */
+  /** When true (inside rehearsal preview), displays destination URL instead of navigating away */
   simulated?: boolean;
   onSimulatedRedirect?: (trigger: SyncTriggerPayload) => void;
 }
@@ -21,28 +27,77 @@ function buildWsUrl(): string {
   return `${protocol}//${window.location.host}/ws`;
 }
 
+function buildLocalFallbackUrl(siteId: FavoriteSiteConfig['id'], query: string): string {
+  const enc = encodeURIComponent(query);
+  switch (siteId) {
+    case 'imdb':
+      return `https://m.imdb.com/find/?q=${enc}`;
+    case 'amazon':
+      return `https://www.amazon.in/s?k=${enc}`;
+    case 'youtube':
+      return `https://m.youtube.com/results?search_query=${enc}`;
+    case 'ebay':
+      return `https://www.ebay.com/sch/i.html?_nkw=${enc}`;
+    case 'instagram':
+      return `https://www.instagram.com/explore/search/keyword/?q=${enc}`;
+    case 'facebook':
+      return `https://m.facebook.com/search/top/?q=${enc}`;
+    case 'twitter':
+      return `https://x.com/search?q=${enc}`;
+    case 'wikipedia':
+      return `https://en.m.wikipedia.org/w/index.php?search=${enc}`;
+    case 'google':
+    default:
+      return `https://www.google.com/search?q=${enc}`;
+  }
+}
+
 export function SyncSpectatorReceiver({
   simulated = false,
   onSimulatedRedirect,
 }: SyncSpectatorReceiverProps) {
   const [searchInput, setSearchInput] = useState('');
+  const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
+  const [lookMode, setLookMode] = useState<SpectatorLookMode>('favorites');
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
   const joinedAtRef = useRef<number>(Date.now());
   const redirectedRef = useRef<boolean>(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const onSimulatedRef = useRef(onSimulatedRedirect);
   onSimulatedRef.current = onSimulatedRedirect;
 
-  // Keep tab title 100% neutral on spectator phones
+  // Zero-save ephemeral browser mode: unregister any SW & clear caches on spectator phone
+  useEffect(() => {
+    if (simulated || typeof window === 'undefined') return;
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {
+          // ignore
+        });
+    }
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .catch(() => {
+          // ignore
+        });
+    }
+  }, [simulated]);
+
+  // Neutral browser tab title matching active Chrome clone look
   useEffect(() => {
     if (simulated || typeof document === 'undefined') return;
     const prev = document.title;
-    document.title = 'Google';
+    document.title = lookMode === 'chrome_google' ? 'Google' : 'Favorites';
     return () => {
       document.title = prev;
     };
-  }, [simulated]);
+  }, [simulated, lookMode]);
 
-  // Request Screen Wake Lock so the face-down phone stays awake & connected on the table
+  // Keep face-down phone awake & connected while on the table
   useEffect(() => {
     if (simulated || typeof navigator === 'undefined') return;
     let wakeLock: { release?: () => Promise<void> } | null = null;
@@ -56,7 +111,7 @@ export function SyncSpectatorReceiver({
           wakeLock = await navWithWake.wakeLock.request('screen');
         }
       } catch {
-        // Ignore if browser restricts wake lock
+        // ignore if unsupported
       }
     };
 
@@ -73,7 +128,7 @@ export function SyncSpectatorReceiver({
     };
   }, [simulated]);
 
-  // Real-time WebSocket + backup poll listener for instant REAL browser redirect
+  // Live WebSocket + resilient HTTP poll listener for instant REAL redirect
   useEffect(() => {
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -89,7 +144,7 @@ export function SyncSpectatorReceiver({
       }
       if (redirectedRef.current) return;
       redirectedRef.current = true;
-      // Replaces /s in the browser tab history stack and loads the REAL Google/Amazon/Wikipedia site!
+      // Overwrites /s in tab session history so pressing Back goes directly to previous Chrome page
       window.location.replace(trigger.targetUrl);
     };
 
@@ -110,6 +165,7 @@ export function SyncSpectatorReceiver({
           const msg = JSON.parse(event.data as string) as {
             type?: string;
             armed?: boolean;
+            spectatorLook?: SpectatorLookMode;
             joinedAt?: number;
             trigger?: SyncTriggerPayload;
           };
@@ -117,14 +173,21 @@ export function SyncSpectatorReceiver({
             if (typeof msg.joinedAt === 'number') {
               joinedAtRef.current = msg.joinedAt;
             }
+            if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
+              setLookMode(msg.spectatorLook);
+            }
             if (msg.armed === false && !simulated) {
               window.location.replace('https://www.google.com');
+            }
+          } else if (msg.type === 'sync:look') {
+            if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
+              setLookMode(msg.spectatorLook);
             }
           } else if (msg.type === 'sync:redirect' && msg.trigger) {
             executeRedirect(msg.trigger);
           }
         } catch {
-          // ignore malformed messages
+          // ignore
         }
       };
 
@@ -140,7 +203,7 @@ export function SyncSpectatorReceiver({
 
     connectWs();
 
-    // Resilient HTTP poll fallback in case cellular drops WS briefly while phone is face-down
+    // Backup poll for phones that briefly sleep while face-down
     pollTimer = setInterval(async () => {
       if (cancelled || redirectedRef.current) return;
       try {
@@ -148,8 +211,12 @@ export function SyncSpectatorReceiver({
         if (!res.ok) return;
         const data = (await res.json()) as {
           armed?: boolean;
+          spectatorLook?: SpectatorLookMode;
           redirect?: SyncTriggerPayload;
         };
+        if (data.spectatorLook === 'favorites' || data.spectatorLook === 'chrome_google') {
+          setLookMode(data.spectatorLook);
+        }
         if (data.armed === false && !simulated) {
           window.location.replace('https://www.google.com');
           return;
@@ -160,7 +227,7 @@ export function SyncSpectatorReceiver({
       } catch {
         // retry next tick
       }
-    }, 2200);
+    }, 1800);
 
     return () => {
       cancelled = true;
@@ -170,25 +237,35 @@ export function SyncSpectatorReceiver({
     };
   }, [simulated]);
 
-  // If the spectator manually submits a search on this standby Google screen, send them to real Google
-  const handleManualSearch = (e: React.FormEvent) => {
+  const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchInput.trim();
     if (!q || simulated) return;
-    window.location.replace(`https://www.google.com/search?q=${encodeURIComponent(q)}`);
+    window.location.replace(buildLocalFallbackUrl(selectedSite, q));
+  };
+
+  const handleIconTap = (site: FavoriteSiteConfig) => {
+    setSelectedSite(site.id);
+    if (simulated) return;
+    const q = searchInput.trim();
+    if (q) {
+      window.location.replace(buildLocalFallbackUrl(site.id, q));
+    } else {
+      inputRef.current?.focus();
+    }
   };
 
   if (simulated && simulatedTrigger) {
     return (
-      <div className="min-h-[360px] bg-white text-slate-900 rounded-2xl border border-slate-200 p-5 flex flex-col justify-between space-y-4">
-        <div className="space-y-2">
+      <div className="min-h-[260px] bg-white text-slate-900 rounded-2xl border border-slate-200 p-4 flex flex-col justify-between space-y-4">
+        <div className="space-y-1.5">
           <p className="text-xs font-semibold text-emerald-700">
-            Spectator Phone Redirected to Real Website
+            Spectator Phone Redirected to Real Site
           </p>
-          <p className="text-base font-semibold text-slate-900">
+          <p className="text-sm font-semibold text-slate-900">
             {simulatedTrigger.resolvedTitle || simulatedTrigger.query}
           </p>
-          <p className="text-xs font-mono-tabular text-slate-600 break-all bg-slate-100 p-3 rounded-lg">
+          <p className="text-[11px] font-mono-tabular text-slate-600 break-all bg-slate-100 p-2.5 rounded-lg">
             {simulatedTrigger.targetUrl}
           </p>
         </div>
@@ -197,79 +274,180 @@ export function SyncSpectatorReceiver({
             href={simulatedTrigger.targetUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-1 h-10 px-4 bg-[#1A73E8] text-white text-xs font-semibold rounded-lg flex items-center justify-center"
+            className="flex-1 h-10 px-3 bg-[#1A73E8] text-white text-xs font-semibold rounded-lg flex items-center justify-center"
           >
-            Open Real Destination
+            Open Real Site
           </a>
           <button
             type="button"
             onClick={() => setSimulatedTrigger(null)}
-            className="h-10 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg"
+            className="h-10 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded-lg"
           >
-            Reset Preview
+            Reset
           </button>
         </div>
       </div>
     );
   }
 
+  // Option B: Authentic Chrome Google New Tab Look (Google logo + Search pill + quick shortcuts)
+  if (lookMode === 'chrome_google') {
+    const quickShortcuts = FAVORITE_SITES.slice(0, 4);
+    return (
+      <div
+        className={`${
+          simulated ? 'min-h-[380px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
+        } bg-white text-[#202124] flex flex-col`}
+      >
+        <header className="px-4 py-3 flex items-center justify-between text-xs text-slate-600">
+          <div className="flex items-center gap-4">
+            <span className="font-medium text-[#1A73E8] border-b-2 border-[#1A73E8] pb-1">All</span>
+            <span>Images</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!simulated) window.location.replace('https://www.google.com');
+            }}
+            aria-label="Google"
+            className="w-8 h-8 rounded-full bg-[#1A73E8] text-white flex items-center justify-center text-xs font-medium"
+          >
+            G
+          </button>
+        </header>
+
+        <main className="flex-1 flex flex-col items-center justify-center px-5 pb-16">
+          <div className="mb-6 select-none" aria-label="Google">
+            <span className="text-4xl sm:text-5xl font-semibold tracking-tight">
+              <span className="text-[#4285F4]">G</span>
+              <span className="text-[#EA4335]">o</span>
+              <span className="text-[#FBBC05]">o</span>
+              <span className="text-[#4285F4]">g</span>
+              <span className="text-[#34A853]">l</span>
+              <span className="text-[#EA4335]">e</span>
+            </span>
+          </div>
+
+          <form onSubmit={handleManualSubmit} className="w-full max-w-lg space-y-6">
+            <div className="flex items-center gap-3 px-4 h-12 rounded-full border border-[#DFE1E5] shadow-xs bg-white">
+              <Search className="w-4 h-4 text-[#9AA0A6] shrink-0" />
+              <input
+                ref={inputRef}
+                type="search"
+                enterKeyHint="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search Google or type a URL"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                className="flex-1 text-base text-[#202124] bg-transparent focus:outline-none min-w-0"
+              />
+              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
+            </div>
+
+            <div className="grid grid-cols-4 gap-3 pt-1">
+              {quickShortcuts.map((site) => (
+                <button
+                  key={site.id}
+                  type="button"
+                  onClick={() => handleIconTap(site)}
+                  className="flex flex-col items-center gap-2 py-1 active:scale-95 transition-transform"
+                >
+                  <FavoriteSiteIcon id={site.id} />
+                  <span className="text-[12px] text-[#5F6368] truncate max-w-[70px]">
+                    {site.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </form>
+        </main>
+      </div>
+    );
+  }
+
+  // Default: Exact Favorites Chrome Clone
   return (
     <div
       className={`${
-        simulated ? 'min-h-[360px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
-      } bg-white text-slate-900 flex flex-col`}
+        simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
+      } bg-white text-[#202124] flex flex-col`}
     >
-      <header className="px-4 py-3 flex items-center justify-between text-xs text-slate-600">
-        <div className="flex items-center gap-4">
-          <span className="font-medium text-[#1A73E8] border-b-2 border-[#1A73E8] pb-1">All</span>
-          <span>Images</span>
-        </div>
-        <div className="w-8 h-8 rounded-full bg-[#1A73E8] text-white flex items-center justify-center text-xs font-medium">
-          G
-        </div>
-      </header>
+      <div className="w-full max-w-2xl mx-auto pt-4 sm:pt-8">
+        <header className="text-center pb-3.5">
+          <h1 className="text-[20px] sm:text-[22px] font-normal tracking-normal text-[#3C4043] select-none">
+            Favorites
+          </h1>
+        </header>
 
-      <main className="flex-1 flex flex-col items-center justify-center px-5 pb-16">
-        <div className="mb-6 select-none" aria-label="Google">
-          <span className="text-4xl sm:text-5xl font-semibold tracking-tight">
-            <span className="text-[#4285F4]">G</span>
-            <span className="text-[#EA4335]">o</span>
-            <span className="text-[#FBBC05]">o</span>
-            <span className="text-[#4285F4]">g</span>
-            <span className="text-[#34A853]">l</span>
-            <span className="text-[#EA4335]">e</span>
-          </span>
-        </div>
-
-        <form onSubmit={handleManualSearch} className="w-full max-w-lg">
-          <div className="flex items-center gap-3 px-4 h-12 rounded-full border border-slate-300 shadow-xs bg-white">
-            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+        <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
+          <form
+            onSubmit={handleManualSubmit}
+            className="flex-1 h-12 rounded-full border border-[#E2E4E8] bg-white px-4 flex items-center gap-3"
+          >
+            <button
+              type="submit"
+              aria-label="Search"
+              className="text-[#9AA0A6] flex items-center justify-center shrink-0"
+            >
+              <Search className="w-5 h-5" />
+            </button>
             <input
-              type="text"
+              ref={inputRef}
+              type="search"
+              enterKeyHint="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search Google or type a URL"
-              className="flex-1 text-sm text-slate-800 bg-transparent focus:outline-none"
+              placeholder="Search or type web address"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="flex-1 bg-transparent text-[17px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
             />
-            <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
-          </div>
+            {searchInput.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                aria-label="Clear"
+                className="w-7 h-7 rounded-full text-[#9AA0A6] flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </form>
 
-          <div className="flex items-center justify-center gap-3 mt-6">
-            <button
-              type="submit"
-              className="px-4 py-2 bg-[#F8F9FA] hover:bg-slate-100 rounded text-xs text-slate-700"
-            >
-              Google Search
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 bg-[#F8F9FA] hover:bg-slate-100 rounded text-xs text-slate-700"
-            >
-              I&apos;m Feeling Lucky
-            </button>
+          {/* Innocent non-suspicious 3-dot icon matching Chrome clone */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!simulated) window.location.replace('https://www.google.com');
+            }}
+            aria-label="Browser options"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5F6368] rounded-full shrink-0"
+          >
+            <MoreVertical className="w-5 h-5" />
+          </button>
+        </div>
+
+        <main className="px-3 sm:px-6 pt-7 pb-10">
+          <div className="grid grid-cols-4 gap-y-7 gap-x-2 sm:gap-x-6">
+            {FAVORITE_SITES.map((site) => (
+              <button
+                key={site.id}
+                type="button"
+                onClick={() => handleIconTap(site)}
+                className="flex flex-col items-center gap-2.5 py-1 rounded-2xl active:scale-95 transition-transform"
+              >
+                <FavoriteSiteIcon id={site.id} />
+                <span className="text-[13px] font-normal text-[#7A7E83] leading-tight truncate max-w-[78px]">
+                  {site.label}
+                </span>
+              </button>
+            ))}
           </div>
-        </form>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

@@ -10,20 +10,22 @@ import {
   BookOpen,
   Hash,
 } from 'lucide-react';
-import type { AmazonRegion, SyncRevealTargetMode } from '../server/syncRevealHub.ts';
+import type { AmazonRegion } from '../server/syncRevealHub.ts';
+
+type LegacyNotesMode = 'google_images' | 'amazon_product' | 'wikipedia' | 'number';
 
 interface SyncRevealNotesAppProps {
-  initialMode: SyncRevealTargetMode;
+  initialMode: LegacyNotesMode;
   amazonRegion?: AmazonRegion;
   connectedSpectators: number;
   onExit: () => void;
-  onPushed?: (mode: SyncRevealTargetMode, query: string, targetUrl?: string) => void;
+  onPushed?: (mode: LegacyNotesMode, query: string, targetUrl?: string) => void;
   /** Optional legacy session credentials when opened from Classic Magic Mind dashboard */
   sessionCode?: string;
   controlSecret?: string;
 }
 
-const MODE_LABELS: Record<SyncRevealTargetMode, { label: string; short: string }> = {
+const MODE_LABELS: Record<LegacyNotesMode, { label: string; short: string }> = {
   google_images: { label: 'Google Images', short: 'Images' },
   amazon_product: { label: 'Amazon Product', short: 'Amazon' },
   wikipedia: { label: 'Wikipedia', short: 'Wiki' },
@@ -39,7 +41,7 @@ export function SyncRevealNotesApp({
   sessionCode,
   controlSecret,
 }: SyncRevealNotesAppProps) {
-  const [noteMode, setNoteMode] = useState<SyncRevealTargetMode>(initialMode);
+  const [noteMode, setNoteMode] = useState<LegacyNotesMode>(initialMode);
   const [noteText, setNoteText] = useState('');
   const [pushState, setPushState] = useState<'idle' | 'sending' | 'locked'>('idle');
   const [showSecretBar, setShowSecretBar] = useState(false);
@@ -185,7 +187,7 @@ export function SyncRevealNotesApp({
     }
   };
 
-  const handleModeSwitch = (nextMode: SyncRevealTargetMode) => {
+  const handleModeSwitch = (nextMode: LegacyNotesMode) => {
     setNoteMode(nextMode);
     lastPushedKeyRef.current = '';
     // Keep server hub mode in sync
@@ -265,7 +267,7 @@ export function SyncRevealNotesApp({
                 ['amazon_product', 'Amazon', ShoppingBag],
                 ['wikipedia', 'Wiki', BookOpen],
                 ['number', 'Number', Hash],
-              ] as Array<[SyncRevealTargetMode, string, React.ComponentType<{ className?: string }>]>
+              ] as Array<[LegacyNotesMode, string, React.ComponentType<{ className?: string }>]>
             ).map(([m, label, Icon]) => (
               <button
                 key={m}

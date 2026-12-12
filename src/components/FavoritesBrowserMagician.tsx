@@ -1,0 +1,810 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  MoreVertical,
+  Power,
+  QrCode,
+  Search,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  AmazonRegion,
+  SpectatorLookMode,
+  SyncHubPublicState,
+  SyncRevealTargetMode,
+} from '../server/syncRevealHub.ts';
+import {
+  FAVORITE_SITES,
+  FavoriteSiteIcon,
+  type FavoriteSiteConfig,
+} from './FavoriteSiteIcons.tsx';
+import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
+
+function buildWsUrl(): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
+}
+
+function loadBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function saveBoolPref(key: string, val: boolean) {
+  try {
+    window.localStorage.setItem(key, val ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function FavoritesBrowserMagician() {
+  const [query, setQuery] = useState('');
+  const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
+  const [googleUsesImages, setGoogleUsesImages] = useState<boolean>(() =>
+    loadBoolPref('fav_google_images', false)
+  );
+  const [openOnMyPhone, setOpenOnMyPhone] = useState<boolean>(() =>
+    loadBoolPref('fav_open_local', true)
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [showSimulator, setShowSimulator] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [justPushed, setJustPushed] = useState(false);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
+  const [openrouterActive, setOpenrouterActive] = useState(false);
+  const [aiModel, setAiModel] = useState<string | null>(null);
+
+  const [hubState, setHubState] = useState<SyncHubPublicState>({
+    armed: true,
+    aiSmartFix: true,
+    mode: 'google',
+    amazonRegion: 'amazon.in',
+    spectatorLook: 'favorites',
+    spectatorCount: 0,
+    lastTrigger: null,
+    history: [],
+  });
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const spectatorUrl = useMemo(() => {
+    return `${publicOrigin.replace(/\/+$/, '')}/s`;
+  }, [publicOrigin]);
+
+  const shortDisplayUrl = useMemo(() => {
+    return spectatorUrl.replace(/^https?:\/\//i, '');
+  }, [spectatorUrl]);
+
+  useEffect(() => {
+    document.title = 'Favorites';
+  }, []);
+
+  // Resolve public domain (e.g. https://www.19cart.shop) and AI status
+  useEffect(() => {
+    let active = true;
+    fetch('/api/config/public-url', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { publicUrl?: string | null } | null) => {
+        if (!active || !data) return;
+        const currentHost = window.location.hostname;
+        const isLocalOrPreview =
+          currentHost === 'localhost' ||
+          currentHost === '127.0.0.1' ||
+          currentHost.endsWith('.run.app');
+        if (data.publicUrl && isLocalOrPreview) {
+          setPublicOrigin(data.publicUrl.replace(/\/+$/, ''));
+        } else {
+          setPublicOrigin(window.location.origin);
+        }
+      })
+      .catch(() => {
+        // fallback to window.location.origin
+      });
+
+    fetch('/api/ai/status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { openrouterConfigured?: boolean; model?: string | null } | null) => {
+        if (!active || !data) return;
+        setOpenrouterActive(Boolean(data.openrouterConfigured));
+        setAiModel(data.model || null);
+      })
+      .catch(() => {
+        // ignore
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Real-time WebSocket connection to SyncRevealHub
+  useEffect(() => {
+    let cancelled = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const fetchInitial = async () => {
+      try {
+        const res = await fetch('/api/sync/state', { cache: 'no-store' });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as SyncHubPublicState;
+          if (data && Array.isArray(data.history)) {
+            setHubState(data);
+          }
+        }
+      } catch {
+        // retry via WS
+      }
+    };
+    void fetchInitial();
+
+    const connect = () => {
+      if (cancelled) return;
+      const ws = new WebSocket(buildWsUrl());
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        ws.send(JSON.stringify({ type: 'sync:join', role: 'magician' }));
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data as string) as {
+            type?: string;
+            state?: SyncHubPublicState;
+          };
+          if (msg.type === 'sync:state' && msg.state) {
+            setHubState(msg.state);
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.onclose = () => {
+        if (cancelled) return;
+        reconnectTimer = setTimeout(connect, 1500);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, []);
+
+  // Generate QR lazily when magician opens QR inside ⋮ menu
+  useEffect(() => {
+    if (!showQr || !menuOpen) return;
+    let active = true;
+    QRCode.toDataURL(spectatorUrl, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#111827', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
+  }, [showQr, menuOpen, spectatorUrl]);
+
+  const updateConfig = useCallback(
+    async (patch: {
+      armed?: boolean;
+      aiSmartFix?: boolean;
+      mode?: SyncRevealTargetMode;
+      amazonRegion?: AmazonRegion;
+      spectatorLook?: SpectatorLookMode;
+    }) => {
+      setHubState((prev) => ({
+        ...prev,
+        armed: patch.armed ?? prev.armed,
+        aiSmartFix: patch.aiSmartFix ?? prev.aiSmartFix,
+        mode: patch.mode ?? prev.mode,
+        amazonRegion: patch.amazonRegion ?? prev.amazonRegion,
+        spectatorLook: patch.spectatorLook ?? prev.spectatorLook,
+      }));
+      try {
+        const res = await fetch('/api/sync/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as SyncHubPublicState | { state?: SyncHubPublicState };
+          const next = 'state' in data && data.state ? data.state : (data as SyncHubPublicState);
+          if (next && Array.isArray(next.history)) {
+            setHubState(next);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
+
+  const resolveModeForSite = (siteId: FavoriteSiteConfig['id']): SyncRevealTargetMode => {
+    if (siteId === 'google' && googleUsesImages) {
+      return 'google_images';
+    }
+    return siteId;
+  };
+
+  const executeRemoteSearch = async (siteId: FavoriteSiteConfig['id'], rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean || submitting) return;
+
+    const targetMode = resolveModeForSite(siteId);
+    setSubmitting(true);
+
+    try {
+      const res = await fetch('/api/sync/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: targetMode,
+          query: clean,
+          amazonRegion: hubState.amazonRegion,
+        }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          trigger?: { targetUrl?: string };
+          state?: SyncHubPublicState;
+        };
+        if (data.state && Array.isArray(data.state.history)) {
+          setHubState(data.state);
+        }
+
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([35]);
+        }
+
+        const realUrl = data.trigger?.targetUrl;
+        if (openOnMyPhone && realUrl && /^https:\/\//i.test(realUrl)) {
+          // Feels 100% like Chrome on Magician's phone too; Back returns cleanly to Favorites
+          window.location.href = realUrl;
+          return;
+        }
+
+        // Silent mode: stay on Favorites, clear search box cleanly
+        setQuery('');
+        setJustPushed(true);
+        setTimeout(() => setJustPushed(false), 1800);
+        inputRef.current?.blur();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    void executeRemoteSearch(selectedSite, query);
+  };
+
+  const handleSiteTap = (site: FavoriteSiteConfig) => {
+    setSelectedSite(site.id);
+    if (query.trim().length > 0) {
+      // Spectator typed a thought and tapped this platform icon -> instant remote sync!
+      void executeRemoteSearch(site.id, query);
+    } else {
+      // Spectator tapped a platform first -> focus search box so they type their thought
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(spectatorUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearHistory = async () => {
+    try {
+      const res = await fetch('/api/sync/clear', { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json()) as SyncHubPublicState;
+        if (data && Array.isArray(data.history)) {
+          setHubState(data);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const activeSiteObj = FAVORITE_SITES.find((s) => s.id === selectedSite) || FAVORITE_SITES[0];
+
+  return (
+    <div className="min-h-screen bg-white text-[#202124] flex flex-col">
+      {/* Authentic Mobile Chrome "Favorites" Top Area */}
+      <div className="w-full max-w-2xl mx-auto pt-4 sm:pt-8">
+        <header className="text-center pb-3.5">
+          <h1 className="text-[20px] sm:text-[22px] font-normal tracking-normal text-[#3C4043] select-none">
+            Favorites
+          </h1>
+        </header>
+
+        {/* Search Pill + 3-Dots Menu (Exact Screenshot Layout) */}
+        <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex-1 h-12 rounded-full border border-[#E2E4E8] bg-white px-4 flex items-center gap-3 focus-within:border-[#C6CACF] transition-colors"
+          >
+            <button
+              type="submit"
+              aria-label="Search"
+              className="text-[#9AA0A6] hover:text-[#5F6368] flex items-center justify-center shrink-0"
+            >
+              <Search className="w-5 h-5" />
+            </button>
+
+            <input
+              ref={inputRef}
+              type="search"
+              enterKeyHint="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                selectedSite === 'google'
+                  ? 'Search or type web address'
+                  : `Search ${activeSiteObj.label}`
+              }
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="flex-1 bg-transparent text-[17px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
+            />
+
+            {query.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  inputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                className="w-7 h-7 rounded-full text-[#9AA0A6] hover:text-[#5F6368] flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </form>
+
+          {/* Discreet 3-Vertical-Dots Browser Menu — Opens Magician Remote Link & Settings */}
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Browser menu"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5F6368] hover:text-[#202124] rounded-full active:bg-slate-100 relative shrink-0"
+          >
+            <MoreVertical className="w-5 h-5" />
+            {(hubState.spectatorCount > 0 || justPushed) && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full absolute bottom-2 right-2.5 ${
+                  justPushed ? 'bg-emerald-500' : 'bg-emerald-500/80'
+                }`}
+              />
+            )}
+          </button>
+        </div>
+
+        {/* 4-Column Favorites Brand Grid (Exact 9 Icons from Screenshot) */}
+        <main className="px-3 sm:px-6 pt-7 pb-12">
+          <div className="grid grid-cols-4 gap-y-7 gap-x-2 sm:gap-x-6">
+            {FAVORITE_SITES.map((site) => {
+              const isSelected = selectedSite === site.id;
+              return (
+                <button
+                  key={site.id}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleSiteTap(site)}
+                  className="flex flex-col items-center gap-2.5 py-1 rounded-2xl active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4]/40"
+                >
+                  <div
+                    className={`rounded-full p-0.5 transition-shadow ${
+                      isSelected && query.length === 0
+                        ? 'ring-2 ring-[#4285F4]/35'
+                        : ''
+                    }`}
+                  >
+                    <FavoriteSiteIcon id={site.id} />
+                  </div>
+                  <span className="text-[13px] font-normal text-[#7A7E83] leading-tight truncate max-w-[78px]">
+                    {site.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </main>
+      </div>
+
+      {/* Hidden Magician Control Drawer (Only opens when tapping ⋮ three dots) */}
+      {menuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-end sm:items-center justify-center"
+          onClick={() => setMenuOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[88vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Remote Sync Settings</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {hubState.spectatorCount > 0
+                    ? `${hubState.spectatorCount} Spectator ${
+                        hubState.spectatorCount === 1 ? 'Phone' : 'Phones'
+                      } Connected Live`
+                    : 'Waiting for spectator phone to open link'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                aria-label="Close menu"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Spectator Remote Clone Link */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  Spectator Phone Link (Chrome Clone)
+                </span>
+                <span
+                  className={`text-xs font-medium inline-flex items-center gap-1.5 ${
+                    hubState.spectatorCount > 0 ? 'text-emerald-600' : 'text-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      hubState.spectatorCount > 0 ? 'bg-emerald-500' : 'bg-slate-300'
+                    }`}
+                  />
+                  {hubState.spectatorCount > 0 ? 'Connected' : 'Offline'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+                  <span className="font-mono-tabular text-sm font-semibold text-slate-900 truncate">
+                    {shortDisplayUrl}
+                  </span>
+                  <a
+                    href="/s"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>Open</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowQr((v) => !v)}
+                  aria-label="Show QR code"
+                  className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center shrink-0 ${
+                    showQr
+                      ? 'bg-blue-50 border-blue-300 text-blue-700'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> on
+                the spectator’s phone (Incognito tab leaves zero Chrome History) and place it
+                face-down. When redirected, pressing Back goes straight to their previous Chrome
+                page—never back to <span className="font-mono-tabular">{shortDisplayUrl}</span>.
+              </p>
+
+              {showQr && qrDataUrl && (
+                <div className="pt-2 flex items-center justify-center">
+                  <img
+                    src={qrDataUrl}
+                    alt="QR code for spectator phone"
+                    className="w-40 h-40 rounded-xl border border-slate-200 p-2 bg-white"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Settings Controls */}
+            <div className="space-y-3 pt-2 border-t border-slate-100">
+              {/* Spectator Chrome Clone Look */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">Spectator Screen (/s)</p>
+                  <p className="text-[11px] text-slate-500">Choose Chrome clone style on spectator phone</p>
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => void updateConfig({ spectatorLook: 'favorites' })}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      hubState.spectatorLook === 'favorites'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Favorites
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void updateConfig({ spectatorLook: 'chrome_google' })}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      hubState.spectatorLook === 'chrome_google'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Chrome Google
+                  </button>
+                </div>
+              </div>
+
+              {/* Google Search vs Google Images */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">Google Icon Opens</p>
+                  <p className="text-[11px] text-slate-500">Choose web search or Google Images</p>
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleUsesImages(false);
+                      saveBoolPref('fav_google_images', false);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      !googleUsesImages ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Search
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleUsesImages(true);
+                      saveBoolPref('fav_google_images', true);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      googleUsesImages ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Images
+                  </button>
+                </div>
+              </div>
+
+              {/* Magician phone behavior after search */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">After Search on My Phone</p>
+                  <p className="text-[11px] text-slate-500">Open real page here too, or reset silently</p>
+                </div>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenOnMyPhone(true);
+                      saveBoolPref('fav_open_local', true);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      openOnMyPhone ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Open Site
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenOnMyPhone(false);
+                      saveBoolPref('fav_open_local', false);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      !openOnMyPhone ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Stay Here
+                  </button>
+                </div>
+              </div>
+
+              {/* Amazon Store */}
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold text-slate-800">Amazon Store</p>
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  {(['amazon.in', 'amazon.com', 'amazon.co.uk'] as AmazonRegion[]).map((reg) => (
+                    <button
+                      key={reg}
+                      type="button"
+                      onClick={() => void updateConfig({ amazonRegion: reg })}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors ${
+                        hubState.amazonRegion === reg
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {reg.replace('amazon.', '')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Armed + OpenRouter Auto-Fix toggles */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void updateConfig({ armed: !hubState.armed })}
+                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                    hubState.armed
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>{hubState.armed ? 'Link Armed' : 'Disarmed'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void updateConfig({ aiSmartFix: !hubState.aiSmartFix })}
+                  title={
+                    openrouterActive
+                      ? `OpenRouter active (${aiModel || 'auto'})`
+                      : 'Set OPENROUTER_API_KEY in Railway Variables to enable typo fix'
+                  }
+                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                    openrouterActive && hubState.aiSmartFix
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {openrouterActive
+                      ? hubState.aiSmartFix
+                        ? 'AI Fix On'
+                        : 'AI Fix Off'
+                      : 'OpenRouter Ready'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Recent Synced Searches */}
+            <div className="space-y-2.5 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">Recent Synced Searches</span>
+                {hubState.history.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearHistory()}
+                    className="text-xs text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+
+              {hubState.history.length === 0 ? (
+                <p className="text-xs text-slate-400">No searches synced yet.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {hubState.history.slice(0, 5).map((item) => (
+                    <div key={item.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-slate-900 truncate">
+                          {item.query}
+                          {item.originalQuery && (
+                            <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                              (from &ldquo;{item.originalQuery}&rdquo;)
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {item.mode} ·{' '}
+                          {item.deliveredCount > 0
+                            ? `Sent to ${item.deliveredCount} phone`
+                            : 'Queued'}
+                        </p>
+                      </div>
+                      <a
+                        href={item.targetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-blue-600 hover:underline shrink-0"
+                      >
+                        Open
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Rehearsal Simulator Toggle */}
+            <div className="pt-2 border-t border-slate-100 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowSimulator((v) => !v)}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>{showSimulator ? 'Hide Spectator Phone Preview' : 'Test Spectator Phone Here'}</span>
+              </button>
+
+              {showSimulator && (
+                <div className="pt-1">
+                  <SyncSpectatorReceiver simulated />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
