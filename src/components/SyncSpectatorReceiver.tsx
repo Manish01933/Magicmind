@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MoreVertical, Search, X } from 'lucide-react';
+import {
+  Home,
+  Mic,
+  MoreVertical,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import type { SpectatorLookMode } from '../server/syncRevealHub.ts';
 import {
   FAVORITE_SITES,
@@ -59,6 +67,7 @@ export function SyncSpectatorReceiver({
   const [searchInput, setSearchInput] = useState('');
   const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
   const [lookMode, setLookMode] = useState<SpectatorLookMode>('favorites');
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
   const joinedAtRef = useRef<number>(Date.now());
   const redirectedRef = useRef<boolean>(false);
@@ -85,6 +94,16 @@ export function SyncSpectatorReceiver({
           // ignore
         });
     }
+  }, [simulated]);
+
+  // Track browser fullscreen state so Chrome domain mask bar only renders when real bar is hidden
+  useEffect(() => {
+    if (simulated || typeof document === 'undefined') return;
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [simulated]);
 
   // Neutral browser tab title matching active Chrome clone look
@@ -144,7 +163,10 @@ export function SyncSpectatorReceiver({
       }
       if (redirectedRef.current) return;
       redirectedRef.current = true;
-      // Overwrites /s in tab session history so pressing Back goes directly to previous Chrome page
+      // Exit fullscreen cleanly if active, then overwrite /s in tab history with real destination
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
       window.location.replace(trigger.targetUrl);
     };
 
@@ -237,6 +259,18 @@ export function SyncSpectatorReceiver({
     };
   }, [simulated]);
 
+  // First tap anywhere on Android Chrome hides the real 19cart.shop/s bar in fullscreen
+  const enterFullscreenIfSupported = () => {
+    if (simulated || typeof document === 'undefined') return;
+    if (document.fullscreenElement) return;
+    const el = document.documentElement;
+    if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen().catch(() => {
+        // Browsers like iOS Safari ignore fullscreen quietly
+      });
+    }
+  };
+
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchInput.trim();
@@ -290,15 +324,53 @@ export function SyncSpectatorReceiver({
     );
   }
 
-  // Option B: Authentic Chrome Google New Tab Look (Google logo + Search pill + quick shortcuts)
+  // Shown ONLY when real browser bar is hidden via fullscreen on Android Chrome
+  const ChromeMaskedTopBar = isFullscreen ? (
+    <div className="w-full bg-[#202124] text-[#E8EAED] px-3 h-14 flex items-center justify-between gap-2.5 select-none">
+      <button
+        type="button"
+        onClick={() => window.location.replace('https://www.google.com')}
+        aria-label="Home"
+        className="w-9 h-9 rounded-full flex items-center justify-center text-[#E8EAED]"
+      >
+        <Home className="w-5 h-5" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => inputRef.current?.focus()}
+        className="flex-1 h-10 rounded-full bg-[#303134] px-3.5 flex items-center gap-2.5 text-left min-w-0"
+      >
+        <SlidersHorizontal className="w-4 h-4 text-[#BDC1C6] shrink-0" />
+        <span className="text-[15px] text-[#E8EAED] truncate">google.com</span>
+      </button>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="w-8 h-8 rounded-full flex items-center justify-center text-[#E8EAED]">
+          <Plus className="w-5 h-5" />
+        </span>
+        <span className="w-6 h-6 rounded-md border-[1.75px] border-[#E8EAED] flex items-center justify-center text-[11px] font-semibold">
+          1
+        </span>
+        <span className="w-8 h-8 rounded-full flex items-center justify-center text-[#E8EAED]">
+          <MoreVertical className="w-5 h-5" />
+        </span>
+      </div>
+    </div>
+  ) : null;
+
+  // Option B: Chrome Google New Tab Look
   if (lookMode === 'chrome_google') {
     const quickShortcuts = FAVORITE_SITES.slice(0, 4);
     return (
       <div
+        onClick={enterFullscreenIfSupported}
         className={`${
           simulated ? 'min-h-[380px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
         } bg-white text-[#202124] flex flex-col`}
       >
+        {ChromeMaskedTopBar}
+
         <header className="px-4 py-3 flex items-center justify-between text-xs text-slate-600">
           <div className="flex items-center gap-4">
             <span className="font-medium text-[#1A73E8] border-b-2 border-[#1A73E8] pb-1">All</span>
@@ -370,10 +442,13 @@ export function SyncSpectatorReceiver({
   // Default: Exact Favorites Chrome Clone
   return (
     <div
+      onClick={enterFullscreenIfSupported}
       className={`${
         simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
       } bg-white text-[#202124] flex flex-col`}
     >
+      {ChromeMaskedTopBar}
+
       <div className="w-full max-w-2xl mx-auto pt-4 sm:pt-8">
         <header className="text-center pb-3.5">
           <h1 className="text-[20px] sm:text-[22px] font-normal tracking-normal text-[#3C4043] select-none">
@@ -417,7 +492,6 @@ export function SyncSpectatorReceiver({
             )}
           </form>
 
-          {/* Innocent non-suspicious 3-dot icon matching Chrome clone */}
           <button
             type="button"
             onClick={() => {

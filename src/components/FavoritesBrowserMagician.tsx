@@ -553,9 +553,11 @@ export function FavoritesBrowserMagician() {
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
                 Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> on
-                the spectator’s phone (Incognito tab leaves zero Chrome History) and place it
-                face-down. When redirected, pressing Back goes straight to their previous Chrome
-                page—never back to <span className="font-mono-tabular">{shortDisplayUrl}</span>.
+                the spectator’s phone (Incognito leaves zero Chrome History). On Android Chrome, tap
+                the screen once to hide the URL bar in fullscreen (shows{' '}
+                <span className="font-mono-tabular text-slate-700">google.com</span>) or place it
+                face-down—after redirect, pressing Back skips{' '}
+                <span className="font-mono-tabular">{shortDisplayUrl}</span>.
               </p>
 
               {showQr && qrDataUrl && (
