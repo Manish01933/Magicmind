@@ -6,7 +6,11 @@ import {
   FavoriteSiteIcon,
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
-import { GoogleWordmark } from './ChromeSharedUI.tsx';
+import {
+  ChromeMaskedTopBar,
+  GoogleWordmark,
+  useDoubleTapFullscreen,
+} from './ChromeSharedUI.tsx';
 
 interface SyncTriggerPayload {
   id: string;
@@ -61,11 +65,14 @@ export function SyncSpectatorReceiver({
   const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
   const [lookMode, setLookMode] = useState<SpectatorLookMode>('favorites');
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
+  const { isFullscreen, handleContainerClick, exitFullscreen } = useDoubleTapFullscreen(simulated);
   const joinedAtRef = useRef<number>(Date.now());
   const redirectedRef = useRef<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onSimulatedRef = useRef(onSimulatedRedirect);
   onSimulatedRef.current = onSimulatedRedirect;
+  const exitFullscreenRef = useRef(exitFullscreen);
+  exitFullscreenRef.current = exitFullscreen;
 
   // Zero-save ephemeral browser mode: unregister any SW & clear caches on spectator phone
   useEffect(() => {
@@ -145,6 +152,7 @@ export function SyncSpectatorReceiver({
       }
       if (redirectedRef.current) return;
       redirectedRef.current = true;
+      exitFullscreenRef.current();
       window.location.replace(trigger.targetUrl);
     };
 
@@ -177,6 +185,7 @@ export function SyncSpectatorReceiver({
               setLookMode(msg.spectatorLook);
             }
             if (msg.armed === false && !simulated) {
+              exitFullscreenRef.current();
               window.location.replace('https://www.google.com');
             }
           } else if (msg.type === 'sync:look') {
@@ -218,6 +227,7 @@ export function SyncSpectatorReceiver({
           setLookMode(data.spectatorLook);
         }
         if (data.armed === false && !simulated) {
+          exitFullscreenRef.current();
           window.location.replace('https://www.google.com');
           return;
         }
@@ -239,6 +249,7 @@ export function SyncSpectatorReceiver({
 
   const navigateCleanly = (url: string) => {
     if (simulated) return;
+    exitFullscreen();
     window.location.replace(url);
   };
 
@@ -295,15 +306,26 @@ export function SyncSpectatorReceiver({
     );
   }
 
+  const maskedTopBar = isFullscreen ? (
+    <ChromeMaskedTopBar
+      onHomeClick={() => navigateCleanly('https://www.google.com')}
+      onAddressBarClick={() => inputRef.current?.focus()}
+      onMenuClick={() => navigateCleanly('https://www.google.com')}
+    />
+  ) : null;
+
   // Option B: Minimal Google New Tab Look (4 shortcuts)
   if (lookMode === 'chrome_google') {
     const quickShortcuts = FAVORITE_SITES.slice(0, 4);
     return (
       <div
+        onClick={handleContainerClick}
         className={`${
           simulated ? 'min-h-[380px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
         } bg-white text-[#202124] flex flex-col`}
       >
+        {maskedTopBar}
+
         <header className="px-4 py-3 flex items-center justify-between text-xs text-slate-600">
           <div className="flex items-center gap-4">
             <span className="font-medium text-[#1A73E8] border-b-2 border-[#1A73E8] pb-1">All</span>
@@ -368,10 +390,13 @@ export function SyncSpectatorReceiver({
   // Default: Google + Search Google or type a URL + 9 Shortcuts (Matches Magician Screen)
   return (
     <div
+      onClick={handleContainerClick}
       className={`${
         simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
       } bg-white text-[#202124] flex flex-col`}
     >
+      {maskedTopBar}
+
       <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8">
         <header className="text-center pb-4 flex items-center justify-center">
           <GoogleWordmark />
