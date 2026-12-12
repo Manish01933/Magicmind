@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Hash,
   Mic,
   MoreVertical,
   Power,
@@ -16,6 +17,8 @@ import {
 } from 'lucide-react';
 import type {
   AmazonRegion,
+  NumberForceConfig,
+  NumberForceTiming,
   SpectatorLookMode,
   SyncHubPublicState,
   SyncRevealTargetMode,
@@ -82,13 +85,22 @@ export function FavoritesBrowserMagician() {
     mode: 'google',
     amazonRegion: 'amazon.in',
     spectatorLook: 'favorites',
+    numberForce: {
+      enabled: false,
+      targetNumber: '1408',
+      forceTiming: 'on_submit',
+      autoDisarm: true,
+      singlePhoneForce: false,
+    },
     spectatorCount: 0,
     lastTrigger: null,
     history: [],
   });
+  const [forceTargetDraft, setForceTargetDraft] = useState('1408');
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const targetSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { isFullscreen, handleContainerClick, exitFullscreen } = useDoubleTapFullscreen(false);
 
@@ -228,6 +240,14 @@ export function FavoritesBrowserMagician() {
     };
   }, [showQr, menuOpen, spectatorUrl]);
 
+  // Keep local target draft synced when server broadcasts updates
+  useEffect(() => {
+    const serverTarget = hubState.numberForce?.targetNumber;
+    if (typeof serverTarget === 'string') {
+      setForceTargetDraft((prev) => (prev === serverTarget ? prev : serverTarget));
+    }
+  }, [hubState.numberForce?.targetNumber]);
+
   const updateConfig = useCallback(
     async (patch: {
       armed?: boolean;
@@ -235,6 +255,7 @@ export function FavoritesBrowserMagician() {
       mode?: SyncRevealTargetMode;
       amazonRegion?: AmazonRegion;
       spectatorLook?: SpectatorLookMode;
+      numberForce?: Partial<NumberForceConfig>;
     }) => {
       setHubState((prev) => ({
         ...prev,
@@ -243,6 +264,9 @@ export function FavoritesBrowserMagician() {
         mode: patch.mode ?? prev.mode,
         amazonRegion: patch.amazonRegion ?? prev.amazonRegion,
         spectatorLook: patch.spectatorLook ?? prev.spectatorLook,
+        numberForce: patch.numberForce
+          ? { ...prev.numberForce, ...patch.numberForce }
+          : prev.numberForce,
       }));
       try {
         const res = await fetch('/api/sync/config', {
@@ -263,6 +287,21 @@ export function FavoritesBrowserMagician() {
     },
     []
   );
+
+  const handleForceTargetInputChange = (val: string) => {
+    const cleaned = val.slice(0, 40);
+    setForceTargetDraft(cleaned);
+    if (targetSyncTimerRef.current) clearTimeout(targetSyncTimerRef.current);
+    targetSyncTimerRef.current = setTimeout(() => {
+      void updateConfig({ numberForce: { targetNumber: cleaned.trim() || '1408' } });
+    }, 280);
+  };
+
+  const applyPresetTarget = (val: string) => {
+    if (targetSyncTimerRef.current) clearTimeout(targetSyncTimerRef.current);
+    setForceTargetDraft(val);
+    void updateConfig({ numberForce: { targetNumber: val, enabled: true } });
+  };
 
   const resolveModeForSite = (siteId: FavoriteSiteConfig['id']): SyncRevealTargetMode => {
     if (siteId === 'google' && googleUsesImages) {
@@ -292,6 +331,7 @@ export function FavoritesBrowserMagician() {
       if (res.ok) {
         const data = (await res.json()) as {
           trigger?: { targetUrl?: string };
+          localTargetUrl?: string | null;
           state?: SyncHubPublicState;
         };
         if (data.state && Array.isArray(data.state.history)) {
@@ -302,15 +342,15 @@ export function FavoritesBrowserMagician() {
           navigator.vibrate([35]);
         }
 
-        const realUrl = data.trigger?.targetUrl;
-        if (openOnMyPhone && realUrl && /^https:\/\//i.test(realUrl)) {
+        const localUrl = data.localTargetUrl || data.trigger?.targetUrl;
+        if (openOnMyPhone && localUrl && /^https:\/\//i.test(localUrl)) {
           // Exit fullscreen cleanly, then open real Google/Amazon/YouTube result so Back returns cleanly
           exitFullscreen();
-          window.location.href = realUrl;
+          window.location.href = localUrl;
           return;
         }
 
-        // Silent mode: stay on Favorites, clear search box cleanly
+        // Silent mode: stay on Google screen, clear search box cleanly
         setQuery('');
         setJustPushed(true);
         setTimeout(() => setJustPushed(false), 1800);
@@ -319,6 +359,22 @@ export function FavoritesBrowserMagician() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleQueryChange = (nextVal: string) => {
+    const nf = hubState.numberForce;
+    const target = (nf?.targetNumber || '').trim();
+    if (nf?.enabled && nf.forceTiming === 'keystroke_mask' && target.length > 0) {
+      if (nextVal.length === 0) {
+        setQuery('');
+      } else if (nextVal.length < query.length) {
+        setQuery(target.slice(0, nextVal.length));
+      } else {
+        setQuery(target.slice(0, Math.min(nextVal.length, target.length)));
+      }
+      return;
+    }
+    setQuery(nextVal);
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -406,7 +462,7 @@ export function FavoritesBrowserMagician() {
               type="search"
               enterKeyHint="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => handleQueryChange(e.target.value)}
               placeholder={
                 selectedSite === 'google'
                   ? 'Search Google or type a URL'
@@ -759,6 +815,171 @@ export function FavoritesBrowserMagician() {
                       : 'OpenRouter Ready'}
                   </span>
                 </button>
+              </div>
+            </div>
+
+            {/* Covert PIN, Birthday & Number Mind-Reading Force */}
+            <div className="space-y-3 pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Hash className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+                    <p className="text-xs font-semibold text-slate-900">
+                      Number Force (PIN / Birthday)
+                    </p>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                    {hubState.numberForce.enabled
+                      ? `Active · Target: ${forceTargetDraft || hubState.numberForce.targetNumber}`
+                      : 'Off · Normal Google search active'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateConfig({
+                      numberForce: {
+                        enabled: !hubState.numberForce.enabled,
+                        targetNumber: forceTargetDraft.trim() || '1408',
+                      },
+                    })
+                  }
+                  className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold shrink-0 transition-colors ${
+                    hubState.numberForce.enabled
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {hubState.numberForce.enabled ? 'Force ON' : 'Force OFF'}
+                </button>
+              </div>
+
+              <div className="space-y-2.5 bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="number-force-target"
+                    className="block text-[11px] font-medium text-slate-600"
+                  >
+                    Secret Target PIN, Birthday, or Number
+                  </label>
+                  <input
+                    id="number-force-target"
+                    type="text"
+                    value={forceTargetDraft}
+                    onChange={(e) => handleForceTargetInputChange(e.target.value)}
+                    onBlur={() =>
+                      void updateConfig({
+                        numberForce: { targetNumber: forceTargetDraft.trim() || '1408' },
+                      })
+                    }
+                    placeholder="e.g. 1408 or 14/08/1998"
+                    autoComplete="off"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-base font-mono-tabular font-semibold text-slate-900 focus:outline-none focus:border-slate-400"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pin = String(Math.floor(1000 + Math.random() * 9000));
+                      applyPresetTarget(pin);
+                    }}
+                    className="min-h-[40px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Random PIN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyPresetTarget('14/08/1998')}
+                    className="min-h-[40px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Birthday
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForceTargetDraft('');
+                      void updateConfig({ numberForce: { enabled: false, targetNumber: '' } });
+                    }}
+                    className="min-h-[40px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700">Force Mode</span>
+                    <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+                      {(
+                        [
+                          { id: 'on_submit', label: 'Force on Submit' },
+                          { id: 'keystroke_mask', label: 'Keystroke Mask' },
+                        ] as { id: NumberForceTiming; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            void updateConfig({ numberForce: { forceTiming: opt.id } })
+                          }
+                          className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            hubState.numberForce.forceTiming === opt.id
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    {hubState.numberForce.forceTiming === 'keystroke_mask'
+                      ? 'Every tap in Google search silently types the next digit of your target number (best for 1-phone blind typing).'
+                      : 'Spectator sees whatever they type normally; when searched, /s (or your phone if enabled) opens your secret target.'}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateConfig({
+                        numberForce: { autoDisarm: !hubState.numberForce.autoDisarm },
+                      })
+                    }
+                    className={`min-h-[44px] px-2.5 rounded-xl border text-[11px] font-semibold transition-colors ${
+                      hubState.numberForce.autoDisarm
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {hubState.numberForce.autoDisarm ? 'Auto-Off: ON' : 'Auto-Off: OFF'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateConfig({
+                        numberForce: {
+                          singlePhoneForce: !hubState.numberForce.singlePhoneForce,
+                        },
+                      })
+                    }
+                    className={`min-h-[44px] px-2.5 rounded-xl border text-[11px] font-semibold transition-colors ${
+                      hubState.numberForce.singlePhoneForce
+                        ? 'bg-blue-50 border-blue-200 text-blue-700'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {hubState.numberForce.singlePhoneForce
+                      ? '1-Phone Force: ON'
+                      : '1-Phone Force: OFF'}
+                  </button>
+                </div>
               </div>
             </div>
 

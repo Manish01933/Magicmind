@@ -9,6 +9,7 @@ import { RemoteFlashEngine } from './src/server/remoteFlashEngine.ts';
 import {
   SyncRevealHub,
   type AmazonRegion,
+  type NumberForceConfig,
   type SpectatorLookMode,
   type SyncRevealTargetMode,
 } from './src/server/syncRevealHub.ts';
@@ -97,9 +98,10 @@ self.addEventListener('activate', (event) => {
   });
 
   // Ensure HTML entry routes (/, /s, /m) and sync polling never cache in browser
-  app.use(['/', '/s', '/m', '/api/sync'], (req, res, next) => {
+  app.use((req, res, next) => {
+    const p = req.path.toLowerCase().replace(/\/+$/, '') || '/';
     // Only lock no-store on HTML navigations & sync API, allow hashed /assets/* to cache normally
-    if (req.path === '/' || req.path === '/s' || req.path === '/m' || req.path.startsWith('/api/sync')) {
+    if (p === '/' || p === '/s' || p === '/m' || p.startsWith('/api/sync')) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -130,6 +132,10 @@ self.addEventListener('activate', (event) => {
       mode: typeof body.mode === 'string' ? (body.mode as SyncRevealTargetMode) : undefined,
       amazonRegion: typeof body.amazonRegion === 'string' ? (body.amazonRegion as AmazonRegion) : undefined,
       spectatorLook: typeof body.spectatorLook === 'string' ? (body.spectatorLook as SpectatorLookMode) : undefined,
+      numberForce:
+        body.numberForce && typeof body.numberForce === 'object'
+          ? (body.numberForce as Partial<NumberForceConfig>)
+          : undefined,
     });
     return res.json(state);
   });
@@ -140,12 +146,16 @@ self.addEventListener('activate', (event) => {
     if (!query) {
       return res.status(400).json({ error: 'Query is required.' });
     }
-    const trigger = await syncHub.triggerPrediction({
+    const result = await syncHub.triggerPrediction({
       mode: typeof body.mode === 'string' ? (body.mode as SyncRevealTargetMode) : undefined,
       query,
       amazonRegion: typeof body.amazonRegion === 'string' ? (body.amazonRegion as AmazonRegion) : undefined,
     });
-    return res.json({ trigger, state: syncHub.getPublicState() });
+    return res.json({
+      trigger: result?.trigger ?? null,
+      localTargetUrl: result?.localTargetUrl ?? result?.trigger?.targetUrl ?? null,
+      state: syncHub.getPublicState(),
+    });
   });
 
   app.get('/api/sync/poll', rateLimit(240, 60_000), (req, res) => {
@@ -221,6 +231,7 @@ self.addEventListener('activate', (event) => {
 
     const isPreviewDomain = /ais-dev-.*\.run\.app/i.test(publicBaseUrl) || /localhost|127\.0\.0\.1/i.test(publicBaseUrl);
     return res.json({
+      publicUrl: publicBaseUrl,
       publicBaseUrl,
       source,
       isPreviewDomain,
@@ -769,6 +780,10 @@ self.addEventListener('activate', (event) => {
           mode: typeof msg.mode === 'string' ? (msg.mode as SyncRevealTargetMode) : undefined,
           amazonRegion: typeof msg.amazonRegion === 'string' ? (msg.amazonRegion as AmazonRegion) : undefined,
           spectatorLook: typeof msg.spectatorLook === 'string' ? (msg.spectatorLook as SpectatorLookMode) : undefined,
+          numberForce:
+            msg.numberForce && typeof msg.numberForce === 'object'
+              ? (msg.numberForce as Partial<NumberForceConfig>)
+              : undefined,
         });
         return;
       }

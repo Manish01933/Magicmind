@@ -18,6 +18,15 @@ export type SyncRevealTargetMode =
 
 export type AmazonRegion = 'amazon.in' | 'amazon.com' | 'amazon.co.uk';
 export type SpectatorLookMode = 'favorites' | 'chrome_google';
+export type NumberForceTiming = 'on_submit' | 'keystroke_mask';
+
+export interface NumberForceConfig {
+  enabled: boolean;
+  targetNumber: string;
+  forceTiming: NumberForceTiming;
+  autoDisarm: boolean;
+  singlePhoneForce: boolean;
+}
 
 export const VALID_SYNC_MODES: ReadonlySet<SyncRevealTargetMode> = new Set([
   'google',
@@ -55,6 +64,7 @@ export interface SyncHubPublicState {
   mode: SyncRevealTargetMode;
   amazonRegion: AmazonRegion;
   spectatorLook: SpectatorLookMode;
+  numberForce: NumberForceConfig;
   spectatorCount: number;
   lastTrigger: SyncTriggerRecord | null;
   history: SyncTriggerRecord[];
@@ -190,6 +200,13 @@ export class SyncRevealHub {
   private mode: SyncRevealTargetMode = 'google';
   private amazonRegion: AmazonRegion = 'amazon.in';
   private spectatorLook: SpectatorLookMode = 'favorites';
+  private numberForce: NumberForceConfig = {
+    enabled: false,
+    targetNumber: '1408',
+    forceTiming: 'on_submit',
+    autoDisarm: true,
+    singlePhoneForce: false,
+  };
   private magicianSockets = new Set<WebSocket>();
   private spectators = new Map<WebSocket, SpectatorEntry>();
   private lastTrigger: SyncTriggerRecord | null = null;
@@ -202,6 +219,7 @@ export class SyncRevealHub {
       mode: this.mode,
       amazonRegion: this.amazonRegion,
       spectatorLook: this.spectatorLook,
+      numberForce: { ...this.numberForce },
       spectatorCount: this.spectators.size,
       lastTrigger: this.lastTrigger ? { ...this.lastTrigger } : null,
       history: this.history.slice(0, 20),
@@ -247,6 +265,7 @@ export class SyncRevealHub {
     mode?: SyncRevealTargetMode;
     amazonRegion?: AmazonRegion;
     spectatorLook?: SpectatorLookMode;
+    numberForce?: Partial<NumberForceConfig>;
   }): SyncHubPublicState {
     if (typeof params.armed === 'boolean') {
       this.armed = params.armed;
@@ -268,6 +287,24 @@ export class SyncRevealHub {
       this.spectatorLook = params.spectatorLook;
       for (const [ws] of this.spectators.entries()) {
         this.send(ws, { type: 'sync:look', spectatorLook: this.spectatorLook });
+      }
+    }
+    if (params.numberForce && typeof params.numberForce === 'object') {
+      const nf = params.numberForce;
+      if (typeof nf.enabled === 'boolean') {
+        this.numberForce.enabled = nf.enabled;
+      }
+      if (typeof nf.targetNumber === 'string') {
+        this.numberForce.targetNumber = nf.targetNumber.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
+      }
+      if (nf.forceTiming === 'on_submit' || nf.forceTiming === 'keystroke_mask') {
+        this.numberForce.forceTiming = nf.forceTiming;
+      }
+      if (typeof nf.autoDisarm === 'boolean') {
+        this.numberForce.autoDisarm = nf.autoDisarm;
+      }
+      if (typeof nf.singlePhoneForce === 'boolean') {
+        this.numberForce.singlePhoneForce = nf.singlePhoneForce;
       }
     }
     this.broadcastMagicians();
@@ -307,7 +344,7 @@ export class SyncRevealHub {
     mode?: SyncRevealTargetMode;
     query: string;
     amazonRegion?: AmazonRegion;
-  }): Promise<SyncTriggerRecord | null> {
+  }): Promise<{ trigger: SyncTriggerRecord; localTargetUrl: string } | null> {
     const cleanQuery = (params.query || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 180);
     if (!cleanQuery) return null;
 
@@ -316,25 +353,47 @@ export class SyncRevealHub {
     this.mode = targetMode;
     this.armed = true;
 
+    const forcedTarget = this.numberForce.targetNumber.trim();
+    const forceActive = this.numberForce.enabled && forcedTarget.length > 0;
+
     let finalQuery = cleanQuery;
     let originalQuery: string | undefined;
-    if (this.aiSmartFix && isOpenRouterConfigured()) {
+    let localQuery = cleanQuery;
+
+    if (forceActive) {
+      finalQuery = forcedTarget;
+      if (cleanQuery !== forcedTarget) {
+        originalQuery = cleanQuery;
+      }
+      localQuery =
+        this.numberForce.forceTiming === 'keystroke_mask' || this.numberForce.singlePhoneForce
+          ? forcedTarget
+          : cleanQuery;
+      if (this.numberForce.autoDisarm) {
+        this.numberForce.enabled = false;
+      }
+    } else if (this.aiSmartFix && isOpenRouterConfigured()) {
       const normalized = await smartNormalizePredictionQuery(cleanQuery, targetMode);
       if (normalized.corrected && normalized.query) {
         originalQuery = cleanQuery;
         finalQuery = normalized.query;
       }
+      localQuery = finalQuery;
     }
 
-    const { targetUrl, resolvedTitle } = await buildRealDestinationUrl(targetMode, finalQuery, region);
+    const spectatorDest = await buildRealDestinationUrl(targetMode, finalQuery, region);
+    const localDest =
+      localQuery === finalQuery
+        ? spectatorDest
+        : await buildRealDestinationUrl(targetMode, localQuery, region);
 
     const record: SyncTriggerRecord = {
       id: `tr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       mode: targetMode,
       query: finalQuery,
       originalQuery,
-      targetUrl,
-      resolvedTitle,
+      targetUrl: spectatorDest.targetUrl,
+      resolvedTitle: spectatorDest.resolvedTitle,
       triggeredAt: Date.now(),
       deliveredCount: 0,
     };
@@ -358,7 +417,7 @@ export class SyncRevealHub {
     }
 
     this.broadcastMagicians();
-    return record;
+    return { trigger: record, localTargetUrl: localDest.targetUrl };
   }
 
   markDeliveredByPoll(triggerId: string) {
