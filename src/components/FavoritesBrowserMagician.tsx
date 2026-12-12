@@ -25,11 +25,7 @@ import {
   FavoriteSiteIcon,
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
-import {
-  ChromeMaskedTopBar,
-  GoogleWordmark,
-  useFullscreenChromeMask,
-} from './ChromeSharedUI.tsx';
+import { GoogleWordmark } from './ChromeSharedUI.tsx';
 import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
 
 function buildWsUrl(): string {
@@ -89,8 +85,6 @@ export function FavoritesBrowserMagician() {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-
-  const { isFullscreen, enterFullscreen, exitFullscreen } = useFullscreenChromeMask(false);
 
   const spectatorUrl = useMemo(() => {
     return `${publicOrigin.replace(/\/+$/, '')}/s`;
@@ -304,8 +298,7 @@ export function FavoritesBrowserMagician() {
 
         const realUrl = data.trigger?.targetUrl;
         if (openOnMyPhone && realUrl && /^https:\/\//i.test(realUrl)) {
-          // Exit fullscreen cleanly, then open real Google/Amazon/YouTube result so Back returns here
-          exitFullscreen();
+          // Open real Google/Amazon/YouTube result so Back returns cleanly
           window.location.href = realUrl;
           return;
         }
@@ -365,22 +358,7 @@ export function FavoritesBrowserMagician() {
   const activeSiteObj = FAVORITE_SITES.find((s) => s.id === selectedSite) || FAVORITE_SITES[0];
 
   return (
-    <div
-      onClick={enterFullscreen}
-      className="min-h-screen bg-white text-[#202124] flex flex-col"
-    >
-      {/* Shown ONLY when Android Chrome hides 19cart.shop in fullscreen */}
-      {isFullscreen && (
-        <ChromeMaskedTopBar
-          onHomeClick={() => {
-            setQuery('');
-            setSelectedSite('google');
-          }}
-          onAddressBarClick={() => inputRef.current?.focus()}
-          onMenuClick={() => setMenuOpen(true)}
-        />
-      )}
-
+    <div className="min-h-screen bg-white text-[#202124] flex flex-col">
       {/* Authentic Mobile Chrome "Google" Top Area */}
       <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8">
         <header className="text-center pb-4 flex items-center justify-center">
@@ -580,11 +558,10 @@ export function FavoritesBrowserMagician() {
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
                 Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> on
-                the spectator’s phone (Incognito leaves zero Chrome History). Tap anywhere once on
-                Android Chrome to enter fullscreen (hides real domain and shows{' '}
-                <span className="font-mono-tabular text-slate-700">google.com</span>) or place it
-                face-down—after redirect, pressing Back skips{' '}
-                <span className="font-mono-tabular">{shortDisplayUrl}</span>.
+                the spectator’s phone (Incognito leaves zero Chrome History) and place it
+                face-down. When redirected, pressing Back skips{' '}
+                <span className="font-mono-tabular">{shortDisplayUrl}</span> and goes straight to
+                their previous Chrome page.
               </p>
 
               {showQr && qrDataUrl && (
