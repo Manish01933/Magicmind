@@ -1,19 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Home,
-  Mic,
-  MoreVertical,
-  Plus,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { Mic, MoreVertical, Search, X } from 'lucide-react';
 import type { SpectatorLookMode } from '../server/syncRevealHub.ts';
 import {
   FAVORITE_SITES,
   FavoriteSiteIcon,
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
+import {
+  ChromeMaskedTopBar,
+  GoogleWordmark,
+  useFullscreenChromeMask,
+} from './ChromeSharedUI.tsx';
 
 interface SyncTriggerPayload {
   id: string;
@@ -67,13 +64,15 @@ export function SyncSpectatorReceiver({
   const [searchInput, setSearchInput] = useState('');
   const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
   const [lookMode, setLookMode] = useState<SpectatorLookMode>('favorites');
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
+  const { isFullscreen, enterFullscreen, exitFullscreen } = useFullscreenChromeMask(simulated);
   const joinedAtRef = useRef<number>(Date.now());
   const redirectedRef = useRef<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onSimulatedRef = useRef(onSimulatedRedirect);
   onSimulatedRef.current = onSimulatedRedirect;
+  const exitFullscreenRef = useRef(exitFullscreen);
+  exitFullscreenRef.current = exitFullscreen;
 
   // Zero-save ephemeral browser mode: unregister any SW & clear caches on spectator phone
   useEffect(() => {
@@ -96,25 +95,15 @@ export function SyncSpectatorReceiver({
     }
   }, [simulated]);
 
-  // Track browser fullscreen state so Chrome domain mask bar only renders when real bar is hidden
-  useEffect(() => {
-    if (simulated || typeof document === 'undefined') return;
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, [simulated]);
-
-  // Neutral browser tab title matching active Chrome clone look
+  // Neutral Google tab title
   useEffect(() => {
     if (simulated || typeof document === 'undefined') return;
     const prev = document.title;
-    document.title = lookMode === 'chrome_google' ? 'Google' : 'Favorites';
+    document.title = 'Google';
     return () => {
       document.title = prev;
     };
-  }, [simulated, lookMode]);
+  }, [simulated]);
 
   // Keep face-down phone awake & connected while on the table
   useEffect(() => {
@@ -163,10 +152,7 @@ export function SyncSpectatorReceiver({
       }
       if (redirectedRef.current) return;
       redirectedRef.current = true;
-      // Exit fullscreen cleanly if active, then overwrite /s in tab history with real destination
-      if (document.fullscreenElement && document.exitFullscreen) {
-        void document.exitFullscreen().catch(() => {});
-      }
+      exitFullscreenRef.current();
       window.location.replace(trigger.targetUrl);
     };
 
@@ -199,6 +185,7 @@ export function SyncSpectatorReceiver({
               setLookMode(msg.spectatorLook);
             }
             if (msg.armed === false && !simulated) {
+              exitFullscreenRef.current();
               window.location.replace('https://www.google.com');
             }
           } else if (msg.type === 'sync:look') {
@@ -240,6 +227,7 @@ export function SyncSpectatorReceiver({
           setLookMode(data.spectatorLook);
         }
         if (data.armed === false && !simulated) {
+          exitFullscreenRef.current();
           window.location.replace('https://www.google.com');
           return;
         }
@@ -259,23 +247,17 @@ export function SyncSpectatorReceiver({
     };
   }, [simulated]);
 
-  // First tap anywhere on Android Chrome hides the real 19cart.shop/s bar in fullscreen
-  const enterFullscreenIfSupported = () => {
-    if (simulated || typeof document === 'undefined') return;
-    if (document.fullscreenElement) return;
-    const el = document.documentElement;
-    if (typeof el.requestFullscreen === 'function') {
-      el.requestFullscreen().catch(() => {
-        // Browsers like iOS Safari ignore fullscreen quietly
-      });
-    }
+  const navigateCleanly = (url: string) => {
+    if (simulated) return;
+    exitFullscreen();
+    window.location.replace(url);
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const q = searchInput.trim();
     if (!q || simulated) return;
-    window.location.replace(buildLocalFallbackUrl(selectedSite, q));
+    navigateCleanly(buildLocalFallbackUrl(selectedSite, q));
   };
 
   const handleIconTap = (site: FavoriteSiteConfig) => {
@@ -283,7 +265,7 @@ export function SyncSpectatorReceiver({
     if (simulated) return;
     const q = searchInput.trim();
     if (q) {
-      window.location.replace(buildLocalFallbackUrl(site.id, q));
+      navigateCleanly(buildLocalFallbackUrl(site.id, q));
     } else {
       inputRef.current?.focus();
     }
@@ -324,52 +306,25 @@ export function SyncSpectatorReceiver({
     );
   }
 
-  // Shown ONLY when real browser bar is hidden via fullscreen on Android Chrome
-  const ChromeMaskedTopBar = isFullscreen ? (
-    <div className="w-full bg-[#202124] text-[#E8EAED] px-3 h-14 flex items-center justify-between gap-2.5 select-none">
-      <button
-        type="button"
-        onClick={() => window.location.replace('https://www.google.com')}
-        aria-label="Home"
-        className="w-9 h-9 rounded-full flex items-center justify-center text-[#E8EAED]"
-      >
-        <Home className="w-5 h-5" />
-      </button>
-
-      <button
-        type="button"
-        onClick={() => inputRef.current?.focus()}
-        className="flex-1 h-10 rounded-full bg-[#303134] px-3.5 flex items-center gap-2.5 text-left min-w-0"
-      >
-        <SlidersHorizontal className="w-4 h-4 text-[#BDC1C6] shrink-0" />
-        <span className="text-[15px] text-[#E8EAED] truncate">google.com</span>
-      </button>
-
-      <div className="flex items-center gap-2 shrink-0">
-        <span className="w-8 h-8 rounded-full flex items-center justify-center text-[#E8EAED]">
-          <Plus className="w-5 h-5" />
-        </span>
-        <span className="w-6 h-6 rounded-md border-[1.75px] border-[#E8EAED] flex items-center justify-center text-[11px] font-semibold">
-          1
-        </span>
-        <span className="w-8 h-8 rounded-full flex items-center justify-center text-[#E8EAED]">
-          <MoreVertical className="w-5 h-5" />
-        </span>
-      </div>
-    </div>
+  const maskedTopBar = isFullscreen ? (
+    <ChromeMaskedTopBar
+      onHomeClick={() => navigateCleanly('https://www.google.com')}
+      onAddressBarClick={() => inputRef.current?.focus()}
+      onMenuClick={() => navigateCleanly('https://www.google.com')}
+    />
   ) : null;
 
-  // Option B: Chrome Google New Tab Look
+  // Option B: Minimal Google New Tab Look (4 shortcuts)
   if (lookMode === 'chrome_google') {
     const quickShortcuts = FAVORITE_SITES.slice(0, 4);
     return (
       <div
-        onClick={enterFullscreenIfSupported}
+        onClick={enterFullscreen}
         className={`${
           simulated ? 'min-h-[380px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
         } bg-white text-[#202124] flex flex-col`}
       >
-        {ChromeMaskedTopBar}
+        {maskedTopBar}
 
         <header className="px-4 py-3 flex items-center justify-between text-xs text-slate-600">
           <div className="flex items-center gap-4">
@@ -378,9 +333,7 @@ export function SyncSpectatorReceiver({
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (!simulated) window.location.replace('https://www.google.com');
-            }}
+            onClick={() => navigateCleanly('https://www.google.com')}
             aria-label="Google"
             className="w-8 h-8 rounded-full bg-[#1A73E8] text-white flex items-center justify-center text-xs font-medium"
           >
@@ -389,15 +342,8 @@ export function SyncSpectatorReceiver({
         </header>
 
         <main className="flex-1 flex flex-col items-center justify-center px-5 pb-16">
-          <div className="mb-6 select-none" aria-label="Google">
-            <span className="text-4xl sm:text-5xl font-semibold tracking-tight">
-              <span className="text-[#4285F4]">G</span>
-              <span className="text-[#EA4335]">o</span>
-              <span className="text-[#FBBC05]">o</span>
-              <span className="text-[#4285F4]">g</span>
-              <span className="text-[#34A853]">l</span>
-              <span className="text-[#EA4335]">e</span>
-            </span>
+          <div className="mb-6">
+            <GoogleWordmark size="lg" />
           </div>
 
           <form onSubmit={handleManualSubmit} className="w-full max-w-lg space-y-6">
@@ -439,27 +385,27 @@ export function SyncSpectatorReceiver({
     );
   }
 
-  // Default: Exact Favorites Chrome Clone
+  const activeSiteObj = FAVORITE_SITES.find((s) => s.id === selectedSite) || FAVORITE_SITES[0];
+
+  // Default: Google + Search Google or type a URL + 9 Shortcuts (Matches Magician Screen)
   return (
     <div
-      onClick={enterFullscreenIfSupported}
+      onClick={enterFullscreen}
       className={`${
         simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
       } bg-white text-[#202124] flex flex-col`}
     >
-      {ChromeMaskedTopBar}
+      {maskedTopBar}
 
-      <div className="w-full max-w-2xl mx-auto pt-4 sm:pt-8">
-        <header className="text-center pb-3.5">
-          <h1 className="text-[20px] sm:text-[22px] font-normal tracking-normal text-[#3C4043] select-none">
-            Favorites
-          </h1>
+      <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8">
+        <header className="text-center pb-4 flex items-center justify-center">
+          <GoogleWordmark />
         </header>
 
         <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
           <form
             onSubmit={handleManualSubmit}
-            className="flex-1 h-12 rounded-full border border-[#E2E4E8] bg-white px-4 flex items-center gap-3"
+            className="flex-1 h-12 rounded-full border border-[#DFE1E5] shadow-xs bg-white px-4 flex items-center gap-3"
           >
             <button
               type="submit"
@@ -474,13 +420,17 @@ export function SyncSpectatorReceiver({
               enterKeyHint="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search or type web address"
+              placeholder={
+                selectedSite === 'google'
+                  ? 'Search Google or type a URL'
+                  : `Search ${activeSiteObj.label}`
+              }
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="flex-1 bg-transparent text-[17px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
+              className="flex-1 bg-transparent text-[16px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
             />
-            {searchInput.length > 0 && (
+            {searchInput.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setSearchInput('')}
@@ -489,14 +439,14 @@ export function SyncSpectatorReceiver({
               >
                 <X className="w-4 h-4" />
               </button>
+            ) : (
+              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
             )}
           </form>
 
           <button
             type="button"
-            onClick={() => {
-              if (!simulated) window.location.replace('https://www.google.com');
-            }}
+            onClick={() => navigateCleanly('https://www.google.com')}
             aria-label="Browser options"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5F6368] rounded-full shrink-0"
           >

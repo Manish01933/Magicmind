@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Mic,
   MoreVertical,
   Power,
   QrCode,
@@ -24,6 +25,11 @@ import {
   FavoriteSiteIcon,
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
+import {
+  ChromeMaskedTopBar,
+  GoogleWordmark,
+  useFullscreenChromeMask,
+} from './ChromeSharedUI.tsx';
 import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
 
 function buildWsUrl(): string {
@@ -84,6 +90,8 @@ export function FavoritesBrowserMagician() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
+  const { isFullscreen, enterFullscreen, exitFullscreen } = useFullscreenChromeMask(false);
+
   const spectatorUrl = useMemo(() => {
     return `${publicOrigin.replace(/\/+$/, '')}/s`;
   }, [publicOrigin]);
@@ -93,7 +101,7 @@ export function FavoritesBrowserMagician() {
   }, [spectatorUrl]);
 
   useEffect(() => {
-    document.title = 'Favorites';
+    document.title = 'Google';
   }, []);
 
   // Resolve public domain (e.g. https://www.19cart.shop) and AI status
@@ -296,7 +304,8 @@ export function FavoritesBrowserMagician() {
 
         const realUrl = data.trigger?.targetUrl;
         if (openOnMyPhone && realUrl && /^https:\/\//i.test(realUrl)) {
-          // Feels 100% like Chrome on Magician's phone too; Back returns cleanly to Favorites
+          // Exit fullscreen cleanly, then open real Google/Amazon/YouTube result so Back returns here
+          exitFullscreen();
           window.location.href = realUrl;
           return;
         }
@@ -356,20 +365,33 @@ export function FavoritesBrowserMagician() {
   const activeSiteObj = FAVORITE_SITES.find((s) => s.id === selectedSite) || FAVORITE_SITES[0];
 
   return (
-    <div className="min-h-screen bg-white text-[#202124] flex flex-col">
-      {/* Authentic Mobile Chrome "Favorites" Top Area */}
-      <div className="w-full max-w-2xl mx-auto pt-4 sm:pt-8">
-        <header className="text-center pb-3.5">
-          <h1 className="text-[20px] sm:text-[22px] font-normal tracking-normal text-[#3C4043] select-none">
-            Favorites
-          </h1>
+    <div
+      onClick={enterFullscreen}
+      className="min-h-screen bg-white text-[#202124] flex flex-col"
+    >
+      {/* Shown ONLY when Android Chrome hides 19cart.shop in fullscreen */}
+      {isFullscreen && (
+        <ChromeMaskedTopBar
+          onHomeClick={() => {
+            setQuery('');
+            setSelectedSite('google');
+          }}
+          onAddressBarClick={() => inputRef.current?.focus()}
+          onMenuClick={() => setMenuOpen(true)}
+        />
+      )}
+
+      {/* Authentic Mobile Chrome "Google" Top Area */}
+      <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8">
+        <header className="text-center pb-4 flex items-center justify-center">
+          <GoogleWordmark />
         </header>
 
-        {/* Search Pill + 3-Dots Menu (Exact Screenshot Layout) */}
+        {/* Search Pill + 3-Dots Menu */}
         <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
           <form
             onSubmit={handleSearchSubmit}
-            className="flex-1 h-12 rounded-full border border-[#E2E4E8] bg-white px-4 flex items-center gap-3 focus-within:border-[#C6CACF] transition-colors"
+            className="flex-1 h-12 rounded-full border border-[#DFE1E5] shadow-xs bg-white px-4 flex items-center gap-3 focus-within:border-[#C6CACF] transition-colors"
           >
             <button
               type="submit"
@@ -387,16 +409,16 @@ export function FavoritesBrowserMagician() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 selectedSite === 'google'
-                  ? 'Search or type web address'
+                  ? 'Search Google or type a URL'
                   : `Search ${activeSiteObj.label}`
               }
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="flex-1 bg-transparent text-[17px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
+              className="flex-1 bg-transparent text-[16px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
             />
 
-            {query.length > 0 && (
+            {query.length > 0 ? (
               <button
                 type="button"
                 onClick={() => {
@@ -408,13 +430,18 @@ export function FavoritesBrowserMagician() {
               >
                 <X className="w-4 h-4" />
               </button>
+            ) : (
+              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
             )}
           </form>
 
           {/* Discreet 3-Vertical-Dots Browser Menu — Opens Magician Remote Link & Settings */}
           <button
             type="button"
-            onClick={() => setMenuOpen(true)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen(true);
+            }}
             aria-label="Browser menu"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5F6368] hover:text-[#202124] rounded-full active:bg-slate-100 relative shrink-0"
           >
@@ -553,8 +580,8 @@ export function FavoritesBrowserMagician() {
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
                 Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> on
-                the spectator’s phone (Incognito leaves zero Chrome History). On Android Chrome, tap
-                the screen once to hide the URL bar in fullscreen (shows{' '}
+                the spectator’s phone (Incognito leaves zero Chrome History). Tap anywhere once on
+                Android Chrome to enter fullscreen (hides real domain and shows{' '}
                 <span className="font-mono-tabular text-slate-700">google.com</span>) or place it
                 face-down—after redirect, pressing Back skips{' '}
                 <span className="font-mono-tabular">{shortDisplayUrl}</span>.
@@ -577,7 +604,7 @@ export function FavoritesBrowserMagician() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold text-slate-800">Spectator Screen (/s)</p>
-                  <p className="text-[11px] text-slate-500">Choose Chrome clone style on spectator phone</p>
+                  <p className="text-[11px] text-slate-500">Choose Google layout on spectator phone</p>
                 </div>
                 <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                   <button
@@ -589,7 +616,7 @@ export function FavoritesBrowserMagician() {
                         : 'text-slate-600'
                     }`}
                   >
-                    Favorites
+                    Google + Icons
                   </button>
                   <button
                     type="button"
@@ -600,7 +627,7 @@ export function FavoritesBrowserMagician() {
                         : 'text-slate-600'
                     }`}
                   >
-                    Chrome Google
+                    Minimal Google
                   </button>
                 </div>
               </div>
