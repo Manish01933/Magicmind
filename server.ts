@@ -74,19 +74,44 @@ async function startServer() {
     res.json(getAiProviderStatus());
   });
 
-  // Ensure spectator Chrome clone routes (/s, /m) and sync polling never cache in browser
-  app.use(['/s', '/m', '/api/sync'], (_req, res, next) => {
-    const origSetHeader = res.setHeader.bind(res);
+  // Self-destroying service worker to evict any previously cached old PWA version
+  app.get(['/sw.js', '/registerSW.js'], (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader = ((name: string, value: number | string | readonly string[]) => {
-      if (name.toLowerCase() === 'cache-control') {
-        return origSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-      }
-      return origSetHeader(name, value);
-    }) as typeof res.setHeader;
+    res.send(`
+self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    self.caches.keys()
+      .then((keys) => Promise.all(keys.map((k) => self.caches.delete(k))))
+      .then(() => self.registration.unregister())
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((clients) => {
+        clients.forEach((client) => {
+          if ('navigate' in client) client.navigate(client.url);
+        });
+      })
+  );
+});
+`);
+  });
+
+  // Ensure HTML entry routes (/, /s, /m) and sync polling never cache in browser
+  app.use(['/', '/s', '/m', '/api/sync'], (req, res, next) => {
+    // Only lock no-store on HTML navigations & sync API, allow hashed /assets/* to cache normally
+    if (req.path === '/' || req.path === '/s' || req.path === '/m' || req.path.startsWith('/api/sync')) {
+      const origSetHeader = res.setHeader.bind(res);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+        if (name.toLowerCase() === 'cache-control') {
+          return origSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        }
+        return origSetHeader(name, value);
+      }) as typeof res.setHeader;
+    }
     next();
   });
 
@@ -825,8 +850,11 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { index: false }));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
