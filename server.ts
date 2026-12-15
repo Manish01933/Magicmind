@@ -19,6 +19,13 @@ import {
   type CalcTheme,
   type CalcThrowDirection,
 } from './src/server/calcTeleportHub.ts';
+import {
+  DeckTeleportHub,
+  type CardRank,
+  type CardSuit,
+  type DeckConfig,
+  type DeckThrowDirection,
+} from './src/server/deckTeleportHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -71,6 +78,7 @@ async function startServer() {
   const remoteEngine = new RemoteFlashEngine();
   const syncHub = new SyncRevealHub();
   const calcHub = new CalcTeleportHub();
+  const deckHub = new DeckTeleportHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -104,7 +112,7 @@ self.addEventListener('activate', (event) => {
 `);
   });
 
-  // Ensure HTML entry routes (/, /web, /calc, /s, /m, /c) and sync APIs never cache in browser
+  // Ensure HTML entry routes (/, /web, /calc, /deck, /s, /m, /c, /d) and sync APIs never cache in browser
   app.use((req, res, next) => {
     const p = req.path.toLowerCase().replace(/\/+$/, '') || '/';
     // Only lock no-store on HTML navigations & live sync APIs, allow hashed /assets/* to cache normally
@@ -112,11 +120,14 @@ self.addEventListener('activate', (event) => {
       p === '/' ||
       p === '/web' ||
       p === '/calc' ||
+      p === '/deck' ||
       p === '/s' ||
       p === '/m' ||
       p === '/c' ||
+      p === '/d' ||
       p.startsWith('/api/sync') ||
-      p.startsWith('/api/calc')
+      p.startsWith('/api/calc') ||
+      p.startsWith('/api/deck')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -229,6 +240,52 @@ self.addEventListener('activate', (event) => {
   app.get('/api/calc/poll', rateLimit(240, 60_000), (req, res) => {
     const since = Number(req.query.since) || Date.now();
     return res.json(calcHub.pollForSpectator(since));
+  });
+
+  // ---------------------------------------------------------------------------
+  // BICYCLE CARD DECK TELEPORTATION & SHATTER APIs (/deck <-> /d)
+  // ---------------------------------------------------------------------------
+  app.get('/api/deck/state', (_req, res) => {
+    return res.json(deckHub.getPublicState());
+  });
+
+  app.post('/api/deck/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as Partial<DeckConfig>;
+    return res.json(deckHub.updateConfig(body));
+  });
+
+  app.post('/api/deck/teleport', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body || {};
+    const result = deckHub.triggerTeleport({
+      rank: typeof body.rank === 'string' ? (body.rank as CardRank) : undefined,
+      suit: typeof body.suit === 'string' ? (body.suit as CardSuit) : undefined,
+      throwDirection:
+        typeof body.throwDirection === 'string'
+          ? (body.throwDirection as DeckThrowDirection)
+          : undefined,
+    });
+    return res.json(result);
+  });
+
+  app.post('/api/deck/revealed', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(deckHub.markSpectatorRevealed());
+  });
+
+  app.post('/api/deck/shatter', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(deckHub.triggerShatter());
+  });
+
+  app.post('/api/deck/vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(deckHub.markSpectatorVanished());
+  });
+
+  app.post('/api/deck/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(deckHub.resetRoutine());
+  });
+
+  app.get('/api/deck/poll', rateLimit(240, 60_000), (req, res) => {
+    const since = Number(req.query.since) || Date.now();
+    return res.json(deckHub.pollForSpectator(since));
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -904,6 +961,54 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Bicycle Card Deck Teleport WebSocket channel (/deck <-> /d)
+      if (type === 'deck:join') {
+        const dRole = String(msg.role || '');
+        if (dRole === 'magician') {
+          deckHub.registerMagician(ws);
+        } else if (dRole === 'spectator') {
+          deckHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'deck:config' && msg.config && typeof msg.config === 'object') {
+        deckHub.updateConfig(msg.config as Partial<DeckConfig>);
+        return;
+      }
+
+      if (type === 'deck:teleport') {
+        deckHub.triggerTeleport({
+          rank: typeof msg.rank === 'string' ? (msg.rank as CardRank) : undefined,
+          suit: typeof msg.suit === 'string' ? (msg.suit as CardSuit) : undefined,
+          throwDirection:
+            typeof msg.throwDirection === 'string'
+              ? (msg.throwDirection as DeckThrowDirection)
+              : undefined,
+        });
+        return;
+      }
+
+      if (type === 'deck:revealed') {
+        deckHub.markSpectatorRevealed();
+        return;
+      }
+
+      if (type === 'deck:shatter') {
+        deckHub.triggerShatter();
+        return;
+      }
+
+      if (type === 'deck:vanished') {
+        deckHub.markSpectatorVanished();
+        return;
+      }
+
+      if (type === 'deck:reset') {
+        deckHub.resetRoutine();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -927,6 +1032,7 @@ self.addEventListener('activate', (event) => {
     ws.on('close', () => {
       syncHub.unregister(ws);
       calcHub.unregister(ws);
+      deckHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

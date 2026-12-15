@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Calculator, Check, Copy, Globe, Settings, X } from 'lucide-react';
+import { ArrowRight, Calculator, Check, Copy, Globe, Settings, Spade, X } from 'lucide-react';
 import {
   resolveActivePresetValue,
   type CalcConfig,
   type CalcHubPublicState,
 } from '../server/calcTeleportHub.ts';
+import {
+  cardDisplayLabel,
+  type DeckConfig,
+  type DeckHubPublicState,
+} from '../server/deckTeleportHub.ts';
 import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
+import { DeckForceSettings } from './DeckForceSettings.tsx';
+import { isRedSuit } from './BicycleCardArt.tsx';
 
 interface TrickLauncherHomeProps {
-  onSelectTrick: (trick: 'web' | 'calc') => void;
+  onSelectTrick: (trick: 'web' | 'calc' | 'deck') => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -33,6 +40,15 @@ const DEFAULT_CALC_CONFIG: CalcConfig = {
   spectatorVibration: 'strong',
 };
 
+const DEFAULT_DECK_CONFIG: DeckConfig = {
+  forceRank: 'A',
+  forceSuit: 'spades',
+  shatterDelaySec: 5,
+  brightLightFlash: true,
+  spectatorVibration: 'strong',
+  afterVanishAction: 'black_locked',
+};
+
 const PRESET_LABEL: Record<CalcConfig['activePreset'], string> = {
   dob: 'Date of Birth',
   today: "Today's Date",
@@ -44,11 +60,17 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
   const [webSpectators, setWebSpectators] = useState(0);
   const [calcSpectators, setCalcSpectators] = useState(0);
+  const [deckSpectators, setDeckSpectators] = useState(0);
   const [calcConfig, setCalcConfig] = useState<CalcConfig>(DEFAULT_CALC_CONFIG);
+  const [deckConfig, setDeckConfig] = useState<DeckConfig>(DEFAULT_DECK_CONFIG);
   const [calcSettingsOpen, setCalcSettingsOpen] = useState(false);
-  const [copiedId, setCopiedId] = useState<'web' | 'calc' | null>(null);
-  const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingPatchRef = useRef<Partial<CalcConfig> | null>(null);
+  const [deckSettingsOpen, setDeckSettingsOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | null>(null);
+
+  const calcSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCalcPatchRef = useRef<Partial<CalcConfig> | null>(null);
+  const deckSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDeckPatchRef = useRef<Partial<DeckConfig> | null>(null);
 
   useEffect(() => {
     document.title = 'Select Routine';
@@ -92,6 +114,17 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           }
         })
         .catch(() => {});
+
+      fetch('/api/deck/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: DeckHubPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.spectatorCount === 'number') setDeckSpectators(d.spectatorCount);
+          if (includeConfig && d.config) {
+            setDeckConfig((prev) => ({ ...prev, ...d.config }));
+          }
+        })
+        .catch(() => {});
     };
 
     fetchStates(true);
@@ -99,18 +132,19 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     return () => {
       active = false;
       clearInterval(timer);
-      if (configSyncTimerRef.current) clearTimeout(configSyncTimerRef.current);
+      if (calcSyncTimerRef.current) clearTimeout(calcSyncTimerRef.current);
+      if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
     };
   }, []);
 
   const flushPendingCalcConfig = useCallback(async () => {
-    if (configSyncTimerRef.current) {
-      clearTimeout(configSyncTimerRef.current);
-      configSyncTimerRef.current = null;
+    if (calcSyncTimerRef.current) {
+      clearTimeout(calcSyncTimerRef.current);
+      calcSyncTimerRef.current = null;
     }
-    const patch = pendingPatchRef.current;
+    const patch = pendingCalcPatchRef.current;
     if (!patch) return;
-    pendingPatchRef.current = null;
+    pendingCalcPatchRef.current = null;
     try {
       const res = await fetch('/api/calc/config', {
         method: 'POST',
@@ -120,36 +154,81 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
       });
       if (res.ok) {
         const d = (await res.json()) as CalcHubPublicState;
-        if (d?.config) {
-          setCalcConfig((prev) => ({ ...prev, ...d.config }));
-        }
+        if (d?.config) setCalcConfig((prev) => ({ ...prev, ...d.config }));
       }
     } catch {
-      // ignore network error
+      // ignore
     }
   }, []);
 
   const updateCalcConfig = useCallback(
     (patch: Partial<CalcConfig>) => {
       setCalcConfig((prev) => ({ ...prev, ...patch }));
-      pendingPatchRef.current = { ...(pendingPatchRef.current ?? {}), ...patch };
-      if (configSyncTimerRef.current) clearTimeout(configSyncTimerRef.current);
-      configSyncTimerRef.current = setTimeout(() => {
+      pendingCalcPatchRef.current = { ...(pendingCalcPatchRef.current ?? {}), ...patch };
+      if (calcSyncTimerRef.current) clearTimeout(calcSyncTimerRef.current);
+      calcSyncTimerRef.current = setTimeout(() => {
         void flushPendingCalcConfig();
       }, 120);
     },
     [flushPendingCalcConfig]
   );
 
-  const launchCalculatorFullscreen = () => {
+  const flushPendingDeckConfig = useCallback(async () => {
+    if (deckSyncTimerRef.current) {
+      clearTimeout(deckSyncTimerRef.current);
+      deckSyncTimerRef.current = null;
+    }
+    const patch = pendingDeckPatchRef.current;
+    if (!patch) return;
+    pendingDeckPatchRef.current = null;
+    try {
+      const res = await fetch('/api/deck/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        keepalive: true,
+      });
+      if (res.ok) {
+        const d = (await res.json()) as DeckHubPublicState;
+        if (d?.config) setDeckConfig((prev) => ({ ...prev, ...d.config }));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateDeckConfig = useCallback(
+    (patch: Partial<DeckConfig>) => {
+      setDeckConfig((prev) => ({ ...prev, ...patch }));
+      pendingDeckPatchRef.current = { ...(pendingDeckPatchRef.current ?? {}), ...patch };
+      if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
+      deckSyncTimerRef.current = setTimeout(() => {
+        void flushPendingDeckConfig();
+      }, 120);
+    },
+    [flushPendingDeckConfig]
+  );
+
+  const requestEdgeFullscreen = () => {
     const el = document.documentElement;
     if (typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
       el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
         el.requestFullscreen().catch(() => {});
       });
     }
+  };
+
+  const launchCalculatorFullscreen = () => {
+    requestEdgeFullscreen();
     void flushPendingCalcConfig().finally(() => {
       onSelectTrick('calc');
+    });
+  };
+
+  const launchDeckFullscreen = () => {
+    requestEdgeFullscreen();
+    void flushPendingDeckConfig().finally(() => {
+      onSelectTrick('deck');
     });
   };
 
@@ -160,9 +239,12 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
   const webLink = `${publicOrigin.replace(/\/+$/, '')}/s`;
   const calcLink = `${publicOrigin.replace(/\/+$/, '')}/c`;
+  const deckLink = `${publicOrigin.replace(/\/+$/, '')}/d`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
+  const deckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
+  const deckCardIsRed = isRedSuit(deckConfig.forceSuit);
 
-  const copyLink = async (e: React.MouseEvent, id: 'web' | 'calc', url: string) => {
+  const copyLink = async (e: React.MouseEvent, id: 'web' | 'calc' | 'deck', url: string) => {
     e.stopPropagation();
     try {
       await navigator.clipboard.writeText(url);
@@ -175,18 +257,18 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
   return (
     <div className="min-h-[100dvh] bg-[#F7F8FA] text-[#111827] flex flex-col justify-center px-5 py-10 sm:px-8">
-      <div className="w-full max-w-4xl mx-auto space-y-8">
+      <div className="w-full max-w-6xl mx-auto space-y-8">
         <header className="space-y-2">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
             Choose Routine
           </h1>
-          <p className="text-sm text-slate-500 max-w-xl">
+          <p className="text-sm text-slate-500 max-w-2xl">
             Select which illusion to launch on your phone. Open spectator links in an Incognito tab
             for zero Chrome history.
           </p>
         </header>
 
-        <main className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
+        <main className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
           {/* Trick 1: Web Prediction */}
           <div
             role="button"
@@ -248,7 +330,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
             </div>
           </div>
 
-          {/* Trick 2: Magic Calculator Teleport (with Direct Settings right inside card!) */}
+          {/* Trick 2: Magic Calculator Teleport */}
           <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -303,7 +385,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 <button
                   type="button"
                   onClick={() => setCalcSettingsOpen(true)}
-                  className="min-h-[46px] px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
                 >
                   <Settings className="w-4 h-4" />
                   <span>Settings</span>
@@ -315,6 +397,82 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                   className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between transition-colors"
                 >
                   <span>Open Calculator</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Trick 3: Bicycle Card Deck Teleport (/deck <-> /d) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#FEF2F2] text-[#C8102E] flex items-center justify-center">
+                  <Spade className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {deckSpectators > 0 ? `${deckSpectators} connected` : '03'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">Bicycle Card Teleport</h2>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Double-tap deck to draw, tap to flip, hold &amp; throw to appear with bright light
+                  on spectator’s locked screen. Tap top edge 3x to unlock.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  Forced Card ·{' '}
+                  <span
+                    className={`font-bold ${
+                      deckCardIsRed ? 'text-[#C8102E]' : 'text-slate-900'
+                    }`}
+                  >
+                    {deckCardLabel}
+                  </span>{' '}
+                  · {deckConfig.shatterDelaySec}s shatter
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Spectator Link</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/d
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'deck', deckLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'deck' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'deck' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeckSettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchDeckFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between transition-colors"
+                >
+                  <span>Open Deck</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
@@ -371,6 +529,61 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 <span>Save &amp; Launch Fullscreen</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bicycle Deck Force Settings Sheet right on 19cart.shop */}
+      {deckSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setDeckSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Bicycle Card Force Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Choose any of 52 cards &amp; configure spectator /d arrival
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeckSettingsOpen(false)}
+                aria-label="Close deck settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <DeckForceSettings config={deckConfig} onUpdate={updateDeckConfig} />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDeckSettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeckSettingsOpen(false);
+                  launchDeckFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Launch Deck</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
