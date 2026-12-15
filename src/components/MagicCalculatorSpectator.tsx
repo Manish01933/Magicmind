@@ -82,14 +82,32 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     }
   }, [simulated]);
 
-  // Neutral browser title
+  // Neutral browser title & pure black edge-to-edge status bar tint
   useEffect(() => {
     if (simulated || typeof document === 'undefined') return;
     const prev = document.title;
+    const prevBg = document.body.style.backgroundColor;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const prevTheme = themeMeta?.getAttribute('content') || '#FFFFFF';
     document.title = 'Calculator';
+    document.body.style.backgroundColor = '#000000';
+    themeMeta?.setAttribute('content', '#000000');
     return () => {
       document.title = prev;
+      document.body.style.backgroundColor = prevBg;
+      themeMeta?.setAttribute('content', prevTheme);
     };
+  }, [simulated]);
+
+  const enterSpectatorFullscreen = useCallback(() => {
+    if (simulated || typeof document === 'undefined') return;
+    if (document.fullscreenElement) return;
+    const el = document.documentElement;
+    if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+        el.requestFullscreen().catch(() => {});
+      });
+    }
   }, [simulated]);
 
   // Keep face-down phone awake while on the table
@@ -337,6 +355,9 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       fetch('/api/calc/vanished', { method: 'POST' }).catch(() => {});
       if (afterVanish === 'google_replace') {
         vanishExitTimerRef.current = setTimeout(() => {
+          if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+            document.exitFullscreen().catch(() => {});
+          }
           window.location.replace('https://www.google.com');
         }, 900);
       }
@@ -458,7 +479,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   // Standby blank option (before magician throws calculator)
   if (stage === 'standby' && idleLook === 'blank') {
     return (
-      <div className={containerClass}>
+      <div className={containerClass} onClick={enterSpectatorFullscreen}>
         {simulated && (
           <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-500">
             Waiting for Magician to throw calculator...
@@ -474,6 +495,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     <div
       className={containerClass}
       onClick={() => {
+        enterSpectatorFullscreen();
         // Fallback: if spectator taps the teleported calculator while viewing in auto mode, ensure shatter countdown is running
         if (stage === 'showing' && shatterMode === 'auto_after_view' && waitingForFlipUpRef.current) {
           waitingForFlipUpRef.current = false;

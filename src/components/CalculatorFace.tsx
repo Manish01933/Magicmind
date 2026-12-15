@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Delete, MoreVertical } from 'lucide-react';
+import { ArrowLeft, Delete, Lock, MoreVertical } from 'lucide-react';
 import type { CalcTheme } from '../server/calcTeleportHub.ts';
 
 export type CalcKey =
@@ -42,8 +42,11 @@ interface CalculatorFaceProps {
   activeOperator?: 'DIV' | 'MUL' | 'SUB' | 'ADD' | null;
   clearLabel?: 'AC' | 'C';
   onKeyPress?: (key: CalcKey) => void;
-  showMenuButton?: boolean;
+  /** Shown ONLY after magician taps % 3 times secretly */
+  showUnlockedBar?: boolean;
+  onBackClick?: () => void;
   onMenuClick?: () => void;
+  onLockClick?: () => void;
   connectedDot?: boolean;
   compact?: boolean;
 }
@@ -55,8 +58,10 @@ export function CalculatorFace({
   activeOperator = null,
   clearLabel = 'AC',
   onKeyPress,
-  showMenuButton = false,
+  showUnlockedBar = false,
+  onBackClick,
   onMenuClick,
+  onLockClick,
   connectedDot = false,
   compact = false,
 }: CalculatorFaceProps) {
@@ -81,6 +86,57 @@ export function CalculatorFace({
     onKeyPress?.(k);
   };
 
+  const unlockedTopBar = showUnlockedBar ? (
+    <div
+      data-calc-unlocked-bar="true"
+      onPointerDown={(e) => e.stopPropagation()}
+      className="flex items-center justify-between gap-2 pb-1"
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onBackClick?.();
+        }}
+        aria-label="Back to routines"
+        className="min-h-[44px] px-3 rounded-full bg-white/10 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        <span>Back</span>
+      </button>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onLockClick?.();
+          }}
+          aria-label="Lock fullscreen"
+          className="min-h-[44px] px-3 rounded-full bg-white/10 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5"
+        >
+          <Lock className="w-3.5 h-3.5" />
+          <span>Hide Bar</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMenuClick?.();
+          }}
+          aria-label="Calculator menu"
+          className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 active:bg-white/20 flex items-center justify-center text-white relative"
+        >
+          <MoreVertical className="w-5 h-5" />
+          {connectedDot && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute bottom-2 right-2.5" />
+          )}
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   if (theme === 'android') {
     // Authentic Android Pixel / Material You Dark Calculator
     return (
@@ -95,24 +151,7 @@ export function CalculatorFace({
             compact ? 'pt-3 pb-4' : 'pt-4 pb-6'
           } flex flex-col justify-between flex-1 min-h-[160px]`}
         >
-          <div className="flex items-center justify-end min-h-[36px]">
-            {showMenuButton && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onMenuClick?.();
-                }}
-                aria-label="Calculator menu"
-                className="min-w-[44px] min-h-[44px] -mr-2 rounded-full flex items-center justify-center text-[#C4C6D0] active:bg-white/10 relative"
-              >
-                <MoreVertical className="w-5 h-5" />
-                {connectedDot && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 absolute bottom-2 right-2.5" />
-                )}
-              </button>
-            )}
-          </div>
+          {unlockedTopBar}
 
           <div className="text-right space-y-1.5 mt-auto">
             <p className="text-[18px] text-[#9FA3B2] font-normal min-h-[26px] truncate tabular-nums">
@@ -196,25 +235,7 @@ export function CalculatorFace({
       } bg-[#000000] text-white flex flex-col justify-end select-none touch-none`}
     >
       <div className="max-w-md w-full mx-auto flex flex-col flex-1 justify-between px-4 pb-6 pb-safe pt-3">
-        {/* Top subtle 3-dots trigger for Magician Settings */}
-        <div className="flex items-center justify-end min-h-[36px]">
-          {showMenuButton && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMenuClick?.();
-              }}
-              aria-label="Calculator menu"
-              className="min-w-[44px] min-h-[44px] -mr-2 rounded-full flex items-center justify-center text-[#6E6E73] active:bg-white/10 relative"
-            >
-              <MoreVertical className="w-5 h-5" />
-              {connectedDot && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/75 absolute bottom-2 right-2.5" />
-              )}
-            </button>
-          )}
-        </div>
+        {unlockedTopBar}
 
         {/* Display Area */}
         <div className={`text-right px-2 ${compact ? 'pb-3' : 'pb-5'} mt-auto space-y-1`}>

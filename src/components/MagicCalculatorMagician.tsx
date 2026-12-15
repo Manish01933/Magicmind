@@ -85,6 +85,7 @@ export function MagicCalculatorMagician({
   });
 
   const [forceDraft, setForceDraft] = useState('14082026');
+  const [controlsUnlocked, setControlsUnlocked] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -115,7 +116,30 @@ export function MagicCalculatorMagician({
   const blankLastTapRef = useRef<number>(0);
   const blankHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const forceSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pctTapCountRef = useRef<number>(0);
+  const pctTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controlsUnlockedRef = useRef<boolean>(false);
+  controlsUnlockedRef.current = controlsUnlocked;
   const wsRef = useRef<WebSocket | null>(null);
+
+  const enterLockedFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) return;
+    const el = document.documentElement;
+    if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+        // Fallback for browsers without options support
+        el.requestFullscreen().catch(() => {});
+      });
+    }
+  }, []);
+
+  const exitFullscreenClean = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
 
   const spectatorUrl = useMemo(
     () => `${publicOrigin.replace(/\/+$/, '')}/c`,
@@ -128,6 +152,26 @@ export function MagicCalculatorMagician({
 
   useEffect(() => {
     document.title = 'Calculator';
+    const prevBg = document.body.style.backgroundColor;
+    document.body.style.backgroundColor = '#000000';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const prevTheme = themeMeta?.getAttribute('content') || '#FFFFFF';
+    themeMeta?.setAttribute('content', '#000000');
+
+    // Guard accidental hardware/gesture Back navigation while calculator is locked
+    window.history.pushState({ calcLocked: true }, '', window.location.pathname);
+    const onPopState = () => {
+      if (!controlsUnlockedRef.current) {
+        window.history.pushState({ calcLocked: true }, '', window.location.pathname);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      document.body.style.backgroundColor = prevBg;
+      themeMeta?.setAttribute('content', prevTheme);
+    };
   }, []);
 
   // Resolve public domain (e.g. https://www.19cart.shop)
@@ -291,6 +335,42 @@ export function MagicCalculatorMagician({
     if (suppressClickRef.current || isFloating) {
       suppressClickRef.current = false;
       return;
+    }
+
+    // Secret Unlock: tapping % 3 times in a row toggles Back + Settings nav bar & fullscreen lock
+    if (k === 'PCT') {
+      pctTapCountRef.current += 1;
+      if (pctTapTimerRef.current) clearTimeout(pctTapTimerRef.current);
+      pctTapTimerRef.current = setTimeout(() => {
+        pctTapCountRef.current = 0;
+      }, 2400);
+
+      if (pctTapCountRef.current >= 3) {
+        pctTapCountRef.current = 0;
+        if (pctTapTimerRef.current) clearTimeout(pctTapTimerRef.current);
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([18, 25, 18]);
+        }
+        if (controlsUnlocked) {
+          setControlsUnlocked(false);
+          setMenuOpen(false);
+          enterLockedFullscreen();
+        } else {
+          setControlsUnlocked(true);
+          exitFullscreenClean();
+        }
+        return;
+      }
+    } else {
+      pctTapCountRef.current = 0;
+      if (pctTapTimerRef.current) {
+        clearTimeout(pctTapTimerRef.current);
+        pctTapTimerRef.current = null;
+      }
+      // Keep locked mode edge-to-edge fullscreen if browser wasn't already fullscreen
+      if (!controlsUnlocked && !document.fullscreenElement) {
+        enterLockedFullscreen();
+      }
     }
 
     const { forceEnabled, forceValue, forceMode, toxicStepTrigger } = hubState.config;
@@ -480,7 +560,7 @@ export function MagicCalculatorMagician({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen || isVanishedLocal) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('[aria-label="Calculator menu"]')) return;
+    if (target?.closest('[data-calc-unlocked-bar="true"]')) return;
 
     dragStartRef.current = { x: e.clientX, y: e.clientY, ts: Date.now() };
     if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -647,8 +727,17 @@ export function MagicCalculatorMagician({
           activeOperator={pendingOp}
           clearLabel={displayValue !== '0' ? 'C' : 'AC'}
           onKeyPress={handleKeyPress}
-          showMenuButton={!isFloating}
+          showUnlockedBar={controlsUnlocked && !isFloating}
+          onBackClick={() => {
+            exitFullscreenClean();
+            onBackToLauncher?.();
+          }}
           onMenuClick={() => setMenuOpen(true)}
+          onLockClick={() => {
+            setControlsUnlocked(false);
+            setMenuOpen(false);
+            enterLockedFullscreen();
+          }}
           connectedDot={hubState.spectatorCount > 0 || forceLocked}
         />
       </div>
@@ -688,36 +777,47 @@ export function MagicCalculatorMagician({
               </button>
             </div>
 
-            {/* Trick Switcher */}
-            {(onBackToLauncher || onSwitchToWeb) && (
-              <div className="grid grid-cols-2 gap-2">
-                {onBackToLauncher && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onBackToLauncher();
-                    }}
-                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>All Tricks</span>
-                  </button>
-                )}
-                {onSwitchToWeb && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onSwitchToWeb();
-                    }}
-                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <span>Web Prediction</span>
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Trick Switcher + Lock Fullscreen */}
+            <div className="grid grid-cols-3 gap-2">
+              {onBackToLauncher && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    exitFullscreenClean();
+                    onBackToLauncher();
+                  }}
+                  className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>All Tricks</span>
+                </button>
+              )}
+              {onSwitchToWeb && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    exitFullscreenClean();
+                    onSwitchToWeb();
+                  }}
+                  className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
+                >
+                  <span>Web Trick</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setControlsUnlocked(false);
+                  enterLockedFullscreen();
+                }}
+                className="min-h-[44px] px-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
+              >
+                Lock Fullscreen
+              </button>
+            </div>
 
             {/* Spectator Remote Link (/c) */}
             <div className="space-y-2.5">

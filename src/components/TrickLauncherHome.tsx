@@ -159,10 +159,20 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => onSelectTrick('calc')}
+            onClick={() => {
+              const el = document.documentElement;
+              if (typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+                el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+              }
+              onSelectTrick('calc');
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
+                const el = document.documentElement;
+                if (typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+                  el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+                }
                 onSelectTrick('calc');
               }
             }}
@@ -181,8 +191,9 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">Calculator Teleport</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  iPhone &amp; Android force calculator. Long-press to float &amp; throw into the
-                  spectator’s phone, then shatter and vanish cleanly.
+                  Opens fullscreen with zero bars. Tap <span className="font-mono-tabular font-semibold text-slate-800">%</span> 3
+                  times to unlock Back &amp; Settings. Long-press to float &amp; throw to{' '}
+                  <span className="font-mono-tabular text-slate-800">/c</span>.
                 </p>
               </div>
             </div>
