@@ -3,6 +3,7 @@ import type {
   CalcAfterVanish,
   CalcIdleLook,
   CalcShatterMode,
+  CalcSpectatorVibration,
   CalcTeleportPayload,
   CalcTheme,
   CalcThrowDirection,
@@ -48,6 +49,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   const [shatterMode, setShatterMode] = useState<CalcShatterMode>('auto_after_view');
   const [shatterDelaySec, setShatterDelaySec] = useState(5);
   const [afterVanish, setAfterVanish] = useState<CalcAfterVanish>('google_replace');
+  const [spectatorVibration, setSpectatorVibration] = useState<CalcSpectatorVibration>('strong');
 
   // Local working calculator state in standby (so if spectator taps before throw, it works genuinely)
   const [localAcc, setLocalAcc] = useState<number | null>(null);
@@ -62,8 +64,11 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   const vanishExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isFaceDownRef = useRef<boolean>(false);
   const waitingForFlipUpRef = useRef<boolean>(false);
+  const hapticsPrimedRef = useRef<boolean>(false);
   const shatterDelayRef = useRef<number>(5);
   shatterDelayRef.current = shatterDelaySec;
+  const vibrationModeRef = useRef<CalcSpectatorVibration>('strong');
+  vibrationModeRef.current = spectatorVibration;
 
   // Zero-save ephemeral browser mode: unregister SW & clear caches on spectator phone
   useEffect(() => {
@@ -99,16 +104,36 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     };
   }, [simulated]);
 
-  const enterSpectatorFullscreen = useCallback(() => {
+  const triggerHaptic = useCallback(
+    (pattern: number | number[]) => {
+      if (simulated || typeof navigator === 'undefined') return;
+      if (typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(pattern);
+        } catch {
+          // ignore unsupported browser
+        }
+      }
+    },
+    [simulated]
+  );
+
+  // Android Chrome requires at least one user touch gesture to unlock remote navigator.vibrate()
+  const primeSpectatorSession = useCallback(() => {
     if (simulated || typeof document === 'undefined') return;
-    if (document.fullscreenElement) return;
-    const el = document.documentElement;
-    if (typeof el.requestFullscreen === 'function') {
-      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-        el.requestFullscreen().catch(() => {});
-      });
+    if (!hapticsPrimedRef.current) {
+      hapticsPrimedRef.current = true;
+      triggerHaptic(1);
     }
-  }, [simulated]);
+    if (!document.fullscreenElement) {
+      const el = document.documentElement;
+      if (typeof el.requestFullscreen === 'function') {
+        el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+          el.requestFullscreen().catch(() => {});
+        });
+      }
+    }
+  }, [simulated, triggerHaptic]);
 
   // Keep face-down phone awake while on the table
   useEffect(() => {
@@ -149,12 +174,15 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     waitingForFlipUpRef.current = false;
     setStage((prev) => {
       if (prev === 'shattering' || prev === 'vanished') return prev;
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate([18, 40, 22]);
+      const mode = vibrationModeRef.current;
+      if (mode === 'strong') {
+        triggerHaptic([45, 35, 35, 30, 65]);
+      } else if (mode === 'subtle') {
+        triggerHaptic([22, 35, 22]);
       }
       return 'shattering';
     });
-  }, []);
+  }, [triggerHaptic]);
 
   const scheduleAutoShatter = useCallback(
     (delaySec: number) => {
@@ -195,6 +223,13 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
 
+      const vibMode: CalcSpectatorVibration =
+        teleport.spectatorVibration === 'strong' ||
+        teleport.spectatorVibration === 'subtle' ||
+        teleport.spectatorVibration === 'off'
+          ? teleport.spectatorVibration
+          : vibrationModeRef.current;
+
       setTheme(teleport.theme);
       setDisplayValue(teleport.value);
       setExpression(teleport.expression || '');
@@ -202,14 +237,19 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       setShatterMode(teleport.shatterMode);
       setShatterDelaySec(teleport.shatterDelaySec);
       setAfterVanish(teleport.afterVanishAction);
+      setSpectatorVibration(vibMode);
+
+      // Immediate unmistakable landing buzz right as the calculator teleports into spectator's phone
+      if (vibMode === 'strong') {
+        triggerHaptic([220, 80, 320]);
+      } else if (vibMode === 'subtle') {
+        triggerHaptic([90, 60, 110]);
+      }
 
       // Start offscreen opposite throw direction, then glide smoothly into place
       setStage('arriving');
       arrivalTimerRef.current = setTimeout(() => {
         setStage('showing');
-        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-          navigator.vibrate([30]);
-        }
 
         if (teleport.shatterMode === 'auto_after_view') {
           if (!simulated && isFaceDownRef.current) {
@@ -222,7 +262,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         }
       }, 45);
     },
-    [simulated, scheduleAutoShatter]
+    [simulated, scheduleAutoShatter, triggerHaptic]
   );
 
   // Live WebSocket + resilient HTTP poll listener for instant teleport & remote shatter
@@ -254,6 +294,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             shatterMode?: CalcShatterMode;
             shatterDelaySec?: number;
             afterVanishAction?: CalcAfterVanish;
+            spectatorVibration?: CalcSpectatorVibration;
             teleport?: CalcTeleportPayload;
             shatterRequestedAt?: number;
           };
@@ -270,6 +311,13 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             if (typeof msg.shatterDelaySec === 'number') setShatterDelaySec(msg.shatterDelaySec);
             if (msg.afterVanishAction === 'google_replace' || msg.afterVanishAction === 'blank') {
               setAfterVanish(msg.afterVanishAction);
+            }
+            if (
+              msg.spectatorVibration === 'strong' ||
+              msg.spectatorVibration === 'subtle' ||
+              msg.spectatorVibration === 'off'
+            ) {
+              setSpectatorVibration(msg.spectatorVibration);
             }
           } else if (msg.type === 'calc:teleported' && msg.teleport) {
             handleIncomingTeleport(msg.teleport);
@@ -315,12 +363,20 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         const data = (await res.json()) as {
           theme?: CalcTheme;
           spectatorIdleLook?: CalcIdleLook;
+          spectatorVibration?: CalcSpectatorVibration;
           teleport?: CalcTeleportPayload;
           shatterRequestedAt?: number | null;
         };
         if (data.theme === 'ios' || data.theme === 'android') setTheme(data.theme);
         if (data.spectatorIdleLook === 'calculator' || data.spectatorIdleLook === 'blank') {
           setIdleLook(data.spectatorIdleLook);
+        }
+        if (
+          data.spectatorVibration === 'strong' ||
+          data.spectatorVibration === 'subtle' ||
+          data.spectatorVibration === 'off'
+        ) {
+          setSpectatorVibration(data.spectatorVibration);
         }
         if (data.teleport && handledEventIdRef.current !== data.teleport.eventId) {
           handleIncomingTeleport(data.teleport);
@@ -479,7 +535,11 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   // Standby blank option (before magician throws calculator)
   if (stage === 'standby' && idleLook === 'blank') {
     return (
-      <div className={containerClass} onClick={enterSpectatorFullscreen}>
+      <div
+        className={containerClass}
+        onPointerDown={primeSpectatorSession}
+        onClick={primeSpectatorSession}
+      >
         {simulated && (
           <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-500">
             Waiting for Magician to throw calculator...
@@ -494,8 +554,9 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   return (
     <div
       className={containerClass}
+      onPointerDown={primeSpectatorSession}
       onClick={() => {
-        enterSpectatorFullscreen();
+        primeSpectatorSession();
         // Fallback: if spectator taps the teleported calculator while viewing in auto mode, ensure shatter countdown is running
         if (stage === 'showing' && shatterMode === 'auto_after_view' && waitingForFlipUpRef.current) {
           waitingForFlipUpRef.current = false;

@@ -3,15 +3,35 @@ import type { WebSocket } from 'ws';
 
 export type CalcTheme = 'ios' | 'android';
 export type CalcForceMode = 'toxic_sum' | 'direct_equals';
+export type CalcPresetId = 'dob' | 'today' | 'custom' | 'live_time';
+export type CalcTodayFormat = 'DDMMYYYY' | 'DDMMYY' | 'YYYYMMDD';
+export type CalcLiveTimeFormat = 'HHMM' | 'hhmm' | 'DDMMHHMM';
 export type CalcIdleLook = 'calculator' | 'blank';
 export type CalcShatterMode = 'auto_after_view' | 'manual_remote';
 export type CalcAfterVanish = 'google_replace' | 'blank';
+export type CalcSpectatorVibration = 'strong' | 'subtle' | 'off';
 export type CalcThrowDirection = 'left' | 'right' | 'up' | 'down';
 export type CalcPhase = 'idle' | 'teleported' | 'shattering' | 'vanished';
 
 export interface CalcConfig {
   theme: CalcTheme;
   forceEnabled: boolean;
+  /** Which of the 4 customizable presets is currently armed */
+  activePreset: CalcPresetId;
+  /** Preset 1: Date of Birth (customizable, e.g. 14081998) */
+  dobValue: string;
+  /** Preset 2: Today's Date (Day + Month + Year format + optional custom override) */
+  todayFormat: CalcTodayFormat;
+  todayCustomOverride: string;
+  /** Preset 3: Custom free number prediction */
+  customValue: string;
+  /** Preset 4: Live Time (format + minute offset + optional custom override) */
+  liveTimeFormat: CalcLiveTimeFormat;
+  liveTimeOffsetMin: number;
+  liveTimeCustomOverride: string;
+  /** How many times '=' must be pressed to reveal the forced value (1-10) */
+  equalsPressTrigger: number;
+  /** Legacy/fallback mirror of resolved force value */
   forceValue: string;
   forceMode: CalcForceMode;
   toxicStepTrigger: number;
@@ -19,6 +39,7 @@ export interface CalcConfig {
   shatterMode: CalcShatterMode;
   shatterDelaySec: number;
   afterVanishAction: CalcAfterVanish;
+  spectatorVibration: CalcSpectatorVibration;
 }
 
 export interface CalcTeleportPayload {
@@ -30,6 +51,7 @@ export interface CalcTeleportPayload {
   shatterMode: CalcShatterMode;
   shatterDelaySec: number;
   afterVanishAction: CalcAfterVanish;
+  spectatorVibration: CalcSpectatorVibration;
   triggeredAt: number;
 }
 
@@ -47,22 +69,70 @@ interface CalcSpectatorEntry {
   joinedAt: number;
 }
 
-function sanitizeCalcNumber(raw: string): string {
-  const cleaned = raw.replace(/[^0-9.\-]/g, '').slice(0, 14);
-  return cleaned || '14082026';
+function sanitizeDigits(raw: string, maxLen = 14): string {
+  return raw.replace(/[^0-9.\-]/g, '').slice(0, maxLen);
+}
+
+export function resolveActivePresetValue(config: CalcConfig, nowInput?: Date): string {
+  const now = nowInput || new Date();
+
+  if (config.activePreset === 'dob') {
+    return sanitizeDigits(config.dobValue || '') || '14081998';
+  }
+
+  if (config.activePreset === 'today') {
+    const custom = sanitizeDigits(config.todayCustomOverride || '');
+    if (custom) return custom;
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const yyyy = String(now.getFullYear());
+    const yy = yyyy.slice(-2);
+    if (config.todayFormat === 'DDMMYY') return `${dd}${mm}${yy}`;
+    if (config.todayFormat === 'YYYYMMDD') return `${yyyy}${mm}${dd}`;
+    return `${dd}${mm}${yyyy}`;
+  }
+
+  if (config.activePreset === 'live_time') {
+    const custom = sanitizeDigits(config.liveTimeCustomOverride || '');
+    if (custom) return custom;
+    const offsetMs = (Number(config.liveTimeOffsetMin) || 0) * 60_000;
+    const target = new Date(now.getTime() + offsetMs);
+    const dd = String(target.getDate()).padStart(2, '0');
+    const mm = String(target.getMonth() + 1).padStart(2, '0');
+    const hh24 = String(target.getHours()).padStart(2, '0');
+    const h12Num = target.getHours() % 12 || 12;
+    const hh12 = String(h12Num).padStart(2, '0');
+    const min = String(target.getMinutes()).padStart(2, '0');
+    if (config.liveTimeFormat === 'hhmm') return `${hh12}${min}`;
+    if (config.liveTimeFormat === 'DDMMHHMM') return `${dd}${mm}${hh24}${min}`;
+    return `${hh24}${min}`;
+  }
+
+  // Preset 3: Custom
+  return sanitizeDigits(config.customValue || config.forceValue || '') || '786042';
 }
 
 export class CalcTeleportHub {
   private config: CalcConfig = {
     theme: 'ios',
     forceEnabled: true,
-    forceValue: '14082026',
-    forceMode: 'toxic_sum',
+    activePreset: 'dob',
+    dobValue: '14081998',
+    todayFormat: 'DDMMYYYY',
+    todayCustomOverride: '',
+    customValue: '786042',
+    liveTimeFormat: 'HHMM',
+    liveTimeOffsetMin: 0,
+    liveTimeCustomOverride: '',
+    equalsPressTrigger: 2,
+    forceValue: '14081998',
+    forceMode: 'direct_equals',
     toxicStepTrigger: 2,
     spectatorIdleLook: 'calculator',
     shatterMode: 'auto_after_view',
     shatterDelaySec: 5,
     afterVanishAction: 'google_replace',
+    spectatorVibration: 'strong',
   };
 
   private phase: CalcPhase = 'idle';
@@ -103,6 +173,7 @@ export class CalcTeleportHub {
       shatterMode: this.config.shatterMode,
       shatterDelaySec: this.config.shatterDelaySec,
       afterVanishAction: this.config.afterVanishAction,
+      spectatorVibration: this.config.spectatorVibration,
     });
 
     this.broadcastMagicians();
@@ -124,8 +195,51 @@ export class CalcTeleportHub {
     if (typeof patch.forceEnabled === 'boolean') {
       this.config.forceEnabled = patch.forceEnabled;
     }
+    if (
+      patch.activePreset === 'dob' ||
+      patch.activePreset === 'today' ||
+      patch.activePreset === 'custom' ||
+      patch.activePreset === 'live_time'
+    ) {
+      this.config.activePreset = patch.activePreset;
+    }
+    if (typeof patch.dobValue === 'string') {
+      this.config.dobValue = sanitizeDigits(patch.dobValue);
+    }
+    if (
+      patch.todayFormat === 'DDMMYYYY' ||
+      patch.todayFormat === 'DDMMYY' ||
+      patch.todayFormat === 'YYYYMMDD'
+    ) {
+      this.config.todayFormat = patch.todayFormat;
+    }
+    if (typeof patch.todayCustomOverride === 'string') {
+      this.config.todayCustomOverride = sanitizeDigits(patch.todayCustomOverride);
+    }
+    if (typeof patch.customValue === 'string') {
+      this.config.customValue = sanitizeDigits(patch.customValue);
+    }
+    if (
+      patch.liveTimeFormat === 'HHMM' ||
+      patch.liveTimeFormat === 'hhmm' ||
+      patch.liveTimeFormat === 'DDMMHHMM'
+    ) {
+      this.config.liveTimeFormat = patch.liveTimeFormat;
+    }
+    if (typeof patch.liveTimeOffsetMin === 'number' && Number.isFinite(patch.liveTimeOffsetMin)) {
+      this.config.liveTimeOffsetMin = Math.max(-60, Math.min(60, Math.round(patch.liveTimeOffsetMin)));
+    }
+    if (typeof patch.liveTimeCustomOverride === 'string') {
+      this.config.liveTimeCustomOverride = sanitizeDigits(patch.liveTimeCustomOverride);
+    }
+    if (typeof patch.equalsPressTrigger === 'number' && Number.isFinite(patch.equalsPressTrigger)) {
+      this.config.equalsPressTrigger = Math.max(1, Math.min(10, Math.round(patch.equalsPressTrigger)));
+    }
     if (typeof patch.forceValue === 'string') {
-      this.config.forceValue = sanitizeCalcNumber(patch.forceValue);
+      const clean = sanitizeDigits(patch.forceValue);
+      if (clean) this.config.forceValue = clean;
+    } else {
+      this.config.forceValue = resolveActivePresetValue(this.config);
     }
     if (patch.forceMode === 'toxic_sum' || patch.forceMode === 'direct_equals') {
       this.config.forceMode = patch.forceMode;
@@ -145,6 +259,13 @@ export class CalcTeleportHub {
     if (patch.afterVanishAction === 'google_replace' || patch.afterVanishAction === 'blank') {
       this.config.afterVanishAction = patch.afterVanishAction;
     }
+    if (
+      patch.spectatorVibration === 'strong' ||
+      patch.spectatorVibration === 'subtle' ||
+      patch.spectatorVibration === 'off'
+    ) {
+      this.config.spectatorVibration = patch.spectatorVibration;
+    }
 
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
@@ -154,6 +275,7 @@ export class CalcTeleportHub {
         shatterMode: this.config.shatterMode,
         shatterDelaySec: this.config.shatterDelaySec,
         afterVanishAction: this.config.afterVanishAction,
+        spectatorVibration: this.config.spectatorVibration,
       });
     }
 
@@ -188,6 +310,7 @@ export class CalcTeleportHub {
       shatterMode: this.config.shatterMode,
       shatterDelaySec: this.config.shatterDelaySec,
       afterVanishAction: this.config.afterVanishAction,
+      spectatorVibration: this.config.spectatorVibration,
       triggeredAt: Date.now(),
     };
 
@@ -250,6 +373,7 @@ export class CalcTeleportHub {
     shatterMode: CalcShatterMode;
     shatterDelaySec: number;
     afterVanishAction: CalcAfterVanish;
+    spectatorVibration: CalcSpectatorVibration;
     teleport?: CalcTeleportPayload;
     shatterRequestedAt?: number | null;
   } {
@@ -260,6 +384,7 @@ export class CalcTeleportHub {
       shatterMode: this.config.shatterMode,
       shatterDelaySec: this.config.shatterDelaySec,
       afterVanishAction: this.config.afterVanishAction,
+      spectatorVibration: this.config.spectatorVibration,
     };
 
     if (

@@ -12,17 +12,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type {
-  CalcAfterVanish,
-  CalcConfig,
-  CalcForceMode,
-  CalcHubPublicState,
-  CalcIdleLook,
-  CalcShatterMode,
-  CalcTheme,
-  CalcThrowDirection,
+import {
+  resolveActivePresetValue,
+  type CalcConfig,
+  type CalcHubPublicState,
+  type CalcThrowDirection,
 } from '../server/calcTeleportHub.ts';
 import { CalculatorFace, type CalcKey } from './CalculatorFace.tsx';
+import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { MagicCalculatorSpectator } from './MagicCalculatorSpectator.tsx';
 
 interface MagicCalculatorMagicianProps {
@@ -33,20 +30,6 @@ interface MagicCalculatorMagicianProps {
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
-}
-
-function buildCurrentDateTimeForce(format: 'ddmmhhmm' | 'ddmmyyyy'): string {
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, '0');
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  if (format === 'ddmmyyyy') {
-    return `${dd}${mm}${now.getFullYear()}`;
-  }
-  // Predict 1 minute ahead so it matches right when revealed
-  const plus1 = new Date(now.getTime() + 60_000);
-  const hh = String(plus1.getHours()).padStart(2, '0');
-  const min = String(plus1.getMinutes()).padStart(2, '0');
-  return `${dd}${mm}${hh}${min}`;
 }
 
 function opSymbol(op: 'DIV' | 'MUL' | 'SUB' | 'ADD'): string {
@@ -70,13 +53,23 @@ export function MagicCalculatorMagician({
     config: {
       theme: 'ios',
       forceEnabled: true,
-      forceValue: '14082026',
-      forceMode: 'toxic_sum',
+      activePreset: 'dob',
+      dobValue: '14081998',
+      todayFormat: 'DDMMYYYY',
+      todayCustomOverride: '',
+      customValue: '786042',
+      liveTimeFormat: 'HHMM',
+      liveTimeOffsetMin: 0,
+      liveTimeCustomOverride: '',
+      equalsPressTrigger: 2,
+      forceValue: '14081998',
+      forceMode: 'direct_equals',
       toxicStepTrigger: 2,
       spectatorIdleLook: 'calculator',
       shatterMode: 'auto_after_view',
       shatterDelaySec: 5,
       afterVanishAction: 'google_replace',
+      spectatorVibration: 'strong',
     },
     spectatorCount: 0,
     phase: 'idle',
@@ -84,7 +77,6 @@ export function MagicCalculatorMagician({
     shatterRequestedAt: null,
   });
 
-  const [forceDraft, setForceDraft] = useState('14082026');
   const [controlsUnlocked, setControlsUnlocked] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showQr, setShowQr] = useState(false);
@@ -93,15 +85,13 @@ export function MagicCalculatorMagician({
   const [copied, setCopied] = useState(false);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
 
-  // Genuine calculator + covert Toxic/Direct Force engine state
+  // Genuine calculator + '=' press count force engine state
   const [displayValue, setDisplayValue] = useState('0');
   const [expression, setExpression] = useState('');
   const [runningTotal, setRunningTotal] = useState<number | null>(null);
   const [pendingOp, setPendingOp] = useState<'DIV' | 'MUL' | 'SUB' | 'ADD' | null>(null);
   const [freshEntry, setFreshEntry] = useState(true);
-  const [opCount, setOpCount] = useState(0);
-  const [toxicMissingDigits, setToxicMissingDigits] = useState<string | null>(null);
-  const [toxicDigitIdx, setToxicDigitIdx] = useState(0);
+  const [equalsPressCount, setEqualsPressCount] = useState(0);
   const [forceLocked, setForceLocked] = useState(false);
 
   // Long-press Floating & Throw physics state
@@ -115,7 +105,7 @@ export function MagicCalculatorMagician({
   const suppressClickRef = useRef<boolean>(false);
   const blankLastTapRef = useRef<number>(0);
   const blankHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const forceSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pctTapCountRef = useRef<number>(0);
   const pctTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const controlsUnlockedRef = useRef<boolean>(false);
@@ -128,7 +118,6 @@ export function MagicCalculatorMagician({
     const el = document.documentElement;
     if (typeof el.requestFullscreen === 'function') {
       el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-        // Fallback for browsers without options support
         el.requestFullscreen().catch(() => {});
       });
     }
@@ -198,13 +187,6 @@ export function MagicCalculatorMagician({
     };
   }, []);
 
-  // Keep forceDraft aligned with server config
-  useEffect(() => {
-    setForceDraft((prev) =>
-      prev === hubState.config.forceValue ? prev : hubState.config.forceValue
-    );
-  }, [hubState.config.forceValue]);
-
   // Real-time WebSocket connection to CalcTeleportHub
   useEffect(() => {
     let cancelled = false;
@@ -213,7 +195,12 @@ export function MagicCalculatorMagician({
     fetch('/api/calc/state', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: CalcHubPublicState | null) => {
-        if (!cancelled && data?.config) setHubState(data);
+        if (!cancelled && data?.config) {
+          setHubState((prev) => ({
+            ...data,
+            config: { ...prev.config, ...data.config },
+          }));
+        }
       })
       .catch(() => {});
 
@@ -237,7 +224,10 @@ export function MagicCalculatorMagician({
             state?: CalcHubPublicState;
           };
           if (msg.type === 'calc:state' && msg.state?.config) {
-            setHubState(msg.state);
+            setHubState((prev) => ({
+              ...msg.state!,
+              config: { ...prev.config, ...msg.state!.config },
+            }));
           }
         } catch {
           // ignore
@@ -281,24 +271,29 @@ export function MagicCalculatorMagician({
     };
   }, [showQr, menuOpen, spectatorUrl]);
 
-  const updateConfig = useCallback(async (patch: Partial<CalcConfig>) => {
+  const updateConfig = useCallback((patch: Partial<CalcConfig>) => {
     setHubState((prev) => ({
       ...prev,
       config: { ...prev.config, ...patch },
     }));
-    try {
-      const res = await fetch('/api/calc/config', {
+    if (configSyncTimerRef.current) clearTimeout(configSyncTimerRef.current);
+    configSyncTimerRef.current = setTimeout(() => {
+      fetch('/api/calc/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
-      });
-      if (res.ok) {
-        const next = (await res.json()) as CalcHubPublicState;
-        if (next?.config) setHubState(next);
-      }
-    } catch {
-      // ignore
-    }
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((next: CalcHubPublicState | null) => {
+          if (next?.config) {
+            setHubState((prev) => ({
+              ...next,
+              config: { ...prev.config, ...next.config },
+            }));
+          }
+        })
+        .catch(() => {});
+    }, 120);
   }, []);
 
   const resetCalculatorLocal = useCallback(() => {
@@ -307,9 +302,7 @@ export function MagicCalculatorMagician({
     setRunningTotal(null);
     setPendingOp(null);
     setFreshEntry(true);
-    setOpCount(0);
-    setToxicMissingDigits(null);
-    setToxicDigitIdx(0);
+    setEqualsPressCount(0);
     setForceLocked(false);
     setIsFloating(false);
     setDragOffset({ x: 0, y: 0 });
@@ -330,7 +323,7 @@ export function MagicCalculatorMagician({
     return String(Number(n.toPrecision(12)));
   };
 
-  // Authentic Calculator + Covert Toxic Sum / Direct Force Key Handler
+  // Authentic Calculator + 4-Preset '=' Press Count Force Engine
   const handleKeyPress = (k: CalcKey) => {
     if (suppressClickRef.current || isFloating) {
       suppressClickRef.current = false;
@@ -373,24 +366,12 @@ export function MagicCalculatorMagician({
       }
     }
 
-    const { forceEnabled, forceValue, forceMode, toxicStepTrigger } = hubState.config;
-    const targetNum = parseFloat(forceValue);
-    const hasValidTarget = forceEnabled && Number.isFinite(targetNum) && forceValue.trim().length > 0;
-
     if (k === 'AC') {
       resetCalculatorLocal();
       return;
     }
 
     if (k === 'BKSP') {
-      if (toxicMissingDigits !== null) {
-        if (toxicDigitIdx > 0) {
-          const nextIdx = toxicDigitIdx - 1;
-          setToxicDigitIdx(nextIdx);
-          setDisplayValue(nextIdx === 0 ? '0' : toxicMissingDigits.slice(0, nextIdx));
-        }
-        return;
-      }
       setDisplayValue((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
       return;
     }
@@ -415,84 +396,55 @@ export function MagicCalculatorMagician({
         nextTotal = computeMath(runningTotal, currentVal, pendingOp);
         setDisplayValue(formatNumClean(nextTotal));
       }
-      const nextOpCount = opCount + 1;
       setRunningTotal(nextTotal);
       setPendingOp(k);
-      setOpCount(nextOpCount);
       setFreshEntry(true);
       setExpression(`${formatNumClean(nextTotal)} ${opSymbol(k)}`);
-
-      // Arm Toxic Auto-Sum substitution on the configured operation step!
-      if (hasValidTarget && forceMode === 'toxic_sum' && nextOpCount >= toxicStepTrigger) {
-        let missing: number | null = null;
-        if (k === 'ADD') missing = targetNum - nextTotal;
-        else if (k === 'SUB') missing = nextTotal - targetNum;
-        else if (k === 'MUL' && nextTotal !== 0 && targetNum % nextTotal === 0) {
-          missing = targetNum / nextTotal;
-        }
-        if (missing !== null && Number.isFinite(missing) && missing > 0) {
-          const missingStr = formatNumClean(missing);
-          setToxicMissingDigits(missingStr);
-          setToxicDigitIdx(0);
-        } else {
-          // Fallback: still guarantee exact forceValue on =
-          setToxicMissingDigits(null);
-          setToxicDigitIdx(0);
-        }
-      } else {
-        setToxicMissingDigits(null);
-        setToxicDigitIdx(0);
-      }
       return;
     }
 
     if (k === 'EQ') {
       const currentVal = parseFloat(displayValue) || 0;
-      if (hasValidTarget) {
-        const shouldForceNow =
-          forceMode === 'direct_equals' ||
-          toxicMissingDigits !== null ||
-          opCount >= toxicStepTrigger;
+      const nextEqCount = equalsPressCount + 1;
+      const targetTrigger = Math.max(1, hubState.config.equalsPressTrigger || 2);
 
-        if (shouldForceNow) {
-          const shownExpr =
-            runningTotal !== null && pendingOp
-              ? `${formatNumClean(runningTotal)} ${opSymbol(pendingOp)} ${
-                  toxicMissingDigits || formatNumClean(currentVal)
-                } =`
-              : `${formatNumClean(currentVal)} =`;
-          setExpression(shownExpr);
-          setDisplayValue(forceValue);
-          setRunningTotal(targetNum);
-          setPendingOp(null);
-          setFreshEntry(true);
-          setToxicMissingDigits(null);
-          setToxicDigitIdx(0);
-          setForceLocked(true);
-          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-            navigator.vibrate([22]);
-          }
-          return;
+      // Reveal the active preset's live value on the exact configured '=' press count!
+      if (hubState.config.forceEnabled && nextEqCount === targetTrigger) {
+        const forcedStr = resolveActivePresetValue(hubState.config, new Date());
+        const forcedNum = parseFloat(forcedStr);
+        const shownExpr =
+          runningTotal !== null && pendingOp
+            ? `${formatNumClean(runningTotal)} ${opSymbol(pendingOp)} ${formatNumClean(currentVal)} =`
+            : `${formatNumClean(currentVal)} =`;
+
+        setExpression(shownExpr);
+        setDisplayValue(forcedStr);
+        setRunningTotal(Number.isFinite(forcedNum) ? forcedNum : 0);
+        setPendingOp(null);
+        setFreshEntry(true);
+        setEqualsPressCount(0);
+        setForceLocked(true);
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([22]);
         }
+        return;
       }
 
+      // All '=' presses before targetTrigger compute 100% genuine real arithmetic
+      setEqualsPressCount(nextEqCount);
       if (runningTotal !== null && pendingOp) {
         const out = computeMath(runningTotal, currentVal, pendingOp);
-        setExpression(`${formatNumClean(runningTotal)} ${opSymbol(pendingOp)} ${formatNumClean(currentVal)} =`);
+        setExpression(
+          `${formatNumClean(runningTotal)} ${opSymbol(pendingOp)} ${formatNumClean(currentVal)} =`
+        );
         setDisplayValue(formatNumClean(out));
         setRunningTotal(out);
         setPendingOp(null);
         setFreshEntry(true);
+      } else {
+        setExpression(`${formatNumClean(currentVal)} =`);
+        setFreshEntry(true);
       }
-      return;
-    }
-
-    // Toxic silent digit substitution: each digit tap feeds the exact missing difference!
-    if (toxicMissingDigits !== null && /^[0-9.]$/.test(k === 'DOT' ? '.' : k)) {
-      const nextIdx = Math.min(toxicDigitIdx + 1, toxicMissingDigits.length);
-      setToxicDigitIdx(nextIdx);
-      setDisplayValue(toxicMissingDigits.slice(0, nextIdx));
-      setFreshEntry(false);
       return;
     }
 
@@ -613,7 +565,6 @@ export function MagicCalculatorMagician({
             : 'up';
         fireTeleportThrow(dir);
       } else {
-        // Released without throwing: snap calculator cleanly back into full screen
         setIsFloating(false);
         setDragOffset({ x: 0, y: 0 });
       }
@@ -650,15 +601,6 @@ export function MagicCalculatorMagician({
     }
   };
 
-  const handleForceDraftChange = (val: string) => {
-    const cleaned = val.replace(/[^0-9.\-]/g, '').slice(0, 14);
-    setForceDraft(cleaned);
-    if (forceSyncTimerRef.current) clearTimeout(forceSyncTimerRef.current);
-    forceSyncTimerRef.current = setTimeout(() => {
-      if (cleaned) void updateConfig({ forceValue: cleaned });
-    }, 280);
-  };
-
   // Blank Black Screen after Magician throws the Calculator away!
   if (isVanishedLocal && !menuOpen) {
     return (
@@ -679,13 +621,11 @@ export function MagicCalculatorMagician({
         onClick={() => {
           const now = Date.now();
           if (now - blankLastTapRef.current > 0 && now - blankLastTapRef.current <= 380) {
-            // Double-tap blank black screen -> silently brings Calculator back for next performance
             blankLastTapRef.current = 0;
             setIsVanishedLocal(false);
             return;
           }
           blankLastTapRef.current = now;
-          // Single tap on blank screen -> remote shatter trigger on spectator's /c phone!
           if (hubState.phase === 'teleported') {
             triggerRemoteShatter();
           }
@@ -742,7 +682,7 @@ export function MagicCalculatorMagician({
         />
       </div>
 
-      {/* Hidden Magician Calculator Settings Drawer (opens via top-right ⋮) */}
+      {/* Hidden Magician Calculator Settings Drawer (opens via 3x % -> ⋮) */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
@@ -893,269 +833,17 @@ export function MagicCalculatorMagician({
               )}
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> on
-                spectator’s phone and place it face-down. Once forced value appears here,{' '}
-                <span className="font-semibold text-slate-700">long-press &amp; drag</span> the
-                calculator toward their phone to throw it! On the blank screen: 1 tap shatters
-                their calculator, double-tap brings yours back.
+                Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> in
+                an <span className="font-semibold text-slate-700">Incognito tab</span> on
+                spectator’s phone (0 Chrome History) and place it face-down. Once forced value
+                appears here, <span className="font-semibold text-slate-700">long-press &amp; drag</span>{' '}
+                toward their phone to throw it!
               </p>
             </div>
 
-            {/* Calculator Skin + Force Settings */}
-            <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-800">Calculator Style</p>
-                  <p className="text-[11px] text-slate-500">Syncs both phones instantly</p>
-                </div>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  {(
-                    [
-                      { id: 'ios', label: 'iPhone' },
-                      { id: 'android', label: 'Android' },
-                    ] as { id: CalcTheme; label: string }[]
-                  ).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => void updateConfig({ theme: t.id })}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                        hubState.config.theme === t.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Secret Forced Value Box */}
-              <div className="space-y-2.5 bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="calc-force-value"
-                    className="text-xs font-semibold text-slate-800"
-                  >
-                    Secret Force Value
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void updateConfig({ forceEnabled: !hubState.config.forceEnabled })
-                    }
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border ${
-                      hubState.config.forceEnabled
-                        ? 'bg-slate-900 border-slate-900 text-white'
-                        : 'bg-white border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {hubState.config.forceEnabled ? 'Force ON' : 'Force OFF'}
-                  </button>
-                </div>
-
-                <input
-                  id="calc-force-value"
-                  type="text"
-                  inputMode="decimal"
-                  value={forceDraft}
-                  onChange={(e) => handleForceDraftChange(e.target.value)}
-                  onBlur={() => {
-                    if (forceDraft.trim()) void updateConfig({ forceValue: forceDraft.trim() });
-                  }}
-                  placeholder="e.g. 14082026"
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-base font-mono-tabular font-semibold text-slate-900 focus:outline-none focus:border-slate-400"
-                />
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const v = buildCurrentDateTimeForce('ddmmhhmm');
-                      setForceDraft(v);
-                      void updateConfig({ forceValue: v, forceEnabled: true });
-                    }}
-                    className="min-h-[40px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    Date + Time
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const v = buildCurrentDateTimeForce('ddmmyyyy');
-                      setForceDraft(v);
-                      void updateConfig({ forceValue: v, forceEnabled: true });
-                    }}
-                    className="min-h-[40px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    Today Date
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const v = String(Math.floor(100000 + Math.random() * 900000));
-                      setForceDraft(v);
-                      void updateConfig({ forceValue: v, forceEnabled: true });
-                    }}
-                    className="min-h-[40px] px-2 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    Random 6D
-                  </button>
-                </div>
-
-                {/* Force Mode */}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] font-semibold text-slate-700">Force Method</span>
-                  <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-                    {(
-                      [
-                        { id: 'toxic_sum', label: 'Auto-Sum Force' },
-                        { id: 'direct_equals', label: 'Direct on =' },
-                      ] as { id: CalcForceMode; label: string }[]
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => void updateConfig({ forceMode: m.id })}
-                        className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap ${
-                          hubState.config.forceMode === m.id
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {hubState.config.forceMode === 'toxic_sum' && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-600">Force after operations</span>
-                    <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-                      {[1, 2, 3].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => void updateConfig({ toxicStepTrigger: n })}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold ${
-                            hubState.config.toxicStepTrigger === n
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Spectator Idle + Shatter & Vanish Controls */}
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-xs font-semibold text-slate-800">Spectator Before Throw</p>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  {(
-                    [
-                      { id: 'calculator', label: 'Calculator' },
-                      { id: 'blank', label: 'Blank' },
-                    ] as { id: CalcIdleLook; label: string }[]
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => void updateConfig({ spectatorIdleLook: opt.id })}
-                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium ${
-                        hubState.config.spectatorIdleLook === opt.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-800">Shatter &amp; Dissolve</p>
-                  <p className="text-[11px] text-slate-500">When pieces crumble on /c</p>
-                </div>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  {(
-                    [
-                      { id: 'auto_after_view', label: 'Auto' },
-                      { id: 'manual_remote', label: 'Remote Tap' },
-                    ] as { id: CalcShatterMode; label: string }[]
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => void updateConfig({ shatterMode: opt.id })}
-                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                        hubState.config.shatterMode === opt.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {hubState.config.shatterMode === 'auto_after_view' && (
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs font-semibold text-slate-800">Delay Before Crumble</p>
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                    {[3, 5, 8].map((sec) => (
-                      <button
-                        key={sec}
-                        type="button"
-                        onClick={() => void updateConfig({ shatterDelaySec: sec })}
-                        className={`px-2.5 py-1.5 rounded-md text-xs font-medium ${
-                          hubState.config.shatterDelaySec === sec
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        {sec}s
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-800">After Vanish</p>
-                  <p className="text-[11px] text-slate-500">Zero link trace on spectator phone</p>
-                </div>
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  {(
-                    [
-                      { id: 'google_replace', label: 'Exit Google' },
-                      { id: 'blank', label: 'Stay Blank' },
-                    ] as { id: CalcAfterVanish; label: string }[]
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => void updateConfig({ afterVanishAction: opt.id })}
-                      className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-                        hubState.config.afterVanishAction === opt.id
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {/* Shared 4 Customizable Force Presets + '=' Press Count Settings */}
+            <div className="pt-2 border-t border-slate-100">
+              <CalculatorForceSettings config={hubState.config} onUpdate={updateConfig} />
             </div>
 
             {/* Live Stage Action Controls */}
