@@ -1,0 +1,503 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  CalcAfterVanish,
+  CalcIdleLook,
+  CalcShatterMode,
+  CalcTeleportPayload,
+  CalcTheme,
+  CalcThrowDirection,
+} from '../server/calcTeleportHub.ts';
+import {
+  CalculatorFace,
+  CalculatorShatterCanvas,
+  type CalcKey,
+} from './CalculatorFace.tsx';
+
+interface MagicCalculatorSpectatorProps {
+  simulated?: boolean;
+}
+
+type SpectatorStage = 'standby' | 'arriving' | 'showing' | 'shattering' | 'vanished';
+
+function buildWsUrl(): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
+}
+
+function getArrivalOffset(dir: CalcThrowDirection): string {
+  switch (dir) {
+    case 'right':
+      return 'translate3d(-115%, 0, 0) scale(0.72)';
+    case 'left':
+      return 'translate3d(115%, 0, 0) scale(0.72)';
+    case 'down':
+      return 'translate3d(0, -115%, 0) scale(0.72)';
+    case 'up':
+    default:
+      return 'translate3d(0, 115%, 0) scale(0.72)';
+  }
+}
+
+export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorSpectatorProps) {
+  const [theme, setTheme] = useState<CalcTheme>('ios');
+  const [idleLook, setIdleLook] = useState<CalcIdleLook>('calculator');
+  const [stage, setStage] = useState<SpectatorStage>('standby');
+  const [displayValue, setDisplayValue] = useState('0');
+  const [expression, setExpression] = useState('');
+  const [arrivalDir, setArrivalDir] = useState<CalcThrowDirection>('up');
+  const [shatterMode, setShatterMode] = useState<CalcShatterMode>('auto_after_view');
+  const [shatterDelaySec, setShatterDelaySec] = useState(5);
+  const [afterVanish, setAfterVanish] = useState<CalcAfterVanish>('google_replace');
+
+  // Local working calculator state in standby (so if spectator taps before throw, it works genuinely)
+  const [localAcc, setLocalAcc] = useState<number | null>(null);
+  const [localOp, setLocalOp] = useState<'DIV' | 'MUL' | 'SUB' | 'ADD' | null>(null);
+  const [localFresh, setLocalFresh] = useState(true);
+
+  const joinedAtRef = useRef<number>(Date.now());
+  const handledEventIdRef = useRef<string | null>(null);
+  const handledShatterTsRef = useRef<number | null>(null);
+  const shatterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const vanishExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isFaceDownRef = useRef<boolean>(false);
+  const waitingForFlipUpRef = useRef<boolean>(false);
+  const shatterDelayRef = useRef<number>(5);
+  shatterDelayRef.current = shatterDelaySec;
+
+  // Zero-save ephemeral browser mode: unregister SW & clear caches on spectator phone
+  useEffect(() => {
+    if (simulated || typeof window === 'undefined') return;
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
+  }, [simulated]);
+
+  // Neutral browser title
+  useEffect(() => {
+    if (simulated || typeof document === 'undefined') return;
+    const prev = document.title;
+    document.title = 'Calculator';
+    return () => {
+      document.title = prev;
+    };
+  }, [simulated]);
+
+  // Keep face-down phone awake while on the table
+  useEffect(() => {
+    if (simulated || typeof navigator === 'undefined') return;
+    let wakeLock: { release?: () => Promise<void> } | null = null;
+    const navWithWake = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+
+    const requestLock = async () => {
+      try {
+        if (navWithWake.wakeLock) {
+          wakeLock = await navWithWake.wakeLock.request('screen');
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    void requestLock();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        void requestLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      void wakeLock?.release?.();
+    };
+  }, [simulated]);
+
+  const startShatter = useCallback(() => {
+    if (shatterTimerRef.current) {
+      clearTimeout(shatterTimerRef.current);
+      shatterTimerRef.current = null;
+    }
+    waitingForFlipUpRef.current = false;
+    setStage((prev) => {
+      if (prev === 'shattering' || prev === 'vanished') return prev;
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate([18, 40, 22]);
+      }
+      return 'shattering';
+    });
+  }, []);
+
+  const scheduleAutoShatter = useCallback(
+    (delaySec: number) => {
+      if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
+      shatterTimerRef.current = setTimeout(() => {
+        startShatter();
+      }, Math.max(2, delaySec) * 1000);
+    },
+    [startShatter]
+  );
+
+  // Detect face-down -> face-up pickup on spectator's phone so shatter starts ONLY after they look
+  useEffect(() => {
+    if (simulated || typeof window === 'undefined') return;
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (typeof ev.beta !== 'number') return;
+      const absBeta = Math.abs(ev.beta);
+      const nowFaceDown = absBeta > 115;
+      isFaceDownRef.current = nowFaceDown;
+
+      if (waitingForFlipUpRef.current && absBeta < 85) {
+        waitingForFlipUpRef.current = false;
+        scheduleAutoShatter(shatterDelayRef.current);
+      }
+    };
+
+    window.addEventListener('deviceorientation', onOrientation);
+    return () => window.removeEventListener('deviceorientation', onOrientation);
+  }, [simulated, scheduleAutoShatter]);
+
+  const handleIncomingTeleport = useCallback(
+    (teleport: CalcTeleportPayload) => {
+      if (!teleport?.eventId || handledEventIdRef.current === teleport.eventId) return;
+      handledEventIdRef.current = teleport.eventId;
+      handledShatterTsRef.current = null;
+
+      if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
+      if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
+      if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+
+      setTheme(teleport.theme);
+      setDisplayValue(teleport.value);
+      setExpression(teleport.expression || '');
+      setArrivalDir(teleport.throwDirection);
+      setShatterMode(teleport.shatterMode);
+      setShatterDelaySec(teleport.shatterDelaySec);
+      setAfterVanish(teleport.afterVanishAction);
+
+      // Start offscreen opposite throw direction, then glide smoothly into place
+      setStage('arriving');
+      arrivalTimerRef.current = setTimeout(() => {
+        setStage('showing');
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([30]);
+        }
+
+        if (teleport.shatterMode === 'auto_after_view') {
+          if (!simulated && isFaceDownRef.current) {
+            // Wait until spectator picks up phone and turns it face-up!
+            waitingForFlipUpRef.current = true;
+          } else {
+            waitingForFlipUpRef.current = false;
+            scheduleAutoShatter(teleport.shatterDelaySec);
+          }
+        }
+      }, 45);
+    },
+    [simulated, scheduleAutoShatter]
+  );
+
+  // Live WebSocket + resilient HTTP poll listener for instant teleport & remote shatter
+  useEffect(() => {
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const connectWs = () => {
+      if (cancelled) return;
+      ws = new WebSocket(buildWsUrl());
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws?.close();
+          return;
+        }
+        ws?.send(JSON.stringify({ type: 'calc:join', role: 'spectator' }));
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data as string) as {
+            type?: string;
+            joinedAt?: number;
+            theme?: CalcTheme;
+            spectatorIdleLook?: CalcIdleLook;
+            shatterMode?: CalcShatterMode;
+            shatterDelaySec?: number;
+            afterVanishAction?: CalcAfterVanish;
+            teleport?: CalcTeleportPayload;
+            shatterRequestedAt?: number;
+          };
+
+          if (msg.type === 'calc:ready' || msg.type === 'calc:config_sync') {
+            if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
+            if (msg.theme === 'ios' || msg.theme === 'android') setTheme(msg.theme);
+            if (msg.spectatorIdleLook === 'calculator' || msg.spectatorIdleLook === 'blank') {
+              setIdleLook(msg.spectatorIdleLook);
+            }
+            if (msg.shatterMode === 'auto_after_view' || msg.shatterMode === 'manual_remote') {
+              setShatterMode(msg.shatterMode);
+            }
+            if (typeof msg.shatterDelaySec === 'number') setShatterDelaySec(msg.shatterDelaySec);
+            if (msg.afterVanishAction === 'google_replace' || msg.afterVanishAction === 'blank') {
+              setAfterVanish(msg.afterVanishAction);
+            }
+          } else if (msg.type === 'calc:teleported' && msg.teleport) {
+            handleIncomingTeleport(msg.teleport);
+          } else if (msg.type === 'calc:shatter_now') {
+            if (msg.shatterRequestedAt && handledShatterTsRef.current !== msg.shatterRequestedAt) {
+              handledShatterTsRef.current = msg.shatterRequestedAt;
+              startShatter();
+            } else if (!msg.shatterRequestedAt) {
+              startShatter();
+            }
+          } else if (msg.type === 'calc:reset') {
+            handledEventIdRef.current = null;
+            handledShatterTsRef.current = null;
+            waitingForFlipUpRef.current = false;
+            if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
+            if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+            setDisplayValue('0');
+            setExpression('');
+            setStage('standby');
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.onclose = () => {
+        if (cancelled) return;
+        reconnectTimer = setTimeout(connectWs, 1200);
+      };
+
+      ws.onerror = () => {
+        ws?.close();
+      };
+    };
+
+    connectWs();
+
+    pollTimer = setInterval(async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(`/api/calc/poll?since=${joinedAtRef.current}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          theme?: CalcTheme;
+          spectatorIdleLook?: CalcIdleLook;
+          teleport?: CalcTeleportPayload;
+          shatterRequestedAt?: number | null;
+        };
+        if (data.theme === 'ios' || data.theme === 'android') setTheme(data.theme);
+        if (data.spectatorIdleLook === 'calculator' || data.spectatorIdleLook === 'blank') {
+          setIdleLook(data.spectatorIdleLook);
+        }
+        if (data.teleport && handledEventIdRef.current !== data.teleport.eventId) {
+          handleIncomingTeleport(data.teleport);
+        }
+        if (
+          data.shatterRequestedAt &&
+          handledShatterTsRef.current !== data.shatterRequestedAt &&
+          handledEventIdRef.current
+        ) {
+          handledShatterTsRef.current = data.shatterRequestedAt;
+          startShatter();
+        }
+      } catch {
+        // retry next tick
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pollTimer) clearInterval(pollTimer);
+      if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
+      if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
+      if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+      ws?.close();
+    };
+  }, [handleIncomingTeleport, startShatter]);
+
+  const handleShatterComplete = useCallback(() => {
+    setStage('vanished');
+    if (!simulated) {
+      fetch('/api/calc/vanished', { method: 'POST' }).catch(() => {});
+      if (afterVanish === 'google_replace') {
+        vanishExitTimerRef.current = setTimeout(() => {
+          window.location.replace('https://www.google.com');
+        }, 900);
+      }
+    }
+  }, [simulated, afterVanish]);
+
+  // Basic working calculator in standby so spectator can tap keys freely before trick starts
+  const handleStandbyKey = (k: CalcKey) => {
+    if (stage !== 'standby') return;
+    if (k === 'AC') {
+      setDisplayValue('0');
+      setExpression('');
+      setLocalAcc(null);
+      setLocalOp(null);
+      setLocalFresh(true);
+      return;
+    }
+    if (k === 'BKSP') {
+      setDisplayValue((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
+      return;
+    }
+    if (k === 'NEG') {
+      setDisplayValue((prev) =>
+        prev === '0' ? '0' : prev.startsWith('-') ? prev.slice(1) : `-${prev}`
+      );
+      return;
+    }
+    if (k === 'PCT') {
+      const n = parseFloat(displayValue);
+      if (Number.isFinite(n)) setDisplayValue(String(Number((n / 100).toPrecision(10))));
+      return;
+    }
+    if (k === 'DIV' || k === 'MUL' || k === 'SUB' || k === 'ADD') {
+      const curr = parseFloat(displayValue) || 0;
+      setLocalAcc(curr);
+      setLocalOp(k);
+      setLocalFresh(true);
+      return;
+    }
+    if (k === 'EQ') {
+      if (localAcc !== null && localOp) {
+        const curr = parseFloat(displayValue) || 0;
+        let out = curr;
+        if (localOp === 'ADD') out = localAcc + curr;
+        else if (localOp === 'SUB') out = localAcc - curr;
+        else if (localOp === 'MUL') out = localAcc * curr;
+        else if (localOp === 'DIV') out = curr === 0 ? 0 : localAcc / curr;
+        setDisplayValue(String(Number(out.toPrecision(10))));
+        setLocalAcc(null);
+        setLocalOp(null);
+        setLocalFresh(true);
+      }
+      return;
+    }
+    if (k === 'DOT') {
+      if (localFresh) {
+        setDisplayValue('0.');
+        setLocalFresh(false);
+      } else if (!displayValue.includes('.')) {
+        setDisplayValue(`${displayValue}.`);
+      }
+      return;
+    }
+    // Digit
+    if (localFresh || displayValue === '0') {
+      setDisplayValue(k);
+      setLocalFresh(false);
+    } else if (displayValue.length < 12) {
+      setDisplayValue(`${displayValue}${k}`);
+    }
+  };
+
+  const containerClass = simulated
+    ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-black border border-slate-800'
+    : 'relative w-full min-h-[100dvh] h-[100dvh] overflow-hidden bg-black';
+
+  // Vanished empty black void
+  if (stage === 'vanished') {
+    return (
+      <div className={containerClass}>
+        {simulated && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center space-y-3">
+            <p className="text-xs text-slate-400">
+              Calculator dissolved & vanished completely.
+              {afterVanish === 'google_replace' ? ' (Live phone exits to Google with zero trace)' : ''}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                handledEventIdRef.current = null;
+                setDisplayValue('0');
+                setExpression('');
+                setStage('standby');
+              }}
+              className="px-4 py-2 rounded-lg bg-white/10 text-white text-xs font-medium"
+            >
+              Reset Preview
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Magical Shatter & Dissolve Particle Effect
+  if (stage === 'shattering') {
+    return (
+      <div className={containerClass}>
+        <CalculatorShatterCanvas
+          theme={theme}
+          displayValue={displayValue}
+          expression={expression}
+          onComplete={handleShatterComplete}
+        />
+      </div>
+    );
+  }
+
+  // Standby blank option (before magician throws calculator)
+  if (stage === 'standby' && idleLook === 'blank') {
+    return (
+      <div className={containerClass}>
+        {simulated && (
+          <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-500">
+            Waiting for Magician to throw calculator...
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const isArriving = stage === 'arriving';
+
+  return (
+    <div
+      className={containerClass}
+      onClick={() => {
+        // Fallback: if spectator taps the teleported calculator while viewing in auto mode, ensure shatter countdown is running
+        if (stage === 'showing' && shatterMode === 'auto_after_view' && waitingForFlipUpRef.current) {
+          waitingForFlipUpRef.current = false;
+          scheduleAutoShatter(shatterDelaySec);
+        }
+      }}
+    >
+      <div
+        className="w-full h-full transition-all duration-500 ease-out"
+        style={{
+          transform: isArriving ? getArrivalOffset(arrivalDir) : 'translate3d(0, 0, 0) scale(1)',
+          opacity: isArriving ? 0.15 : 1,
+        }}
+      >
+        <CalculatorFace
+          theme={theme}
+          displayValue={displayValue}
+          expression={expression}
+          activeOperator={stage === 'standby' ? localOp : null}
+          clearLabel={displayValue !== '0' ? 'C' : 'AC'}
+          onKeyPress={handleStandbyKey}
+          compact={simulated}
+        />
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  ArrowLeft,
   Check,
   Copy,
   ExternalLink,
@@ -59,7 +60,15 @@ function saveBoolPref(key: string, val: boolean) {
   }
 }
 
-export function FavoritesBrowserMagician() {
+interface FavoritesBrowserMagicianProps {
+  onBackToLauncher?: () => void;
+  onSwitchToCalc?: () => void;
+}
+
+export function FavoritesBrowserMagician({
+  onBackToLauncher,
+  onSwitchToCalc,
+}: FavoritesBrowserMagicianProps = {}) {
   const [query, setQuery] = useState('');
   const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
   const [googleUsesImages, setGoogleUsesImages] = useState<boolean>(() =>
@@ -574,6 +583,37 @@ export function FavoritesBrowserMagician() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Trick Switcher */}
+            {(onBackToLauncher || onSwitchToCalc) && (
+              <div className="grid grid-cols-2 gap-2">
+                {onBackToLauncher && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onBackToLauncher();
+                    }}
+                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>All Tricks</span>
+                  </button>
+                )}
+                {onSwitchToCalc && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSwitchToCalc();
+                    }}
+                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <span>Calculator Teleport</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Spectator Remote Clone Link */}
             <div className="space-y-2.5">

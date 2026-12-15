@@ -13,6 +13,12 @@ import {
   type SpectatorLookMode,
   type SyncRevealTargetMode,
 } from './src/server/syncRevealHub.ts';
+import {
+  CalcTeleportHub,
+  type CalcConfig,
+  type CalcTheme,
+  type CalcThrowDirection,
+} from './src/server/calcTeleportHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -64,6 +70,7 @@ async function startServer() {
   const engine = new RealtimeMagicEngine();
   const remoteEngine = new RemoteFlashEngine();
   const syncHub = new SyncRevealHub();
+  const calcHub = new CalcTeleportHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -97,11 +104,20 @@ self.addEventListener('activate', (event) => {
 `);
   });
 
-  // Ensure HTML entry routes (/, /s, /m) and sync polling never cache in browser
+  // Ensure HTML entry routes (/, /web, /calc, /s, /m, /c) and sync APIs never cache in browser
   app.use((req, res, next) => {
     const p = req.path.toLowerCase().replace(/\/+$/, '') || '/';
-    // Only lock no-store on HTML navigations & sync API, allow hashed /assets/* to cache normally
-    if (p === '/' || p === '/s' || p === '/m' || p.startsWith('/api/sync')) {
+    // Only lock no-store on HTML navigations & live sync APIs, allow hashed /assets/* to cache normally
+    if (
+      p === '/' ||
+      p === '/web' ||
+      p === '/calc' ||
+      p === '/s' ||
+      p === '/m' ||
+      p === '/c' ||
+      p.startsWith('/api/sync') ||
+      p.startsWith('/api/calc')
+    ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -169,6 +185,50 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/sync/clear', (_req, res) => {
     return res.json(syncHub.clearHistory());
+  });
+
+  // ---------------------------------------------------------------------------
+  // MAGIC CALCULATOR TELEPORTATION & SHATTER APIs (/calc <-> /c)
+  // ---------------------------------------------------------------------------
+  app.get('/api/calc/state', (_req, res) => {
+    return res.json(calcHub.getPublicState());
+  });
+
+  app.post('/api/calc/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as Partial<CalcConfig>;
+    return res.json(calcHub.updateConfig(body));
+  });
+
+  app.post('/api/calc/teleport', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body || {};
+    const value = String(body.value ?? '0').trim();
+    const result = calcHub.triggerTeleport({
+      value,
+      expression: typeof body.expression === 'string' ? body.expression : '',
+      theme: typeof body.theme === 'string' ? (body.theme as CalcTheme) : undefined,
+      throwDirection:
+        typeof body.throwDirection === 'string'
+          ? (body.throwDirection as CalcThrowDirection)
+          : undefined,
+    });
+    return res.json(result);
+  });
+
+  app.post('/api/calc/shatter', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(calcHub.triggerShatter());
+  });
+
+  app.post('/api/calc/vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(calcHub.markSpectatorVanished());
+  });
+
+  app.post('/api/calc/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(calcHub.resetRoutine());
+  });
+
+  app.get('/api/calc/poll', rateLimit(240, 60_000), (req, res) => {
+    const since = Number(req.query.since) || Date.now();
+    return res.json(calcHub.pollForSpectator(since));
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -800,6 +860,50 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Magic Calculator Teleport WebSocket channel (/calc <-> /c)
+      if (type === 'calc:join') {
+        const cRole = String(msg.role || '');
+        if (cRole === 'magician') {
+          calcHub.registerMagician(ws);
+        } else if (cRole === 'spectator') {
+          calcHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'calc:config' && msg.config && typeof msg.config === 'object') {
+        calcHub.updateConfig(msg.config as Partial<CalcConfig>);
+        return;
+      }
+
+      if (type === 'calc:teleport') {
+        calcHub.triggerTeleport({
+          value: String(msg.value ?? '0'),
+          expression: typeof msg.expression === 'string' ? msg.expression : '',
+          theme: typeof msg.theme === 'string' ? (msg.theme as CalcTheme) : undefined,
+          throwDirection:
+            typeof msg.throwDirection === 'string'
+              ? (msg.throwDirection as CalcThrowDirection)
+              : undefined,
+        });
+        return;
+      }
+
+      if (type === 'calc:shatter') {
+        calcHub.triggerShatter();
+        return;
+      }
+
+      if (type === 'calc:vanished') {
+        calcHub.markSpectatorVanished();
+        return;
+      }
+
+      if (type === 'calc:reset') {
+        calcHub.resetRoutine();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -822,6 +926,7 @@ self.addEventListener('activate', (event) => {
 
     ws.on('close', () => {
       syncHub.unregister(ws);
+      calcHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }
