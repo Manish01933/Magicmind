@@ -486,12 +486,12 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         }}
       />
 
-      {/* Appeared Bicycle Playing Card (Glides in -> Spectator taps to flip -> 5s shatter!) */}
+      {/* Appeared Bridge-Size Bicycle Playing Card (Glides in -> Spectator taps to flip -> 5s shatter!) */}
       <div
         className="relative z-10 transition-all duration-700 ease-out"
         style={{
-          width: simulated ? '180px' : 'min(72vw, 272px)',
-          aspectRatio: '470 / 660',
+          width: simulated ? '162px' : 'min(62vw, 240px)',
+          aspectRatio: '9 / 14',
           transform: isArriving
             ? getCardArrivalOffset(arrivalDir)
             : 'translate3d(0, 0, 0) scale(1) rotate(0deg)',

@@ -43,6 +43,7 @@ const DEFAULT_CALC_CONFIG: CalcConfig = {
 const DEFAULT_DECK_CONFIG: DeckConfig = {
   forceRank: 'A',
   forceSuit: 'spades',
+  forcePosition: 3,
   shatterDelaySec: 5,
   brightLightFlash: true,
   spectatorVibration: 'strong',
@@ -430,7 +431,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                   >
                     {deckCardLabel}
                   </span>{' '}
-                  · {deckConfig.shatterDelaySec}s shatter
+                  · #{deckConfig.forcePosition || 3} · {deckConfig.shatterDelaySec}s shatter
                 </p>
               </div>
             </div>

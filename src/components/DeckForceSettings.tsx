@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shuffle } from 'lucide-react';
+import { Minus, Plus, Shuffle } from 'lucide-react';
 import {
   ALL_CARD_RANKS,
   ALL_CARD_SUITS,
@@ -39,7 +39,7 @@ export function DeckForceSettings({ config, onUpdate }: DeckForceSettingsProps) 
       {/* Armed Force Card Preview Header */}
       <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-2xl p-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-[52px] h-[73px] shrink-0 shadow-sm">
+          <div className="w-[48px] h-[75px] shrink-0 shadow-sm">
             <BicycleCardFace rank={config.forceRank} suit={config.forceSuit} compact />
           </div>
           <div className="min-w-0">
@@ -152,6 +152,60 @@ export function DeckForceSettings({ config, onUpdate }: DeckForceSettingsProps) 
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* Force Card Position in Deck (so Magician can flick random cards aside before Forced Card!) */}
+      <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold text-slate-800">Force Card Position</p>
+            <p className="text-[11px] text-slate-500">
+              Flick earlier random cards aside to reach your forced card
+            </p>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              aria-label="Decrease card position"
+              onClick={() =>
+                onUpdate({ forcePosition: Math.max(1, (config.forcePosition || 3) - 1) })
+              }
+              className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-7 text-center font-mono-tabular text-sm font-bold text-slate-900">
+              #{config.forcePosition || 3}
+            </span>
+            <button
+              type="button"
+              aria-label="Increase card position"
+              onClick={() =>
+                onUpdate({ forcePosition: Math.min(10, (config.forcePosition || 3) + 1) })
+              }
+              className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5">
+          {[1, 2, 3, 4, 5].map((pos) => (
+            <button
+              key={pos}
+              type="button"
+              onClick={() => onUpdate({ forcePosition: pos })}
+              className={`min-h-[38px] rounded-lg border text-xs font-semibold font-mono-tabular transition-colors ${
+                (config.forcePosition || 3) === pos
+                  ? 'bg-slate-900 border-slate-900 text-white'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              #{pos}
+            </button>
+          ))}
         </div>
       </div>
 

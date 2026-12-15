@@ -15,7 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ALL_CARD_RANKS,
+  ALL_CARD_SUITS,
   cardDisplayLabel,
+  type CardRank,
+  type CardSuit,
   type DeckConfig,
   type DeckHubPublicState,
   type DeckThrowDirection,
@@ -35,10 +39,49 @@ interface MagicDeckMagicianProps {
 }
 
 type MagicianCardState = 'in_deck' | 'card_out' | 'thrown_away';
+type ActiveDragMode = 'none' | 'discard_drag' | 'magic_float';
+
+interface PlayingCardItem {
+  id: string;
+  rank: CardRank;
+  suit: CardSuit;
+}
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
+}
+
+/**
+ * Builds a complete shuffled 52-card deck with the magician's forced card
+ * placed seamlessly at exact 1-based `forcePosition` (e.g. #3).
+ */
+function buildPerformanceDeck(
+  forceRank: CardRank,
+  forceSuit: CardSuit,
+  forcePosition: number
+): PlayingCardItem[] {
+  const others: PlayingCardItem[] = [];
+  for (const s of ALL_CARD_SUITS) {
+    for (const r of ALL_CARD_RANKS) {
+      if (r === forceRank && s === forceSuit) continue;
+      others.push({ id: `${r}-${s}`, rank: r, suit: s });
+    }
+  }
+  // Fisher-Yates shuffle
+  for (let i = others.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [others[i], others[j]] = [others[j], others[i]];
+  }
+
+  const targetIdx = Math.max(0, Math.min(others.length, Math.round(forcePosition) - 1));
+  const forced: PlayingCardItem = {
+    id: `${forceRank}-${forceSuit}`,
+    rank: forceRank,
+    suit: forceSuit,
+  };
+  others.splice(targetIdx, 0, forced);
+  return others;
 }
 
 export function MagicDeckMagician({
@@ -50,6 +93,7 @@ export function MagicDeckMagician({
     config: {
       forceRank: 'A',
       forceSuit: 'spades',
+      forcePosition: 3,
       shatterDelaySec: 5,
       brightLightFlash: true,
       spectatorVibration: 'strong',
@@ -69,12 +113,21 @@ export function MagicDeckMagician({
   const [copied, setCopied] = useState(false);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
 
-  // Core Deck & Card performance state
+  // Full 52-card Bridge-size deck state
+  const [deckCards, setDeckCards] = useState<PlayingCardItem[]>(() =>
+    buildPerformanceDeck('A', 'spades', 3)
+  );
+  const [cardIndex, setCardIndex] = useState(0);
   const [cardState, setCardState] = useState<MagicianCardState>('in_deck');
   const [isFaceUp, setIsFaceUp] = useState(false);
-  const [isFloating, setIsFloating] = useState(false);
+
+  // Dual gesture modes:
+  // - 'discard_drag': immediate finger swipe/flick aside -> tosses current card away to open next card!
+  // - 'magic_float': hold 280ms -> buzz + glow -> float under finger & throw to teleport onto /d!
+  const [dragMode, setDragMode] = useState<ActiveDragMode>('none');
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
-  const [launchTransform, setLaunchTransform] = useState<string | null>(null);
+  const [flyTransform, setFlyTransform] = useState<string | null>(null);
+  const [isLaunchingTeleport, setIsLaunchingTeleport] = useState(false);
 
   // Gesture refs
   const deckLastTapRef = useRef<number>(0);
@@ -85,7 +138,7 @@ export function MagicDeckMagician({
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressTapRef = useRef<boolean>(false);
   const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isFloatingRef = useRef<boolean>(false);
+  const dragModeRef = useRef<ActiveDragMode>('none');
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const cardElRef = useRef<HTMLDivElement | null>(null);
@@ -103,6 +156,32 @@ export function MagicDeckMagician({
   controlsUnlockedRef.current = controlsUnlocked;
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+
+  // Keep deck synchronized whenever force card or position changes while closed
+  useEffect(() => {
+    if (cardState === 'in_deck') {
+      setDeckCards(
+        buildPerformanceDeck(
+          hubState.config.forceRank,
+          hubState.config.forceSuit,
+          hubState.config.forcePosition || 3
+        )
+      );
+      setCardIndex(0);
+    }
+  }, [
+    hubState.config.forceRank,
+    hubState.config.forceSuit,
+    hubState.config.forcePosition,
+    cardState,
+  ]);
+
+  const currentCard: PlayingCardItem = deckCards[cardIndex % deckCards.length] || {
+    id: `${hubState.config.forceRank}-${hubState.config.forceSuit}`,
+    rank: hubState.config.forceRank,
+    suit: hubState.config.forceSuit,
+  };
+  const nextCard: PlayingCardItem = deckCards[(cardIndex + 1) % deckCards.length] || currentCard;
 
   const enterLockedFullscreen = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -296,7 +375,7 @@ export function MagicDeckMagician({
     }
   };
 
-  // Secret top-edge 3-tap unlock for Back / Settings bar (zero visible chrome during show!)
+  // Secret top-edge 3-tap unlock for Back / Settings bar
   const handleSecretTopTap = (e: React.MouseEvent) => {
     e.stopPropagation();
     topSecretTapCountRef.current += 1;
@@ -320,7 +399,27 @@ export function MagicDeckMagician({
     }
   };
 
-  // Fire Card Teleport to Spectator's /d phone & launch card off Magician's screen!
+  // Casual Toss / Flick Aside ("idar udhar fenkna") -> deals next card in the 52-card deck!
+  const flickDiscardCard = useCallback((dx: number, dy: number) => {
+    const norm = Math.hypot(dx, dy) || 1;
+    const outX = Math.round((dx / norm) * 140);
+    const outY = Math.round((dy / norm) * 120);
+    const rot = dx >= 0 ? 28 : -28;
+
+    setFlyTransform(`translate3d(${outX}vw, ${outY}vh, 0) scale(0.92) rotate(${rot}deg)`);
+    vibrateLight([12]);
+
+    setTimeout(() => {
+      dragModeRef.current = 'none';
+      dragOffsetRef.current = { x: 0, y: 0 };
+      setDragMode('none');
+      setFlyTransform(null);
+      setDragOffset({ x: 0, y: 0 });
+      setCardIndex((prev) => prev + 1);
+    }, 220);
+  }, []);
+
+  // Magic Teleport Throw -> launches floating card off Magician's phone & teleports Forced Card to /d!
   const fireCardTeleport = useCallback(
     (dir: DeckThrowDirection) => {
       const offscreenMap: Record<DeckThrowDirection, string> = {
@@ -330,7 +429,8 @@ export function MagicDeckMagician({
         down: 'translate3d(0, 135vh, 0) scale(0.55) rotate(14deg)',
       };
 
-      setLaunchTransform(offscreenMap[dir]);
+      setIsLaunchingTeleport(true);
+      setFlyTransform(offscreenMap[dir]);
       vibrateLight([30, 25, 55]);
 
       const payload = {
@@ -349,24 +449,25 @@ export function MagicDeckMagician({
       }).catch(() => {});
 
       setTimeout(() => {
-        isFloatingRef.current = false;
+        dragModeRef.current = 'none';
         dragOffsetRef.current = { x: 0, y: 0 };
-        setIsFloating(false);
-        setLaunchTransform(null);
+        setDragMode('none');
+        setFlyTransform(null);
+        setIsLaunchingTeleport(false);
         setDragOffset({ x: 0, y: 0 });
         setCardState('thrown_away');
         setIsFaceUp(false);
-      }, 320);
+      }, 310);
     },
     [hubState.config.forceRank, hubState.config.forceSuit]
   );
 
-  // Prevent browser scroll / pull-to-refresh / contextmenu while interacting with deck/card
+  // Prevent native scroll / pull-to-refresh / contextmenu while handling cards
   useEffect(() => {
     const el = surfaceRef.current;
     if (!el) return;
     const onTouchMove = (ev: TouchEvent) => {
-      if (isFloatingRef.current || dragStartRef.current) {
+      if (dragModeRef.current !== 'none' || dragStartRef.current) {
         ev.preventDefault();
       }
     };
@@ -389,9 +490,9 @@ export function MagicDeckMagician({
       }
 
       const start = dragStartRef.current;
-      const wasFloating = isFloatingRef.current;
+      const mode = dragModeRef.current;
 
-      if (wasFloating && start) {
+      if (mode !== 'none' && start) {
         const dx = typeof clientX === 'number' ? clientX - start.x : dragOffsetRef.current.x;
         const dy = typeof clientY === 'number' ? clientY - start.y : dragOffsetRef.current.y;
         const dist = Math.hypot(dx, dy);
@@ -402,31 +503,43 @@ export function MagicDeckMagician({
           suppressTapRef.current = false;
         }, 140);
 
-        if (dist >= 55 || (dist >= 28 && flickSpeed >= 0.35)) {
-          const dir: DeckThrowDirection =
-            Math.abs(dx) >= Math.abs(dy)
-              ? dx > 0
-                ? 'right'
-                : 'left'
-              : dy > 0
-              ? 'down'
-              : 'up';
-          isFloatingRef.current = false;
-          fireCardTeleport(dir);
-        } else {
-          isFloatingRef.current = false;
-          dragOffsetRef.current = { x: 0, y: 0 };
-          setIsFloating(false);
-          setDragOffset({ x: 0, y: 0 });
+        if (mode === 'magic_float') {
+          if (dist >= 55 || (dist >= 28 && flickSpeed >= 0.35)) {
+            const dir: DeckThrowDirection =
+              Math.abs(dx) >= Math.abs(dy)
+                ? dx > 0
+                  ? 'right'
+                  : 'left'
+                : dy > 0
+                ? 'down'
+                : 'up';
+            dragModeRef.current = 'none';
+            fireCardTeleport(dir);
+          } else {
+            dragModeRef.current = 'none';
+            dragOffsetRef.current = { x: 0, y: 0 };
+            setDragMode('none');
+            setDragOffset({ x: 0, y: 0 });
+          }
+        } else if (mode === 'discard_drag') {
+          if (dist >= 58 || (dist >= 26 && flickSpeed >= 0.32)) {
+            dragModeRef.current = 'none';
+            flickDiscardCard(dx, dy);
+          } else {
+            dragModeRef.current = 'none';
+            dragOffsetRef.current = { x: 0, y: 0 };
+            setDragMode('none');
+            setDragOffset({ x: 0, y: 0 });
+          }
         }
       }
 
       dragStartRef.current = null;
     },
-    [fireCardTeleport]
+    [fireCardTeleport, flickDiscardCard]
   );
 
-  // Window-level pointer tracking so floating card follows finger at 60fps in any direction
+  // Window-level pointer tracking for BOTH casual flick-aside dealing & magic float throwing
   useEffect(() => {
     const onWinPointerMove = (ev: PointerEvent) => {
       const start = dragStartRef.current;
@@ -434,6 +547,7 @@ export function MagicDeckMagician({
 
       const dx = ev.clientX - start.x;
       const dy = ev.clientY - start.y;
+      const dist = Math.hypot(dx, dy);
       const now = performance.now();
       const dt = Math.max(8, now - start.lastTs);
       start.vx = (ev.clientX - start.lastX) / dt;
@@ -442,12 +556,28 @@ export function MagicDeckMagician({
       start.lastY = ev.clientY;
       start.lastTs = now;
 
-      if (!isFloatingRef.current) {
-        if (Math.hypot(dx, dy) > 36 && holdTimerRef.current) {
-          clearTimeout(holdTimerRef.current);
-          holdTimerRef.current = null;
+      if (dragModeRef.current === 'none') {
+        // Immediate drag/swipe (> 18px before 280ms hold completes) => toss card aside to open next card!
+        if (dist > 18) {
+          if (holdTimerRef.current) {
+            clearTimeout(holdTimerRef.current);
+            holdTimerRef.current = null;
+          }
+          if (cardSingleTapTimerRef.current) {
+            clearTimeout(cardSingleTapTimerRef.current);
+            cardSingleTapTimerRef.current = null;
+          }
+          suppressTapRef.current = true;
+          dragModeRef.current = 'discard_drag';
+          setDragMode('discard_drag');
+          try {
+            cardElRef.current?.setPointerCapture(start.pointerId);
+          } catch {
+            // window listeners handle fallback
+          }
+        } else {
+          return;
         }
-        return;
       }
 
       ev.preventDefault();
@@ -477,16 +607,23 @@ export function MagicDeckMagician({
     };
   }, [finishCardDrag]);
 
-  // 1) Deck Double-Press: pulls the face-down Bicycle card out of the deck!
+  // 1) Deck Double-Press: opens the shuffled 52-card Bridge-size deck!
   const handleDeckTap = () => {
     if (!controlsUnlocked && !document.fullscreenElement) {
       enterLockedFullscreen();
     }
     if (cardState === 'thrown_away') {
-      // Double-tap empty deck to smoothly reset deck ready for another pull
       const now = Date.now();
       if (now - deckLastTapRef.current > 0 && now - deckLastTapRef.current <= 360) {
         deckLastTapRef.current = 0;
+        setDeckCards(
+          buildPerformanceDeck(
+            hubState.config.forceRank,
+            hubState.config.forceSuit,
+            hubState.config.forcePosition || 3
+          )
+        );
+        setCardIndex(0);
         setCardState('in_deck');
         setIsFaceUp(false);
         vibrateLight([16]);
@@ -500,6 +637,14 @@ export function MagicDeckMagician({
     const now = Date.now();
     if (now - deckLastTapRef.current > 0 && now - deckLastTapRef.current <= 360) {
       deckLastTapRef.current = 0;
+      setDeckCards(
+        buildPerformanceDeck(
+          hubState.config.forceRank,
+          hubState.config.forceSuit,
+          hubState.config.forcePosition || 3
+        )
+      );
+      setCardIndex(0);
       setIsFaceUp(false);
       setCardState('card_out');
       vibrateLight([20]);
@@ -508,9 +653,11 @@ export function MagicDeckMagician({
     }
   };
 
-  // 2) Card PointerDown: hold 260ms -> card floats under magician's finger!
+  // 2) Card PointerDown:
+  //    - Swipe immediately -> flick card aside to reveal next card!
+  //    - Hold still 280ms -> buzz + glow -> Magic Float & Teleport Throw!
   const handleCardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (menuOpen || cardState !== 'card_out' || !e.isPrimary) return;
+    if (menuOpen || cardState !== 'card_out' || flyTransform || !e.isPrimary) return;
     e.stopPropagation();
 
     if (suppressResetTimerRef.current) {
@@ -533,15 +680,15 @@ export function MagicDeckMagician({
 
     if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
     holdTimerRef.current = setTimeout(() => {
-      if (!dragStartRef.current) return;
+      if (!dragStartRef.current || dragModeRef.current !== 'none') return;
       if (cardSingleTapTimerRef.current) {
         clearTimeout(cardSingleTapTimerRef.current);
         cardSingleTapTimerRef.current = null;
       }
       suppressTapRef.current = true;
-      isFloatingRef.current = true;
+      dragModeRef.current = 'magic_float';
       dragOffsetRef.current = { x: 0, y: 0 };
-      setIsFloating(true);
+      setDragMode('magic_float');
       setDragOffset({ x: 0, y: 0 });
       try {
         cardElRef.current?.setPointerCapture(dragStartRef.current.pointerId);
@@ -549,13 +696,13 @@ export function MagicDeckMagician({
         // window listeners handle fallback
       }
       vibrateLight([25, 30, 45]);
-    }, 260);
+    }, 280);
   };
 
   // 3) Card Tap (Single = Flip card Back <-> Face, Double = Return card back into Deck!)
   const handleCardClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (suppressTapRef.current || isFloatingRef.current) {
+    if (suppressTapRef.current || dragModeRef.current !== 'none' || flyTransform) {
       suppressTapRef.current = false;
       return;
     }
@@ -565,7 +712,6 @@ export function MagicDeckMagician({
 
     const now = Date.now();
     if (now - cardLastTapRef.current > 0 && now - cardLastTapRef.current <= 290) {
-      // Double-tap on the card -> return smoothly to original position inside deck!
       cardLastTapRef.current = 0;
       if (cardSingleTapTimerRef.current) {
         clearTimeout(cardSingleTapTimerRef.current);
@@ -584,7 +730,7 @@ export function MagicDeckMagician({
       cardLastTapRef.current = 0;
       setIsFaceUp((prev) => !prev);
       vibrateLight([14]);
-    }, 260);
+    }, 250);
   };
 
   const triggerRemoteShatter = useCallback(() => {
@@ -596,13 +742,15 @@ export function MagicDeckMagician({
   }, []);
 
   const triggerRemoteReset = useCallback(() => {
-    isFloatingRef.current = false;
+    dragModeRef.current = 'none';
     dragOffsetRef.current = { x: 0, y: 0 };
-    setIsFloating(false);
+    setDragMode('none');
     setDragOffset({ x: 0, y: 0 });
-    setLaunchTransform(null);
+    setFlyTransform(null);
+    setIsLaunchingTeleport(false);
     setCardState('in_deck');
     setIsFaceUp(false);
+    setCardIndex(0);
     if (wsRef.current && wsRef.current.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'deck:reset' }));
     }
@@ -619,14 +767,21 @@ export function MagicDeckMagician({
     }
   };
 
-  const tiltDeg = isFloating ? Math.max(-18, Math.min(18, dragOffset.x * 0.08)) : 0;
-  const activeCardTransform = launchTransform
-    ? launchTransform
-    : isFloating
+  const isMagicFloating = dragMode === 'magic_float';
+  const isDiscardDragging = dragMode === 'discard_drag';
+  const isDraggingAny = isMagicFloating || isDiscardDragging;
+  const tiltDeg = isDraggingAny ? Math.max(-20, Math.min(20, dragOffset.x * 0.08)) : 0;
+
+  const activeCardTransform = flyTransform
+    ? flyTransform
+    : isMagicFloating
     ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(1.07) rotate(${tiltDeg}deg)`
-    : cardState === 'card_out'
-    ? 'translate3d(0, 0, 0) scale(1) rotate(0deg)'
-    : 'translate3d(0, 32px, 0) scale(0.86) rotate(0deg)';
+    : isDiscardDragging
+    ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(1.01) rotate(${tiltDeg}deg)`
+    : 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
+
+  // Bridge-size card dimensions (9:14 slender poker/bridge silhouette)
+  const bridgeWidthStyle = 'min(62vw, 240px)';
 
   return (
     <div
@@ -654,7 +809,7 @@ export function MagicDeckMagician({
       )}
 
       {/* Unlocked Discreet Navigation Bar (ONLY visible after 3 quick taps at top edge) */}
-      {controlsUnlocked && !isFloating && (
+      {controlsUnlocked && !isMagicFloating && (
         <div
           data-deck-unlocked-bar="true"
           onPointerDown={(e) => e.stopPropagation()}
@@ -701,89 +856,116 @@ export function MagicDeckMagician({
         </div>
       )}
 
-      {/* Bicycle Rider Back Deck Tuck Box (Double-Tap pulls card out!) */}
+      {/* Bridge-Size Bicycle Rider Back Deck Tuck Box (Double-Tap opens the full 52-card stack!) */}
       <div
         onClick={handleDeckTap}
         className="relative z-10 cursor-pointer transition-all duration-500 ease-out"
         style={{
-          width: 'min(68vw, 256px)',
+          width: bridgeWidthStyle,
           transform:
             cardState === 'card_out'
-              ? 'translate3d(0, 26px, 0) scale(0.92)'
+              ? 'translate3d(0, 26px, 0) scale(0.91)'
               : cardState === 'thrown_away'
-              ? 'translate3d(0, 12px, 0) scale(0.95)'
+              ? 'translate3d(0, 10px, 0) scale(0.95)'
               : 'translate3d(0, 0, 0) scale(1)',
           opacity:
-            cardState === 'card_out' ? 0.28 : cardState === 'thrown_away' ? 0.35 : 1,
+            cardState === 'card_out' ? 0.16 : cardState === 'thrown_away' ? 0.32 : 1,
         }}
       >
         <BicycleDeckBox />
       </div>
 
-      {/* Pulled-Out Playing Card (Tap = Flip, Double-Tap = Return to Deck, Press & Hold = Float & Throw!) */}
+      {/* Open Bridge-Size 52-Card Stack (Next card visible underneath while swiping top card aside!) */}
       {cardState === 'card_out' && (
-        <div
-          ref={cardElRef}
-          onPointerDown={handleCardPointerDown}
-          onClick={handleCardClick}
-          className={`fixed z-20 will-change-transform touch-none select-none ${
-            launchTransform
-              ? 'transition-all duration-300 ease-in opacity-0'
-              : isFloating
-              ? ''
-              : 'transition-transform duration-300 ease-out'
-          }`}
-          style={{
-            width: 'min(72vw, 272px)',
-            aspectRatio: '470 / 660',
-            transform: activeCardTransform,
-            perspective: '1200px',
-          }}
-        >
+        <>
+          {/* Underlying Deck Thickness + Next Card Peeking Underneath */}
+          {!isLaunchingTeleport && (
+            <div
+              className="fixed z-[18] pointer-events-none select-none"
+              style={{
+                width: bridgeWidthStyle,
+                aspectRatio: '9 / 14',
+              }}
+            >
+              {/* Stacked lower card edges */}
+              <div className="absolute inset-0 translate-x-[5px] translate-y-[7px] rounded-[14px] bg-[#dcd7ce] shadow-[0_24px_60px_rgba(0,0,0,0.85)]" />
+              <div className="absolute inset-0 translate-x-[2.5px] translate-y-[3.5px] rounded-[14px] bg-[#f2efe8] border border-black/15" />
+
+              {/* Exact Next Card sitting directly underneath the top card */}
+              <div className="relative w-full h-full rounded-[14px] overflow-hidden shadow-lg">
+                {isFaceUp ? (
+                  <BicycleCardFace rank={nextCard.rank} suit={nextCard.suit} />
+                ) : (
+                  <BicycleCardBack />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Active Top Playing Card */}
           <div
-            className="relative w-full h-full"
+            key={`${currentCard.id}-${cardIndex}`}
+            ref={cardElRef}
+            onPointerDown={handleCardPointerDown}
+            onClick={handleCardClick}
+            className={`fixed z-20 will-change-transform touch-none select-none ${
+              flyTransform
+                ? isLaunchingTeleport
+                  ? 'transition-all duration-300 ease-in opacity-0'
+                  : 'transition-all duration-200 ease-out opacity-0'
+                : isDraggingAny
+                ? ''
+                : 'transition-transform duration-200 ease-out'
+            }`}
             style={{
-              transformStyle: 'preserve-3d',
-              transform: isFaceUp ? 'rotateY(180deg)' : 'rotateY(0deg)',
-              transition: 'transform 600ms cubic-bezier(0.22, 1, 0.36, 1)',
+              width: bridgeWidthStyle,
+              aspectRatio: '9 / 14',
+              transform: activeCardTransform,
+              perspective: '1200px',
             }}
           >
-            {/* Face-Down Bicycle Rider Back */}
             <div
-              className={`absolute inset-0 rounded-[14px] transition-shadow duration-200 ${
-                isFloating
-                  ? 'ring-2 ring-white/40 shadow-[0_0_55px_rgba(255,244,214,0.38),0_32px_90px_rgba(0,0,0,0.9)]'
-                  : 'shadow-[0_24px_65px_rgba(0,0,0,0.85)]'
-              }`}
+              className="relative w-full h-full"
               style={{
-                backfaceVisibility: 'hidden',
-                WebkitBackfaceVisibility: 'hidden',
-                transform: 'rotateY(0deg)',
+                transformStyle: 'preserve-3d',
+                transform: isFaceUp ? 'rotateY(180deg)' : 'rotateY(0deg)',
+                transition: 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              <BicycleCardBack />
-            </div>
+              {/* Face-Down Bicycle Rider Back */}
+              <div
+                className={`absolute inset-0 rounded-[14px] transition-shadow duration-200 ${
+                  isMagicFloating
+                    ? 'ring-2 ring-amber-200/75 shadow-[0_0_55px_rgba(255,244,214,0.45),0_32px_90px_rgba(0,0,0,0.9)]'
+                    : 'shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                }`}
+                style={{
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
+                  transform: 'rotateY(0deg)',
+                }}
+              >
+                <BicycleCardBack />
+              </div>
 
-            {/* Face-Up Forced Playing Card */}
-            <div
-              className={`absolute inset-0 rounded-[14px] transition-shadow duration-200 ${
-                isFloating
-                  ? 'ring-2 ring-white/50 shadow-[0_0_55px_rgba(255,244,214,0.38),0_32px_90px_rgba(0,0,0,0.9)]'
-                  : 'shadow-[0_24px_65px_rgba(0,0,0,0.85)]'
-              }`}
-              style={{
-                backfaceVisibility: 'hidden',
-                WebkitBackfaceVisibility: 'hidden',
-                transform: 'rotateY(180deg)',
-              }}
-            >
-              <BicycleCardFace
-                rank={hubState.config.forceRank}
-                suit={hubState.config.forceSuit}
-              />
+              {/* Face-Up Current Playing Card */}
+              <div
+                className={`absolute inset-0 rounded-[14px] transition-shadow duration-200 ${
+                  isMagicFloating
+                    ? 'ring-2 ring-amber-200/75 shadow-[0_0_55px_rgba(255,244,214,0.45),0_32px_90px_rgba(0,0,0,0.9)]'
+                    : 'shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                }`}
+                style={{
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
+                  transform: 'rotateY(180deg)',
+                }}
+              >
+                <BicycleCardFace rank={currentCard.rank} suit={currentCard.suit} />
+              </div>
             </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* Hidden Magician Deck Settings Drawer (opens via top-edge 3 taps -> ⋮) */}
@@ -810,11 +992,11 @@ export function MagicDeckMagician({
                       } Connected on /d · Forced: ${cardDisplayLabel(
                         hubState.config.forceRank,
                         hubState.config.forceSuit
-                      )}`
+                      )} (#${hubState.config.forcePosition || 3})`
                     : `Waiting for spectator phone on /d · Forced: ${cardDisplayLabel(
                         hubState.config.forceRank,
                         hubState.config.forceSuit
-                      )}`}
+                      )} (#${hubState.config.forcePosition || 3})`}
                 </p>
               </div>
               <button
@@ -956,11 +1138,12 @@ export function MagicDeckMagician({
               )}
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Open <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> in
-                an <span className="font-semibold text-slate-700">Incognito tab</span> on
-                spectator’s phone &amp; tap once (looks pitch-black locked). Here: double-tap deck
-                to pull card, single-tap to flip, double-tap card to return, or hold &amp; throw in
-                any direction!
+                <span className="font-semibold text-slate-700">Quick swipe</span> tosses cards
+                aside to deal the next card ·{' '}
+                <span className="font-semibold text-slate-700">Tap</span> flips ·{' '}
+                <span className="font-semibold text-slate-700">Double-tap</span> closes deck ·{' '}
+                <span className="font-semibold text-slate-700">Hold 0.3s + Throw</span> floats &amp;
+                teleports to <span className="font-mono-tabular text-slate-700">/d</span>!
               </p>
             </div>
 

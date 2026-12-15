@@ -19,7 +19,7 @@ export function BicycleDeckBox({ className = '' }: { className?: string }) {
   return (
     <div
       className={`relative select-none pointer-events-none ${className}`}
-      style={{ aspectRatio: '470 / 660' }}
+      style={{ aspectRatio: '9 / 14' }}
     >
       {/* Physical 3D deck thickness layers (right & bottom edge of stacked cards) */}
       <div className="absolute inset-0 translate-x-[7px] translate-y-[9px] rounded-[14px] bg-gradient-to-br from-[#d9d5cc] via-[#ece9e1] to-[#bcb7ad] shadow-[0_26px_65px_rgba(0,0,0,0.85)]" />
@@ -216,39 +216,39 @@ export function BicycleCardFace({
       {/* Top-Left Corner Index */}
       <div
         className={`absolute ${
-          compact ? 'top-1.5 left-1.5' : 'top-3 left-3'
+          compact ? 'top-1.5 left-1.5' : 'top-2.5 left-2.5'
         } flex flex-col items-center leading-none pointer-events-none`}
       >
         <span
           className={`font-serif font-bold tracking-tighter ${
-            compact ? 'text-[14px]' : rank === '10' ? 'text-[24px]' : 'text-[28px]'
+            compact ? 'text-[13px]' : rank === '10' ? 'text-[21px]' : 'text-[25px]'
           }`}
         >
           {rank}
         </span>
-        <span className={compact ? 'text-[13px] -mt-0.5' : 'text-[22px] -mt-0.5'}>{symbol}</span>
+        <span className={compact ? 'text-[12px] -mt-0.5' : 'text-[20px] -mt-0.5'}>{symbol}</span>
       </div>
 
       {/* Bottom-Right Rotated Corner Index */}
       <div
         className={`absolute ${
-          compact ? 'bottom-1.5 right-1.5' : 'bottom-3 right-3'
+          compact ? 'bottom-1.5 right-1.5' : 'bottom-2.5 right-2.5'
         } flex flex-col items-center leading-none rotate-180 pointer-events-none`}
       >
         <span
           className={`font-serif font-bold tracking-tighter ${
-            compact ? 'text-[14px]' : rank === '10' ? 'text-[24px]' : 'text-[28px]'
+            compact ? 'text-[13px]' : rank === '10' ? 'text-[21px]' : 'text-[25px]'
           }`}
         >
           {rank}
         </span>
-        <span className={compact ? 'text-[13px] -mt-0.5' : 'text-[22px] -mt-0.5'}>{symbol}</span>
+        <span className={compact ? 'text-[12px] -mt-0.5' : 'text-[20px] -mt-0.5'}>{symbol}</span>
       </div>
 
       {/* Center Card Artwork */}
       <div
         className={`absolute ${
-          compact ? 'inset-x-4 inset-y-4' : 'inset-x-10 inset-y-9'
+          compact ? 'inset-x-3.5 inset-y-4' : 'inset-x-8 inset-y-9'
         } flex items-center justify-center pointer-events-none`}
       >
         {rank === 'A' ? (
@@ -327,7 +327,7 @@ export function BicycleCardFace({
               <span
                 key={idx}
                 className={`absolute leading-none ${
-                  compact ? 'text-[14px]' : 'text-[34px]'
+                  compact ? 'text-[13px]' : 'text-[30px]'
                 }`}
                 style={{
                   left: `${pip.x}%`,
@@ -405,9 +405,9 @@ export function PlayingCardShatterCanvas({
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
 
-    // Match the centered card dimensions on screen
-    const cardW = Math.min(width * 0.72, 272);
-    const cardH = cardW * (660 / 470);
+    // Match the centered Bridge-size (9:14) card dimensions on screen
+    const cardW = Math.min(width * 0.62, 240);
+    const cardH = cardW * (14 / 9);
     const cardX = (width - cardW) / 2;
     const cardY = (height - cardH) / 2;
 

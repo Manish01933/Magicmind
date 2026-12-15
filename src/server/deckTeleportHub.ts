@@ -59,6 +59,8 @@ export function cardDisplayLabel(rank: CardRank, suit: CardSuit): string {
 export interface DeckConfig {
   forceRank: CardRank;
   forceSuit: CardSuit;
+  /** Which card position (1-10) in the dealt deck holds the forced card */
+  forcePosition: number;
   shatterDelaySec: number;
   brightLightFlash: boolean;
   spectatorVibration: DeckVibrationMode;
@@ -103,6 +105,7 @@ export class DeckTeleportHub {
   private config: DeckConfig = {
     forceRank: 'A',
     forceSuit: 'spades',
+    forcePosition: 3,
     shatterDelaySec: 5,
     brightLightFlash: true,
     spectatorVibration: 'strong',
@@ -166,6 +169,9 @@ export class DeckTeleportHub {
     }
     if (isCardSuit(patch.forceSuit)) {
       this.config.forceSuit = patch.forceSuit;
+    }
+    if (typeof patch.forcePosition === 'number' && Number.isFinite(patch.forcePosition)) {
+      this.config.forcePosition = Math.max(1, Math.min(10, Math.round(patch.forcePosition)));
     }
     if (typeof patch.shatterDelaySec === 'number' && Number.isFinite(patch.shatterDelaySec)) {
       this.config.shatterDelaySec = Math.max(2, Math.min(12, Math.round(patch.shatterDelaySec)));
