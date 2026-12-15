@@ -153,7 +153,7 @@ export function CalculatorFace({
         >
           {unlockedTopBar}
 
-          <div className="text-right space-y-1.5 mt-auto">
+          <div className="text-right space-y-1.5 mt-auto pointer-events-none">
             <p className="text-[18px] text-[#9FA3B2] font-normal min-h-[26px] truncate tabular-nums">
               {expression}
             </p>
@@ -210,9 +210,10 @@ export function CalculatorFace({
                 key={btn.k}
                 type="button"
                 onClick={press(btn.k)}
+                onContextMenu={(e) => e.preventDefault()}
                 className={`${
                   compact ? 'h-12 text-lg' : 'aspect-square max-h-[82px] text-[28px]'
-                } rounded-full font-normal flex items-center justify-center transition-transform active:scale-95 ${toneClass}`}
+                } rounded-full font-normal flex items-center justify-center transition-transform active:scale-95 touch-none select-none ${toneClass}`}
               >
                 {btn.k === 'BKSP' ? (
                   <Delete className={compact ? 'w-4 h-4' : 'w-6 h-6'} />
@@ -238,7 +239,7 @@ export function CalculatorFace({
         {unlockedTopBar}
 
         {/* Display Area */}
-        <div className={`text-right px-2 ${compact ? 'pb-3' : 'pb-5'} mt-auto space-y-1`}>
+        <div className={`text-right px-2 ${compact ? 'pb-3' : 'pb-5'} mt-auto space-y-1 pointer-events-none`}>
           <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums">
             {expression}
           </p>
@@ -288,9 +289,10 @@ export function CalculatorFace({
                   key={btn.k}
                   type="button"
                   onClick={press(btn.k)}
+                  onContextMenu={(e) => e.preventDefault()}
                   className={`col-span-2 ${
                     compact ? 'h-12 text-xl pl-5' : 'h-[76px] sm:h-[82px] text-[32px] pl-7'
-                  } rounded-full font-normal flex items-center justify-start transition-transform active:scale-95 ${toneClass}`}
+                  } rounded-full font-normal flex items-center justify-start transition-transform active:scale-95 touch-none select-none ${toneClass}`}
                 >
                   0
                 </button>
@@ -302,9 +304,10 @@ export function CalculatorFace({
                 key={btn.k}
                 type="button"
                 onClick={press(btn.k)}
+                onContextMenu={(e) => e.preventDefault()}
                 className={`${
                   compact ? 'h-12 text-lg' : 'aspect-square max-h-[82px] text-[30px]'
-                } rounded-full font-normal flex items-center justify-center transition-transform active:scale-95 ${toneClass}`}
+                } rounded-full font-normal flex items-center justify-center transition-transform active:scale-95 touch-none select-none ${toneClass}`}
               >
                 {btn.label}
               </button>

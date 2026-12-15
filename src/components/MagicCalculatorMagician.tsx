@@ -101,8 +101,22 @@ export function MagicCalculatorMagician({
   const [isVanishedLocal, setIsVanishedLocal] = useState(false);
 
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number; ts: number } | null>(null);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    lastX: number;
+    lastY: number;
+    lastTs: number;
+    vx: number;
+    vy: number;
+    ts: number;
+  } | null>(null);
+  const isFloatingRef = useRef<boolean>(false);
+  const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const suppressClickRef = useRef<boolean>(false);
+  const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const blankLastTapRef = useRef<number>(0);
   const blankHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -304,6 +318,8 @@ export function MagicCalculatorMagician({
     setFreshEntry(true);
     setEqualsPressCount(0);
     setForceLocked(false);
+    isFloatingRef.current = false;
+    dragOffsetRef.current = { x: 0, y: 0 };
     setIsFloating(false);
     setDragOffset({ x: 0, y: 0 });
     setLaunchTransform(null);
@@ -499,6 +515,8 @@ export function MagicCalculatorMagician({
       }).catch(() => {});
 
       setTimeout(() => {
+        isFloatingRef.current = false;
+        dragOffsetRef.current = { x: 0, y: 0 };
         setIsFloating(false);
         setLaunchTransform(null);
         setDragOffset({ x: 0, y: 0 });
@@ -508,69 +526,171 @@ export function MagicCalculatorMagician({
     [displayValue, expression, hubState.config.theme]
   );
 
-  // Pointer handlers for Long-Press -> Float under finger -> Throw in Spectator's direction!
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (menuOpen || isVanishedLocal) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('[data-calc-unlocked-bar="true"]')) return;
-
-    dragStartRef.current = { x: e.clientX, y: e.clientY, ts: Date.now() };
-    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-
-    holdTimerRef.current = setTimeout(() => {
-      suppressClickRef.current = true;
-      setIsFloating(true);
-      setDragOffset({ x: 0, y: 0 });
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate([25, 30, 40]);
+  // Prevent native mobile scroll / pull-to-refresh while calculator is floating under finger
+  useEffect(() => {
+    const el = surfaceRef.current;
+    if (!el) return;
+    const onTouchMove = (ev: TouchEvent) => {
+      if (isFloatingRef.current || dragStartRef.current) {
+        ev.preventDefault();
       }
-    }, 380);
-  };
+    };
+    const onContextMenu = (ev: MouseEvent) => {
+      ev.preventDefault();
+    };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('contextmenu', onContextMenu);
+    return () => {
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('contextmenu', onContextMenu);
+    };
+  }, [isVanishedLocal, menuOpen]);
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-
-    if (!isFloating) {
-      if (Math.hypot(dx, dy) > 16 && holdTimerRef.current) {
+  const finishDragGesture = useCallback(
+    (clientX?: number, clientY?: number) => {
+      if (holdTimerRef.current) {
         clearTimeout(holdTimerRef.current);
         holdTimerRef.current = null;
       }
-      return;
-    }
 
-    setDragOffset({ x: dx, y: dy });
-  };
+      const start = dragStartRef.current;
+      const wasFloating = isFloatingRef.current;
 
-  const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
+      if (wasFloating && start) {
+        const dx = typeof clientX === 'number' ? clientX - start.x : dragOffsetRef.current.x;
+        const dy = typeof clientY === 'number' ? clientY - start.y : dragOffsetRef.current.y;
+        const dist = Math.hypot(dx, dy);
+        const flickSpeed = Math.hypot(start.vx, start.vy);
 
-    if (isFloating && dragStartRef.current) {
-      const dx = e.clientX - dragStartRef.current.x;
-      const dy = e.clientY - dragStartRef.current.y;
-      const dist = Math.hypot(dx, dy);
+        // Release trailing click suppression safely after synthetic click window
+        if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 120);
 
-      if (dist >= 72) {
-        const dir: CalcThrowDirection =
-          Math.abs(dx) >= Math.abs(dy)
-            ? dx > 0
-              ? 'right'
-              : 'left'
-            : dy > 0
-            ? 'down'
-            : 'up';
-        fireTeleportThrow(dir);
-      } else {
-        setIsFloating(false);
-        setDragOffset({ x: 0, y: 0 });
+        if (dist >= 55 || (dist >= 28 && flickSpeed >= 0.35)) {
+          const dir: CalcThrowDirection =
+            Math.abs(dx) >= Math.abs(dy)
+              ? dx > 0
+                ? 'right'
+                : 'left'
+              : dy > 0
+              ? 'down'
+              : 'up';
+          isFloatingRef.current = false;
+          fireTeleportThrow(dir);
+        } else {
+          isFloatingRef.current = false;
+          dragOffsetRef.current = { x: 0, y: 0 };
+          setIsFloating(false);
+          setDragOffset({ x: 0, y: 0 });
+        }
       }
-    }
 
-    dragStartRef.current = null;
+      dragStartRef.current = null;
+    },
+    [fireTeleportThrow]
+  );
+
+  // Window-level pointer tracking so finger never loses control even when calculator shrinks or hits screen edges
+  useEffect(() => {
+    const onWinPointerMove = (ev: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || ev.pointerId !== start.pointerId) return;
+
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      const now = performance.now();
+      const dt = Math.max(8, now - start.lastTs);
+      start.vx = (ev.clientX - start.lastX) / dt;
+      start.vy = (ev.clientY - start.lastY) / dt;
+      start.lastX = ev.clientX;
+      start.lastY = ev.clientY;
+      start.lastTs = now;
+
+      if (!isFloatingRef.current) {
+        // Generous 36px thumb-roll tolerance before canceling the hold timer
+        if (Math.hypot(dx, dy) > 36 && holdTimerRef.current) {
+          clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        return;
+      }
+
+      ev.preventDefault();
+      dragOffsetRef.current = { x: dx, y: dy };
+      setDragOffset({ x: dx, y: dy });
+    };
+
+    const onWinPointerUp = (ev: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || ev.pointerId !== start.pointerId) return;
+      finishDragGesture(ev.clientX, ev.clientY);
+    };
+
+    const onWinPointerCancel = (ev: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || ev.pointerId !== start.pointerId) return;
+      finishDragGesture(start.lastX, start.lastY);
+    };
+
+    window.addEventListener('pointermove', onWinPointerMove, { passive: false });
+    window.addEventListener('pointerup', onWinPointerUp);
+    window.addEventListener('pointercancel', onWinPointerCancel);
+    return () => {
+      window.removeEventListener('pointermove', onWinPointerMove);
+      window.removeEventListener('pointerup', onWinPointerUp);
+      window.removeEventListener('pointercancel', onWinPointerCancel);
+    };
+  }, [finishDragGesture]);
+
+  // Pointer down for Long-Press (300ms) -> Float under finger -> Throw in Spectator's direction!
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (menuOpen || isVanishedLocal) return;
+    if (!e.isPrimary) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-calc-unlocked-bar="true"]')) return;
+
+    if (suppressResetTimerRef.current) {
+      clearTimeout(suppressResetTimerRef.current);
+      suppressResetTimerRef.current = null;
+    }
+    suppressClickRef.current = false;
+
+    const now = performance.now();
+    dragStartRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastTs: now,
+      vx: 0,
+      vy: 0,
+      ts: Date.now(),
+    };
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+
+    holdTimerRef.current = setTimeout(() => {
+      if (!dragStartRef.current) return;
+      suppressClickRef.current = true;
+      isFloatingRef.current = true;
+      dragOffsetRef.current = { x: 0, y: 0 };
+      setIsFloating(true);
+      setDragOffset({ x: 0, y: 0 });
+      try {
+        surfaceRef.current?.setPointerCapture(dragStartRef.current.pointerId);
+      } catch {
+        // window listeners still track even if capture isn't supported
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([25, 30, 45]);
+        } catch {
+          // ignore
+        }
+      }
+    }, 300);
   };
 
   const triggerRemoteShatter = useCallback(() => {
@@ -643,11 +763,11 @@ export function MagicCalculatorMagician({
 
   return (
     <div
+      ref={surfaceRef}
       className="relative w-full min-h-[100dvh] h-[100dvh] overflow-hidden bg-black select-none touch-none"
+      style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
       onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUpOrCancel}
-      onPointerCancel={handlePointerUpOrCancel}
+      onContextMenu={(e) => e.preventDefault()}
     >
       {/* Floating / Fullscreen Calculator Surface */}
       <div
@@ -655,7 +775,7 @@ export function MagicCalculatorMagician({
           launchTransform
             ? 'transition-all duration-300 ease-in opacity-0'
             : isFloating
-            ? 'transition-shadow duration-150 rounded-[36px] overflow-hidden ring-1 ring-white/25 shadow-[0_24px_80px_rgba(255,159,10,0.22)]'
+            ? 'transition-shadow duration-150 rounded-[36px] overflow-hidden ring-2 ring-white/30 shadow-[0_28px_90px_rgba(255,159,10,0.28)]'
             : 'transition-transform duration-200 ease-out'
         }`}
         style={{ transform: activeTransform }}
