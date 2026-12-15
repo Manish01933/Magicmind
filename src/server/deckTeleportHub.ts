@@ -20,6 +20,7 @@ export type CardRank =
 export type DeckThrowDirection = 'left' | 'right' | 'up' | 'down';
 export type DeckVibrationMode = 'strong' | 'subtle' | 'off';
 export type DeckAfterVanish = 'black_locked' | 'google_replace';
+export type DeckForceMode = 'acaan' | 'fixed_position';
 export type DeckPhase = 'idle' | 'teleported' | 'revealed' | 'shattering' | 'vanished';
 
 export const ALL_CARD_SUITS: CardSuit[] = ['spades', 'hearts', 'diamonds', 'clubs'];
@@ -59,8 +60,12 @@ export function cardDisplayLabel(rank: CardRank, suit: CardSuit): string {
 export interface DeckConfig {
   forceRank: CardRank;
   forceSuit: CardSuit;
-  /** Which card position (1-10) in the dealt deck holds the forced card */
+  /** 'acaan' = deal downward to ANY number 1-52 then flip reveals forced card; 'fixed_position' = at exact #N */
+  forceMode: DeckForceMode;
+  /** Which card position (1-10) in fixed_position mode holds the forced card */
   forcePosition: number;
+  /** Practice-only visual overlay showing the hidden 1-12 clock + 4 center suit zones */
+  showClockPracticeGuide: boolean;
   shatterDelaySec: number;
   brightLightFlash: boolean;
   spectatorVibration: DeckVibrationMode;
@@ -105,7 +110,9 @@ export class DeckTeleportHub {
   private config: DeckConfig = {
     forceRank: 'A',
     forceSuit: 'spades',
+    forceMode: 'acaan',
     forcePosition: 3,
+    showClockPracticeGuide: false,
     shatterDelaySec: 5,
     brightLightFlash: true,
     spectatorVibration: 'strong',
@@ -170,8 +177,14 @@ export class DeckTeleportHub {
     if (isCardSuit(patch.forceSuit)) {
       this.config.forceSuit = patch.forceSuit;
     }
+    if (patch.forceMode === 'acaan' || patch.forceMode === 'fixed_position') {
+      this.config.forceMode = patch.forceMode;
+    }
     if (typeof patch.forcePosition === 'number' && Number.isFinite(patch.forcePosition)) {
       this.config.forcePosition = Math.max(1, Math.min(10, Math.round(patch.forcePosition)));
+    }
+    if (typeof patch.showClockPracticeGuide === 'boolean') {
+      this.config.showClockPracticeGuide = patch.showClockPracticeGuide;
     }
     if (typeof patch.shatterDelaySec === 'number' && Number.isFinite(patch.shatterDelaySec)) {
       this.config.shatterDelaySec = Math.max(2, Math.min(12, Math.round(patch.shatterDelaySec)));

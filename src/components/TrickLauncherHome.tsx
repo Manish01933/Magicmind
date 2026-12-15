@@ -43,7 +43,9 @@ const DEFAULT_CALC_CONFIG: CalcConfig = {
 const DEFAULT_DECK_CONFIG: DeckConfig = {
   forceRank: 'A',
   forceSuit: 'spades',
+  forceMode: 'acaan',
   forcePosition: 3,
+  showClockPracticeGuide: false,
   shatterDelaySec: 5,
   brightLightFlash: true,
   spectatorVibration: 'strong',
@@ -419,8 +421,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">Bicycle Card Teleport</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Double-tap deck to draw, tap to flip, hold &amp; throw to appear with bright light
-                  on spectator’s locked screen. Tap top edge 3x to unlock.
+                  Hidden 1–12 clock + 4-suit center sets any card live. Swipe down to deal 1–52
+                  cards safely; hold &amp; throw up/side to teleport to /d.
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
                   Forced Card ·{' '}
@@ -431,7 +433,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                   >
                     {deckCardLabel}
                   </span>{' '}
-                  · #{deckConfig.forcePosition || 3} · {deckConfig.shatterDelaySec}s shatter
+                  · {deckConfig.forceMode === 'fixed_position' ? `#${deckConfig.forcePosition}` : 'ACAAN 1–52'} ·{' '}
+                  {deckConfig.shatterDelaySec}s shatter
                 </p>
               </div>
             </div>

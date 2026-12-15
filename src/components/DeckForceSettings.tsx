@@ -9,6 +9,7 @@ import {
   type CardSuit,
   type DeckAfterVanish,
   type DeckConfig,
+  type DeckForceMode,
   type DeckVibrationMode,
 } from '../server/deckTeleportHub.ts';
 import { BicycleCardFace, isRedSuit } from './BicycleCardArt.tsx';
@@ -155,57 +156,122 @@ export function DeckForceSettings({ config, onUpdate }: DeckForceSettingsProps) 
         </div>
       </div>
 
-      {/* Force Card Position in Deck (so Magician can flick random cards aside before Forced Card!) */}
-      <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80 space-y-2.5">
+      {/* Force Reveal Mode (ACAAN 1-52 vs Fixed Position) + Invisible Clock Practice Guide */}
+      <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="text-xs font-semibold text-slate-800">Force Card Position</p>
+            <p className="text-xs font-semibold text-slate-800">Reveal Mode</p>
             <p className="text-[11px] text-slate-500">
-              Flick earlier random cards aside to reach your forced card
+              {config.forceMode === 'fixed_position'
+                ? 'Reveals at exact card position below'
+                : 'Deal downward 1–52, tap to flip reveals forced card'}
             </p>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              aria-label="Decrease card position"
-              onClick={() =>
-                onUpdate({ forcePosition: Math.max(1, (config.forcePosition || 3) - 1) })
-              }
-              className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <span className="w-7 text-center font-mono-tabular text-sm font-bold text-slate-900">
-              #{config.forcePosition || 3}
-            </span>
-            <button
-              type="button"
-              aria-label="Increase card position"
-              onClick={() =>
-                onUpdate({ forcePosition: Math.min(10, (config.forcePosition || 3) + 1) })
-              }
-              className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg shrink-0">
+            {(
+              [
+                { id: 'acaan', label: 'Any # (1–52)' },
+                { id: 'fixed_position', label: 'Fixed #' },
+              ] as { id: DeckForceMode; label: string }[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onUpdate({ forceMode: m.id })}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold whitespace-nowrap ${
+                  (config.forceMode || 'acaan') === m.id
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-5 gap-1.5">
-          {[1, 2, 3, 4, 5].map((pos) => (
+        {config.forceMode === 'fixed_position' && (
+          <div className="space-y-2 pt-2 border-t border-slate-200/70">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-800">Fixed Card Position</p>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  aria-label="Decrease card position"
+                  onClick={() =>
+                    onUpdate({ forcePosition: Math.max(1, (config.forcePosition || 3) - 1) })
+                  }
+                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="w-7 text-center font-mono-tabular text-sm font-bold text-slate-900">
+                  #{config.forcePosition || 3}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Increase card position"
+                  onClick={() =>
+                    onUpdate({ forcePosition: Math.min(10, (config.forcePosition || 3) + 1) })
+                  }
+                  className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-700"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-5 gap-1.5">
+              {[1, 2, 3, 4, 5].map((pos) => (
+                <button
+                  key={pos}
+                  type="button"
+                  onClick={() => onUpdate({ forcePosition: pos })}
+                  className={`min-h-[38px] rounded-lg border text-xs font-semibold font-mono-tabular transition-colors ${
+                    (config.forcePosition || 3) === pos
+                      ? 'bg-slate-900 border-slate-900 text-white'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  #{pos}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Hidden Clock Quick Guide & Practice Overlay Toggle */}
+        <div className="pt-2.5 border-t border-slate-200/70 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-slate-800">Clock Practice Overlay</p>
+              <p className="text-[11px] text-slate-500">
+                Keep OFF during shows (100% hidden live)
+              </p>
+            </div>
             <button
-              key={pos}
               type="button"
-              onClick={() => onUpdate({ forcePosition: pos })}
-              className={`min-h-[38px] rounded-lg border text-xs font-semibold font-mono-tabular transition-colors ${
-                (config.forcePosition || 3) === pos
+              onClick={() =>
+                onUpdate({ showClockPracticeGuide: !config.showClockPracticeGuide })
+              }
+              className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                config.showClockPracticeGuide
                   ? 'bg-slate-900 border-slate-900 text-white'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                  : 'bg-white border-slate-200 text-slate-600'
               }`}
             >
-              #{pos}
+              {config.showClockPracticeGuide ? 'Visible' : 'Hidden'}
             </button>
-          ))}
+          </div>
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            <span className="font-semibold text-slate-700">Step 1:</span> Tap outer edge like a
+            clock (<span className="font-mono-tabular">1=A, 2–10, 11=J, 12=Q, 12×2=K</span>).{' '}
+            <span className="font-semibold text-slate-700">Step 2:</span> Tap center quadrant:{' '}
+            <span className="text-[#C8102E] font-semibold">Top-Left ♦</span>,{' '}
+            <span className="text-[#C8102E] font-semibold">Top-Right ♥</span>,{' '}
+            <span className="text-slate-900 font-semibold">Bottom-Left ♣</span>,{' '}
+            <span className="text-slate-900 font-semibold">Bottom-Right ♠</span>.
+          </p>
         </div>
       </div>
 

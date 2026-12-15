@@ -47,18 +47,49 @@ interface PlayingCardItem {
   suit: CardSuit;
 }
 
+const CLOCK_HOURS: { hour: number; rank: CardRank; label: string }[] = [
+  { hour: 12, rank: 'Q', label: '12 (Q/K)' },
+  { hour: 1, rank: 'A', label: '1 (A)' },
+  { hour: 2, rank: '2', label: '2' },
+  { hour: 3, rank: '3', label: '3' },
+  { hour: 4, rank: '4', label: '4' },
+  { hour: 5, rank: '5', label: '5' },
+  { hour: 6, rank: '6', label: '6' },
+  { hour: 7, rank: '7', label: '7' },
+  { hour: 8, rank: '8', label: '8' },
+  { hour: 9, rank: '9', label: '9' },
+  { hour: 10, rank: '10', label: '10' },
+  { hour: 11, rank: 'J', label: '11 (J)' },
+];
+
+function hourToRank(hour: number): CardRank {
+  switch (hour) {
+    case 1:
+      return 'A';
+    case 11:
+      return 'J';
+    case 12:
+      return 'Q';
+    default:
+      return String(hour) as CardRank;
+  }
+}
+
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
 }
 
 /**
- * Builds a complete shuffled 52-card deck with the magician's forced card
- * placed seamlessly at exact 1-based `forcePosition` (e.g. #3).
+ * Builds a shuffled 52-card deck:
+ * - In 'acaan' mode: all 51 non-forced cards come first so dealing downward 1-51 NEVER accidentally flashes the forced card;
+ *   the moment magician taps to flip on ANY chosen number, that card becomes the forced card!
+ * - In 'fixed_position' mode: forced card sits at exact 1-based forcePosition.
  */
 function buildPerformanceDeck(
   forceRank: CardRank,
   forceSuit: CardSuit,
+  forceMode: 'acaan' | 'fixed_position',
   forcePosition: number
 ): PlayingCardItem[] {
   const others: PlayingCardItem[] = [];
@@ -68,19 +99,24 @@ function buildPerformanceDeck(
       others.push({ id: `${r}-${s}`, rank: r, suit: s });
     }
   }
-  // Fisher-Yates shuffle
   for (let i = others.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [others[i], others[j]] = [others[j], others[i]];
   }
 
-  const targetIdx = Math.max(0, Math.min(others.length, Math.round(forcePosition) - 1));
   const forced: PlayingCardItem = {
     id: `${forceRank}-${forceSuit}`,
     rank: forceRank,
     suit: forceSuit,
   };
-  others.splice(targetIdx, 0, forced);
+
+  if (forceMode === 'fixed_position') {
+    const targetIdx = Math.max(0, Math.min(others.length, Math.round(forcePosition) - 1));
+    others.splice(targetIdx, 0, forced);
+  } else {
+    // Keep forced card at index 51 (end of deck) until ACAAN flip injects it on the exact chosen number!
+    others.push(forced);
+  }
   return others;
 }
 
@@ -93,7 +129,9 @@ export function MagicDeckMagician({
     config: {
       forceRank: 'A',
       forceSuit: 'spades',
+      forceMode: 'acaan',
       forcePosition: 3,
+      showClockPracticeGuide: false,
       shatterDelaySec: 5,
       brightLightFlash: true,
       spectatorVibration: 'strong',
@@ -115,15 +153,21 @@ export function MagicDeckMagician({
 
   // Full 52-card Bridge-size deck state
   const [deckCards, setDeckCards] = useState<PlayingCardItem[]>(() =>
-    buildPerformanceDeck('A', 'spades', 3)
+    buildPerformanceDeck('A', 'spades', 'acaan', 3)
   );
   const [cardIndex, setCardIndex] = useState(0);
   const [cardState, setCardState] = useState<MagicianCardState>('in_deck');
   const [isFaceUp, setIsFaceUp] = useState(false);
 
+  // Secret Invisible Clock state (1-12 outer edge -> center 4-suit quadrant)
+  const [pendingClockRank, setPendingClockRank] = useState<CardRank | null>(null);
+  const pendingClockRankRef = useRef<CardRank | null>(null);
+  const pendingClockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const acaanForceReadyRef = useRef<boolean>(true);
+
   // Dual gesture modes:
-  // - 'discard_drag': immediate finger swipe/flick aside -> tosses current card away to open next card!
-  // - 'magic_float': hold 280ms -> buzz + glow -> float under finger & throw to teleport onto /d!
+  // - 'discard_drag': immediate swipe/flick (esp. DOWNWARD) -> tosses card aside to deal next card (NEVER teleports!)
+  // - 'magic_float': hold 340ms -> buzz + golden glow -> throw UP / LEFT / RIGHT to teleport to /d!
   const [dragMode, setDragMode] = useState<ActiveDragMode>('none');
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [flyTransform, setFlyTransform] = useState<string | null>(null);
@@ -131,10 +175,10 @@ export function MagicDeckMagician({
 
   // Gesture refs
   const deckLastTapRef = useRef<number>(0);
+  const closedDeckHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closedDeckHoldFiredRef = useRef<boolean>(false);
   const cardSingleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cardLastTapRef = useRef<number>(0);
-  const topSecretTapCountRef = useRef<number>(0);
-  const topSecretTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressTapRef = useRef<boolean>(false);
   const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -142,6 +186,8 @@ export function MagicDeckMagician({
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const cardElRef = useRef<HTMLDivElement | null>(null);
+  const activePointersRef = useRef<Set<number>>(new Set());
+  const twoFingerCooldownRef = useRef<number>(0);
   const dragStartRef = useRef<{
     pointerId: number;
     x: number;
@@ -157,21 +203,24 @@ export function MagicDeckMagician({
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Keep deck synchronized whenever force card or position changes while closed
+  // Keep deck synchronized whenever force config changes while closed
   useEffect(() => {
     if (cardState === 'in_deck') {
       setDeckCards(
         buildPerformanceDeck(
           hubState.config.forceRank,
           hubState.config.forceSuit,
+          hubState.config.forceMode || 'acaan',
           hubState.config.forcePosition || 3
         )
       );
       setCardIndex(0);
+      acaanForceReadyRef.current = true;
     }
   }, [
     hubState.config.forceRank,
     hubState.config.forceSuit,
+    hubState.config.forceMode,
     hubState.config.forcePosition,
     cardState,
   ]);
@@ -209,6 +258,30 @@ export function MagicDeckMagician({
     () => spectatorUrl.replace(/^https?:\/\//i, ''),
     [spectatorUrl]
   );
+
+  const vibrateLight = useCallback((pattern: number | number[]) => {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const toggleUnlockedBar = useCallback(() => {
+    vibrateLight([18, 25, 18]);
+    setControlsUnlocked((prev) => {
+      const next = !prev;
+      if (next) {
+        exitFullscreenClean();
+      } else {
+        setMenuOpen(false);
+        enterLockedFullscreen();
+      }
+      return next;
+    });
+  }, [enterLockedFullscreen, exitFullscreenClean, vibrateLight]);
 
   // Fullscreen pure-black stage + Back-swipe guard while locked
   useEffect(() => {
@@ -345,6 +418,9 @@ export function MagicDeckMagician({
       ...prev,
       config: { ...prev.config, ...patch },
     }));
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'deck:config', config: patch }));
+    }
     if (configSyncTimerRef.current) clearTimeout(configSyncTimerRef.current);
     configSyncTimerRef.current = setTimeout(() => {
       fetch('/api/deck/config', {
@@ -362,64 +438,125 @@ export function MagicDeckMagician({
           }
         })
         .catch(() => {});
-    }, 100);
+    }, 80);
   }, []);
 
-  const vibrateLight = (pattern: number | number[]) => {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      try {
-        navigator.vibrate(pattern);
-      } catch {
-        // ignore
-      }
+  // ---------------------------------------------------------------------------
+  // INVISIBLE 12-HOUR CLOCK (Outer Edge) + 4-SUIT CENTER QUADRANTS
+  // ---------------------------------------------------------------------------
+  // Step 1: Magician taps outer black perimeter like a wall clock (1=A, 2..10, 11=J, 12=Q, 12x2=K)
+  const handleOuterClockTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (menuOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-deck-unlocked-bar="true"]')) return;
+    if (target?.closest('[data-deck-center-zone="true"]')) return;
+
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    const dx = e.clientX - w / 2;
+    const dy = e.clientY - h / 2;
+    const angleDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+    const hour = Math.round(angleDeg / 30) % 12 || 12;
+
+    let nextRank = hourToRank(hour);
+    // Double-tap 12 o'clock promotes Queen -> King so all 13 ranks work on 1-12 clock!
+    if (hour === 12 && pendingClockRankRef.current === 'Q') {
+      nextRank = 'K';
+      vibrateLight([10, 18, 10]);
+    } else {
+      vibrateLight([12]);
     }
+
+    pendingClockRankRef.current = nextRank;
+    setPendingClockRank(nextRank);
+    if (pendingClockTimerRef.current) clearTimeout(pendingClockTimerRef.current);
+    pendingClockTimerRef.current = setTimeout(() => {
+      pendingClockRankRef.current = null;
+      setPendingClockRank(null);
+    }, 8000);
   };
 
-  // Secret top-edge 3-tap unlock for Back / Settings bar
-  const handleSecretTopTap = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    topSecretTapCountRef.current += 1;
-    if (topSecretTapTimerRef.current) clearTimeout(topSecretTapTimerRef.current);
-    topSecretTapTimerRef.current = setTimeout(() => {
-      topSecretTapCountRef.current = 0;
-    }, 1800);
+  // Step 2: While a clock rank is pending, tapping the center zone selects the suit!
+  // Top-Left = ♦ Diamond | Top-Right = ♥ Heart | Bottom-Left = ♣ Club | Bottom-Right = ♠ Spade
+  const tryCompleteClockSuitTap = useCallback(
+    (clientX: number, clientY: number): boolean => {
+      const armedRank = pendingClockRankRef.current;
+      if (!armedRank) return false;
 
-    if (topSecretTapCountRef.current >= 3) {
-      topSecretTapCountRef.current = 0;
-      if (topSecretTapTimerRef.current) clearTimeout(topSecretTapTimerRef.current);
-      vibrateLight([18, 25, 18]);
-      if (controlsUnlocked) {
-        setControlsUnlocked(false);
-        setMenuOpen(false);
-        enterLockedFullscreen();
-      } else {
-        setControlsUnlocked(true);
-        exitFullscreenClean();
+      if (pendingClockTimerRef.current) {
+        clearTimeout(pendingClockTimerRef.current);
+        pendingClockTimerRef.current = null;
       }
-    }
-  };
+      pendingClockRankRef.current = null;
+      setPendingClockRank(null);
 
-  // Casual Toss / Flick Aside ("idar udhar fenkna") -> deals next card in the 52-card deck!
-  const flickDiscardCard = useCallback((dx: number, dy: number) => {
-    const norm = Math.hypot(dx, dy) || 1;
-    const outX = Math.round((dx / norm) * 140);
-    const outY = Math.round((dy / norm) * 120);
-    const rot = dx >= 0 ? 28 : -28;
+      const cx = (window.innerWidth || 1) / 2;
+      const cy = (window.innerHeight || 1) / 2;
+      const isTop = clientY < cy;
+      const isLeft = clientX < cx;
 
-    setFlyTransform(`translate3d(${outX}vw, ${outY}vh, 0) scale(0.92) rotate(${rot}deg)`);
-    vibrateLight([12]);
+      const chosenSuit: CardSuit = isTop
+        ? isLeft
+          ? 'diamonds'
+          : 'hearts'
+        : isLeft
+        ? 'clubs'
+        : 'spades';
 
-    setTimeout(() => {
-      dragModeRef.current = 'none';
-      dragOffsetRef.current = { x: 0, y: 0 };
-      setDragMode('none');
-      setFlyTransform(null);
-      setDragOffset({ x: 0, y: 0 });
-      setCardIndex((prev) => prev + 1);
-    }, 220);
-  }, []);
+      // Arm the newly chosen card immediately!
+      acaanForceReadyRef.current = true;
+      updateConfig({ forceRank: armedRank, forceSuit: chosenSuit });
 
-  // Magic Teleport Throw -> launches floating card off Magician's phone & teleports Forced Card to /d!
+      // Rebuild remaining unseen cards so this exact card NEVER appears accidentally before flip
+      setDeckCards(
+        buildPerformanceDeck(
+          armedRank,
+          chosenSuit,
+          hubState.config.forceMode || 'acaan',
+          hubState.config.forcePosition || 3
+        )
+      );
+      if (cardState === 'in_deck') {
+        setCardIndex(0);
+      }
+
+      // Crisp silent double-buzz confirmation so magician knows exact card is live-armed!
+      vibrateLight([16, 28, 22]);
+      return true;
+    },
+    [
+      cardState,
+      hubState.config.forceMode,
+      hubState.config.forcePosition,
+      updateConfig,
+      vibrateLight,
+    ]
+  );
+
+  // Casual Deal / Toss Aside (ALWAYS deals next card — NEVER teleports!)
+  const flickDiscardCard = useCallback(
+    (dx: number, dy: number) => {
+      const norm = Math.hypot(dx, dy) || 1;
+      const outX = Math.round((dx / norm) * 135);
+      const outY = Math.round((dy / norm) * 125);
+      const rot = dx >= 0 ? 24 : -24;
+
+      setFlyTransform(`translate3d(${outX}vw, ${outY}vh, 0) scale(0.92) rotate(${rot}deg)`);
+      vibrateLight([10]);
+
+      setTimeout(() => {
+        dragModeRef.current = 'none';
+        dragOffsetRef.current = { x: 0, y: 0 };
+        setDragMode('none');
+        setFlyTransform(null);
+        setDragOffset({ x: 0, y: 0 });
+        setCardIndex((prev) => prev + 1);
+      }, 210);
+    },
+    [vibrateLight]
+  );
+
+  // Magic Teleport Throw -> ONLY fires on intentional Hold (340ms) + Throw UP / LEFT / RIGHT!
   const fireCardTeleport = useCallback(
     (dir: DeckThrowDirection) => {
       const offscreenMap: Record<DeckThrowDirection, string> = {
@@ -459,7 +596,7 @@ export function MagicDeckMagician({
         setIsFaceUp(false);
       }, 310);
     },
-    [hubState.config.forceRank, hubState.config.forceSuit]
+    [hubState.config.forceRank, hubState.config.forceSuit, vibrateLight]
   );
 
   // Prevent native scroll / pull-to-refresh / contextmenu while handling cards
@@ -504,15 +641,21 @@ export function MagicDeckMagician({
         }, 140);
 
         if (mode === 'magic_float') {
-          if (dist >= 55 || (dist >= 28 && flickSpeed >= 0.35)) {
+          const isDownward = dy > 0 && Math.abs(dy) >= Math.abs(dx);
+          if (isDownward) {
+            // IRONCLAD RULE: Throwing DOWNWARD NEVER transports to spectator!
+            if (dist >= 55) {
+              dragModeRef.current = 'none';
+              flickDiscardCard(dx, dy);
+            } else {
+              dragModeRef.current = 'none';
+              dragOffsetRef.current = { x: 0, y: 0 };
+              setDragMode('none');
+              setDragOffset({ x: 0, y: 0 });
+            }
+          } else if (dist >= 65 || (dist >= 32 && flickSpeed >= 0.38)) {
             const dir: DeckThrowDirection =
-              Math.abs(dx) >= Math.abs(dy)
-                ? dx > 0
-                  ? 'right'
-                  : 'left'
-                : dy > 0
-                ? 'down'
-                : 'up';
+              Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : 'up';
             dragModeRef.current = 'none';
             fireCardTeleport(dir);
           } else {
@@ -522,7 +665,8 @@ export function MagicDeckMagician({
             setDragOffset({ x: 0, y: 0 });
           }
         } else if (mode === 'discard_drag') {
-          if (dist >= 58 || (dist >= 26 && flickSpeed >= 0.32)) {
+          // Quick swipe/drag in ANY direction deals/discards the card — NEVER teleports!
+          if (dist >= 50 || (dist >= 24 && flickSpeed >= 0.3)) {
             dragModeRef.current = 'none';
             flickDiscardCard(dx, dy);
           } else {
@@ -539,7 +683,7 @@ export function MagicDeckMagician({
     [fireCardTeleport, flickDiscardCard]
   );
 
-  // Window-level pointer tracking for BOTH casual flick-aside dealing & magic float throwing
+  // Window-level pointer tracking (including 2-finger tap unlock + card dealing / floating)
   useEffect(() => {
     const onWinPointerMove = (ev: PointerEvent) => {
       const start = dragStartRef.current;
@@ -557,8 +701,8 @@ export function MagicDeckMagician({
       start.lastTs = now;
 
       if (dragModeRef.current === 'none') {
-        // Immediate drag/swipe (> 18px before 280ms hold completes) => toss card aside to open next card!
-        if (dist > 18) {
+        // Immediate swipe/drag (> 16px before 340ms hold) => casual deal/discard, NEVER teleport!
+        if (dist > 16) {
           if (holdTimerRef.current) {
             clearTimeout(holdTimerRef.current);
             holdTimerRef.current = null;
@@ -586,12 +730,14 @@ export function MagicDeckMagician({
     };
 
     const onWinPointerUp = (ev: PointerEvent) => {
+      activePointersRef.current.delete(ev.pointerId);
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
       finishCardDrag(ev.clientX, ev.clientY);
     };
 
     const onWinPointerCancel = (ev: PointerEvent) => {
+      activePointersRef.current.delete(ev.pointerId);
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
       finishCardDrag(start.lastX, start.lastY);
@@ -607,11 +753,62 @@ export function MagicDeckMagician({
     };
   }, [finishCardDrag]);
 
-  // 1) Deck Double-Press: opens the shuffled 52-card Bridge-size deck!
-  const handleDeckTap = () => {
+  // Surface pointer down: detects discreet 2-finger tap anywhere to unlock/lock Back + Settings
+  const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (menuOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-deck-unlocked-bar="true"]')) return;
+
+    activePointersRef.current.add(e.pointerId);
+    if (activePointersRef.current.size === 2) {
+      const now = Date.now();
+      if (now - twoFingerCooldownRef.current > 500) {
+        twoFingerCooldownRef.current = now;
+        if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+        if (closedDeckHoldTimerRef.current) clearTimeout(closedDeckHoldTimerRef.current);
+        dragStartRef.current = null;
+        toggleUnlockedBar();
+      }
+    }
+  };
+
+  // Closed Deck Box PointerDown (1-second hold unlocks Back & Settings cleanly!)
+  const handleClosedDeckPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (menuOpen || cardState !== 'in_deck' || !e.isPrimary) return;
+    closedDeckHoldFiredRef.current = false;
+    if (closedDeckHoldTimerRef.current) clearTimeout(closedDeckHoldTimerRef.current);
+    closedDeckHoldTimerRef.current = setTimeout(() => {
+      closedDeckHoldFiredRef.current = true;
+      toggleUnlockedBar();
+    }, 950);
+  };
+
+  const clearClosedDeckHold = () => {
+    if (closedDeckHoldTimerRef.current) {
+      clearTimeout(closedDeckHoldTimerRef.current);
+      closedDeckHoldTimerRef.current = null;
+    }
+  };
+
+  // 1) Deck Box Tap:
+  //    - If clock rank is pending -> completes Center 4-Suit selection silently!
+  //    - Otherwise Double-Tap -> opens the 52-card Bridge-size deck!
+  const handleDeckTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    clearClosedDeckHold();
+    if (closedDeckHoldFiredRef.current) {
+      closedDeckHoldFiredRef.current = false;
+      return;
+    }
+
+    if (tryCompleteClockSuitTap(e.clientX, e.clientY)) {
+      return;
+    }
+
     if (!controlsUnlocked && !document.fullscreenElement) {
       enterLockedFullscreen();
     }
+
     if (cardState === 'thrown_away') {
       const now = Date.now();
       if (now - deckLastTapRef.current > 0 && now - deckLastTapRef.current <= 360) {
@@ -620,10 +817,12 @@ export function MagicDeckMagician({
           buildPerformanceDeck(
             hubState.config.forceRank,
             hubState.config.forceSuit,
+            hubState.config.forceMode || 'acaan',
             hubState.config.forcePosition || 3
           )
         );
         setCardIndex(0);
+        acaanForceReadyRef.current = true;
         setCardState('in_deck');
         setIsFaceUp(false);
         vibrateLight([16]);
@@ -641,10 +840,12 @@ export function MagicDeckMagician({
         buildPerformanceDeck(
           hubState.config.forceRank,
           hubState.config.forceSuit,
+          hubState.config.forceMode || 'acaan',
           hubState.config.forcePosition || 3
         )
       );
       setCardIndex(0);
+      acaanForceReadyRef.current = true;
       setIsFaceUp(false);
       setCardState('card_out');
       vibrateLight([20]);
@@ -653,9 +854,9 @@ export function MagicDeckMagician({
     }
   };
 
-  // 2) Card PointerDown:
-  //    - Swipe immediately -> flick card aside to reveal next card!
-  //    - Hold still 280ms -> buzz + glow -> Magic Float & Teleport Throw!
+  // 2) Open Card PointerDown:
+  //    - Swipe immediately (especially DOWN) -> deals next card (NEVER teleports!)
+  //    - Hold still 340ms -> buzz + golden glow -> Magic Float & Throw UP/LEFT/RIGHT to teleport!
   const handleCardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen || cardState !== 'card_out' || flyTransform || !e.isPrimary) return;
     e.stopPropagation();
@@ -695,17 +896,25 @@ export function MagicDeckMagician({
       } catch {
         // window listeners handle fallback
       }
-      vibrateLight([25, 30, 45]);
-    }, 280);
+      vibrateLight([28, 35, 50]);
+    }, 340);
   };
 
-  // 3) Card Tap (Single = Flip card Back <-> Face, Double = Return card back into Deck!)
-  const handleCardClick = (e: React.MouseEvent) => {
+  // 3) Open Card Tap:
+  //    - If clock rank is pending -> completes Center 4-Suit selection silently!
+  //    - Single Tap -> flips card (in ACAAN mode, flipping face-down card on ANY number 1-52 reveals the exact Forced Card!)
+  //    - Double Tap -> returns card smoothly back into the Bicycle Deck box!
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (suppressTapRef.current || dragModeRef.current !== 'none' || flyTransform) {
       suppressTapRef.current = false;
       return;
     }
+
+    if (tryCompleteClockSuitTap(e.clientX, e.clientY)) {
+      return;
+    }
+
     if (!controlsUnlocked && !document.fullscreenElement) {
       enterLockedFullscreen();
     }
@@ -728,9 +937,27 @@ export function MagicDeckMagician({
     cardSingleTapTimerRef.current = setTimeout(() => {
       cardSingleTapTimerRef.current = null;
       cardLastTapRef.current = 0;
+
+      // ACAAN MAGIC: Flipping the face-down card at ANY dealt count (1..52) injects & reveals the exact Armed Forced Card!
+      if (
+        !isFaceUp &&
+        (hubState.config.forceMode || 'acaan') === 'acaan' &&
+        acaanForceReadyRef.current
+      ) {
+        acaanForceReadyRef.current = false;
+        const forcedRank = hubState.config.forceRank;
+        const forcedSuit = hubState.config.forceSuit;
+        setDeckCards((prev) => {
+          const copy = [...prev];
+          const slot = cardIndex % copy.length;
+          copy[slot] = { id: `${forcedRank}-${forcedSuit}-acaan`, rank: forcedRank, suit: forcedSuit };
+          return copy;
+        });
+      }
+
       setIsFaceUp((prev) => !prev);
       vibrateLight([14]);
-    }, 250);
+    }, 240);
   };
 
   const triggerRemoteShatter = useCallback(() => {
@@ -739,7 +966,7 @@ export function MagicDeckMagician({
       wsRef.current.send(JSON.stringify({ type: 'deck:shatter' }));
     }
     fetch('/api/deck/shatter', { method: 'POST' }).catch(() => {});
-  }, []);
+  }, [vibrateLight]);
 
   const triggerRemoteReset = useCallback(() => {
     dragModeRef.current = 'none';
@@ -751,6 +978,7 @@ export function MagicDeckMagician({
     setCardState('in_deck');
     setIsFaceUp(false);
     setCardIndex(0);
+    acaanForceReadyRef.current = true;
     if (wsRef.current && wsRef.current.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'deck:reset' }));
     }
@@ -780,14 +1008,16 @@ export function MagicDeckMagician({
     ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(1.01) rotate(${tiltDeg}deg)`
     : 'translate3d(0, 0, 0) scale(1) rotate(0deg)';
 
-  // Bridge-size card dimensions (9:14 slender poker/bridge silhouette)
   const bridgeWidthStyle = 'min(62vw, 240px)';
+  const showPracticeGuide = Boolean(hubState.config.showClockPracticeGuide);
 
   return (
     <div
       ref={surfaceRef}
       className="relative w-full min-h-[100dvh] h-[100dvh] overflow-hidden bg-black text-white flex flex-col items-center justify-center select-none touch-none"
       style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+      onPointerDown={handleSurfacePointerDown}
+      onClick={handleOuterClockTap}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Subtle dark stage radial lighting */}
@@ -799,20 +1029,64 @@ export function MagicDeckMagician({
         }}
       />
 
-      {/* Invisible Top-Edge Secret 3-Tap Strip (opens Back + Settings without showing any UI chrome) */}
-      {!controlsUnlocked && (
-        <div
-          onClick={handleSecretTopTap}
-          aria-hidden="true"
-          className="fixed top-0 inset-x-0 h-14 z-30"
-        />
+      {/* OPTIONAL PRACTICE-ONLY OVERLAY (Default OFF = 100% invisible during live shows!) */}
+      {showPracticeGuide && (
+        <div className="fixed inset-0 pointer-events-none z-30">
+          {/* 12 Clock Hour Markers around perimeter */}
+          {CLOCK_HOURS.map((item) => {
+            const rad = ((item.hour % 12) * 30 - 90) * (Math.PI / 180);
+            const rx = 44; // % from center
+            const ry = 43; // % from center
+            const leftPct = 50 + Math.cos(rad) * rx;
+            const topPct = 50 + Math.sin(rad) * ry;
+            const isSelected =
+              pendingClockRank === item.rank ||
+              (item.hour === 12 && pendingClockRank === 'K');
+            return (
+              <div
+                key={item.hour}
+                className={`absolute -translate-x-1/2 -translate-y-1/2 text-[11px] font-mono-tabular font-semibold px-1.5 py-0.5 rounded-md ${
+                  isSelected
+                    ? 'bg-amber-400 text-black'
+                    : 'bg-white/10 text-white/60 border border-white/10'
+                }`}
+                style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+              >
+                {item.label}
+              </div>
+            );
+          })}
+
+          {/* Center 4-Suit Quadrant Labels (Top-Left ♦ | Top-Right ♥ | Bottom-Left ♣ | Bottom-Right ♠) */}
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[210px] h-[310px] grid grid-cols-2 grid-rows-2 border border-dashed border-white/25 rounded-2xl overflow-hidden">
+            <div className="border-r border-b border-dashed border-white/25 flex items-center justify-center bg-black/30 text-rose-400 text-xl font-bold">
+              ♦
+            </div>
+            <div className="border-b border-dashed border-white/25 flex items-center justify-center bg-black/30 text-rose-400 text-xl font-bold">
+              ♥
+            </div>
+            <div className="border-r border-dashed border-white/25 flex items-center justify-center bg-black/30 text-white/85 text-xl font-bold">
+              ♣
+            </div>
+            <div className="flex items-center justify-center bg-black/30 text-white/85 text-xl font-bold">
+              ♠
+            </div>
+          </div>
+
+          {/* Armed card indicator (practice only) */}
+          <div className="fixed bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-white/10 text-[11px] font-mono-tabular text-white/80">
+            Armed: {cardDisplayLabel(hubState.config.forceRank, hubState.config.forceSuit)}
+            {pendingClockRank ? ` · Clock: ${pendingClockRank} → tap suit` : ''}
+          </div>
+        </div>
       )}
 
-      {/* Unlocked Discreet Navigation Bar (ONLY visible after 3 quick taps at top edge) */}
+      {/* Unlocked Discreet Navigation Bar (ONLY visible after 1s hold on closed deck OR 2-finger tap) */}
       {controlsUnlocked && !isMagicFloating && (
         <div
           data-deck-unlocked-bar="true"
           onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
           className="fixed top-3 inset-x-4 z-40 flex items-center justify-between gap-2"
         >
           <button
@@ -856,8 +1130,13 @@ export function MagicDeckMagician({
         </div>
       )}
 
-      {/* Bridge-Size Bicycle Rider Back Deck Tuck Box (Double-Tap opens the full 52-card stack!) */}
+      {/* Bridge-Size Bicycle Rider Back Deck Tuck Box (Double-Tap opens deck; 1s hold unlocks settings) */}
       <div
+        data-deck-center-zone="true"
+        onPointerDown={handleClosedDeckPointerDown}
+        onPointerUp={clearClosedDeckHold}
+        onPointerCancel={clearClosedDeckHold}
+        onPointerLeave={clearClosedDeckHold}
         onClick={handleDeckTap}
         className="relative z-10 cursor-pointer transition-all duration-500 ease-out"
         style={{
@@ -875,7 +1154,7 @@ export function MagicDeckMagician({
         <BicycleDeckBox />
       </div>
 
-      {/* Open Bridge-Size 52-Card Stack (Next card visible underneath while swiping top card aside!) */}
+      {/* Open Bridge-Size 52-Card Stack */}
       {cardState === 'card_out' && (
         <>
           {/* Underlying Deck Thickness + Next Card Peeking Underneath */}
@@ -887,11 +1166,9 @@ export function MagicDeckMagician({
                 aspectRatio: '9 / 14',
               }}
             >
-              {/* Stacked lower card edges */}
               <div className="absolute inset-0 translate-x-[5px] translate-y-[7px] rounded-[14px] bg-[#dcd7ce] shadow-[0_24px_60px_rgba(0,0,0,0.85)]" />
               <div className="absolute inset-0 translate-x-[2.5px] translate-y-[3.5px] rounded-[14px] bg-[#f2efe8] border border-black/15" />
 
-              {/* Exact Next Card sitting directly underneath the top card */}
               <div className="relative w-full h-full rounded-[14px] overflow-hidden shadow-lg">
                 {isFaceUp ? (
                   <BicycleCardFace rank={nextCard.rank} suit={nextCard.suit} />
@@ -906,6 +1183,7 @@ export function MagicDeckMagician({
           <div
             key={`${currentCard.id}-${cardIndex}`}
             ref={cardElRef}
+            data-deck-center-zone="true"
             onPointerDown={handleCardPointerDown}
             onClick={handleCardClick}
             className={`fixed z-20 will-change-transform touch-none select-none ${
@@ -936,7 +1214,7 @@ export function MagicDeckMagician({
               <div
                 className={`absolute inset-0 rounded-[14px] transition-shadow duration-200 ${
                   isMagicFloating
-                    ? 'ring-2 ring-amber-200/75 shadow-[0_0_55px_rgba(255,244,214,0.45),0_32px_90px_rgba(0,0,0,0.9)]'
+                    ? 'ring-2 ring-amber-200/80 shadow-[0_0_55px_rgba(255,244,214,0.48),0_32px_90px_rgba(0,0,0,0.9)]'
                     : 'shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
                 }`}
                 style={{
@@ -952,7 +1230,7 @@ export function MagicDeckMagician({
               <div
                 className={`absolute inset-0 rounded-[14px] transition-shadow duration-200 ${
                   isMagicFloating
-                    ? 'ring-2 ring-amber-200/75 shadow-[0_0_55px_rgba(255,244,214,0.45),0_32px_90px_rgba(0,0,0,0.9)]'
+                    ? 'ring-2 ring-amber-200/80 shadow-[0_0_55px_rgba(255,244,214,0.48),0_32px_90px_rgba(0,0,0,0.9)]'
                     : 'shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
                 }`}
                 style={{
@@ -968,7 +1246,7 @@ export function MagicDeckMagician({
         </>
       )}
 
-      {/* Hidden Magician Deck Settings Drawer (opens via top-edge 3 taps -> ⋮) */}
+      {/* Hidden Magician Deck Settings Drawer (opens via 1s hold on closed deck OR 2-finger tap -> ⋮) */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
@@ -989,14 +1267,14 @@ export function MagicDeckMagician({
                   {hubState.spectatorCount > 0
                     ? `${hubState.spectatorCount} Spectator ${
                         hubState.spectatorCount === 1 ? 'Phone' : 'Phones'
-                      } Connected on /d · Forced: ${cardDisplayLabel(
+                      } Connected on /d · Armed: ${cardDisplayLabel(
                         hubState.config.forceRank,
                         hubState.config.forceSuit
-                      )} (#${hubState.config.forcePosition || 3})`
-                    : `Waiting for spectator phone on /d · Forced: ${cardDisplayLabel(
+                      )}`
+                    : `Waiting for spectator phone on /d · Armed: ${cardDisplayLabel(
                         hubState.config.forceRank,
                         hubState.config.forceSuit
-                      )} (#${hubState.config.forcePosition || 3})`}
+                      )}`}
                 </p>
               </div>
               <button
@@ -1138,16 +1416,16 @@ export function MagicDeckMagician({
               )}
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                <span className="font-semibold text-slate-700">Quick swipe</span> tosses cards
-                aside to deal the next card ·{' '}
-                <span className="font-semibold text-slate-700">Tap</span> flips ·{' '}
-                <span className="font-semibold text-slate-700">Double-tap</span> closes deck ·{' '}
-                <span className="font-semibold text-slate-700">Hold 0.3s + Throw</span> floats &amp;
-                teleports to <span className="font-mono-tabular text-slate-700">/d</span>!
+                <span className="font-semibold text-slate-700">Swipe DOWN / quick swipe</span>{' '}
+                deals cards 1–52 safely (never teleports) ·{' '}
+                <span className="font-semibold text-slate-700">Hold 0.35s + Throw UP/LEFT/RIGHT</span>{' '}
+                floats &amp; teleports to <span className="font-mono-tabular text-slate-700">/d</span> ·{' '}
+                <span className="font-semibold text-slate-700">2-finger tap</span> or 1s hold on
+                closed deck unlocks bar.
               </p>
             </div>
 
-            {/* Shared 52-Card Force & Spectator Settings */}
+            {/* Shared 52-Card Force & Clock Settings */}
             <div className="pt-2 border-t border-slate-100">
               <DeckForceSettings config={hubState.config} onUpdate={updateConfig} />
             </div>
