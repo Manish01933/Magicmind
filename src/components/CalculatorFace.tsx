@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ArrowLeft, Delete, Lock, MoreVertical } from 'lucide-react';
-import type { CalcTheme } from '../server/calcTeleportHub.ts';
+import type { CalcTheme, ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
 
 export type CalcKey =
   | 'AC'
@@ -23,6 +23,97 @@ export type CalcKey =
   | '7'
   | '8'
   | '9';
+
+function matchBrandFromString(raw: string): ResolvedCalcTheme | null {
+  if (!raw) return null;
+  if (/(Samsung|SM-[A-Z0-9]+|GT-[A-Z0-9]+|SCH-|SGH-|SC-|SHV-|SHW-)/i.test(raw)) {
+    return 'samsung';
+  }
+  if (
+    /(Xiaomi|Redmi|POCO|MIUI|HyperOS|MiuiBrowser|\bMi\s+[A-Z0-9]|\bM2[01]\d{2}[A-Z0-9]{2,}|\b2[1-6](?:0\d|1[0-2])\d{4,}[A-Z]{1,3})/i.test(
+      raw
+    )
+  ) {
+    return 'xiaomi';
+  }
+  if (
+    /(OnePlus|OPPO|Realme|CPH\d|RMX\d|LE2\d|NE2\d|DN2\d|KB2\d|IN2\d|GM1\d|HD1\d|BE2\d|AC2\d|PJD\d|PJE\d|PJF\d|OPD\d)/i.test(
+      raw
+    )
+  ) {
+    return 'oneplus';
+  }
+  if (/(Pixel|Android)/i.test(raw)) {
+    return 'android';
+  }
+  return null;
+}
+
+/**
+ * Synchronously detects whether the current device is iPhone/iOS or Android (and OEM brand when
+ * exposed in the User-Agent string).
+ */
+export function detectDeviceCalcThemeSync(): ResolvedCalcTheme {
+  if (typeof navigator === 'undefined') return 'ios';
+  const ua = navigator.userAgent || '';
+  const platform = navigator.platform || '';
+  const maxTouchPoints = navigator.maxTouchPoints || 0;
+
+  // iPhone / iPad / iPod (including iPadOS 13+ reporting MacIntel with touch)
+  if (
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (platform === 'MacIntel' && maxTouchPoints > 1)
+  ) {
+    return 'ios';
+  }
+
+  // Specific OEM Android brands visible in UA
+  const brand = matchBrandFromString(ua);
+  if (brand) return brand;
+
+  // Desktop preview fallback
+  return 'ios';
+}
+
+/**
+ * Refines generic Android detection using User-Agent Client Hints (`getHighEntropyValues`),
+ * because Chrome on Android reduces `navigator.userAgent` to `"Android 10; K"` while exposing
+ * the real hardware model (e.g., `SM-S918B`, `Redmi Note 13`, `CPH2581`) in `userAgentData`.
+ */
+export async function detectDeviceCalcThemeAsync(): Promise<ResolvedCalcTheme> {
+  const syncTheme = detectDeviceCalcThemeSync();
+  if (syncTheme !== 'android' || typeof navigator === 'undefined') {
+    return syncTheme;
+  }
+
+  try {
+    const navWithUAData = navigator as Navigator & {
+      userAgentData?: {
+        getHighEntropyValues?: (
+          hints: string[]
+        ) => Promise<{ model?: string; platform?: string }>;
+      };
+    };
+    if (typeof navWithUAData.userAgentData?.getHighEntropyValues === 'function') {
+      const hints = await navWithUAData.userAgentData.getHighEntropyValues(['model', 'platform']);
+      const model = (hints?.model || '').trim();
+      if (model) {
+        const refined = matchBrandFromString(model);
+        if (refined && refined !== 'android') {
+          return refined;
+        }
+      }
+    }
+  } catch {
+    // Keep generic Android Material You look
+  }
+
+  return syncTheme;
+}
+
+export function resolveCalcTheme(theme: CalcTheme): ResolvedCalcTheme {
+  return theme === 'auto' ? detectDeviceCalcThemeSync() : theme;
+}
 
 export function formatCalcDisplay(raw: string): string {
   if (!raw || raw === 'Error') return raw || '0';
@@ -51,6 +142,124 @@ interface CalculatorFaceProps {
   compact?: boolean;
 }
 
+interface AndroidSkinPalette {
+  bg: string;
+  displayBg: string;
+  displayRadius: string;
+  dividerColor: string | null;
+  exprColor: string;
+  numColor: string;
+  acClass: string;
+  opClass: string;
+  opActiveClass: string;
+  numClass: string;
+  eqClass: string;
+  canvasBg: string;
+  canvasDisplayBg: string | null;
+  canvasExpr: string;
+  canvasNum: string;
+  canvasAc: { bg: string; fg: string };
+  canvasOp: { bg: string; fg: string };
+  canvasNumBtn: { bg: string; fg: string };
+  canvasEq: { bg: string; fg: string };
+  sparkleColor: string;
+}
+
+const ANDROID_SKINS: Record<Exclude<ResolvedCalcTheme, 'ios'>, AndroidSkinPalette> = {
+  // Google Pixel / Stock Android Material You Dark
+  android: {
+    bg: 'bg-[#141418] text-[#E3E2E6]',
+    displayBg: 'bg-[#1E1F25]',
+    displayRadius: 'rounded-b-[28px]',
+    dividerColor: null,
+    exprColor: 'text-[#9FA3B2]',
+    numColor: 'text-[#F2F2F7]',
+    acClass: 'bg-[#3C4A3E] text-[#C4EED0] active:bg-[#4A5C4D]',
+    opClass: 'bg-[#2C364A] text-[#D3E3FD] active:bg-[#3A4660]',
+    opActiveClass: 'bg-[#D3E3FD] text-[#041E49]',
+    numClass: 'bg-[#212228] text-[#E3E2E6] active:bg-[#30323B]',
+    eqClass: 'bg-[#A8C7FA] text-[#062E6F] active:bg-[#C2D8FC]',
+    canvasBg: '#141418',
+    canvasDisplayBg: '#1E1F25',
+    canvasExpr: '#9FA3B2',
+    canvasNum: '#F2F2F7',
+    canvasAc: { bg: '#3C4A3E', fg: '#C4EED0' },
+    canvasOp: { bg: '#2C364A', fg: '#D3E3FD' },
+    canvasNumBtn: { bg: '#212228', fg: '#E3E2E6' },
+    canvasEq: { bg: '#A8C7FA', fg: '#062E6F' },
+    sparkleColor: '#A8C7FA',
+  },
+  // Samsung One UI Dark Calculator (pure AMOLED black + coral C + One UI green operators & '=')
+  samsung: {
+    bg: 'bg-[#000000] text-[#FAFAFA]',
+    displayBg: 'bg-[#000000]',
+    displayRadius: '',
+    dividerColor: 'border-b border-[#232323]',
+    exprColor: 'text-[#8C8C8C]',
+    numColor: 'text-[#FFFFFF]',
+    acClass: 'bg-[#1F1F1F] text-[#FF6B6B] active:bg-[#2F2F2F]',
+    opClass: 'bg-[#1F1F1F] text-[#31B76B] active:bg-[#2F2F2F]',
+    opActiveClass: 'bg-[#31B76B] text-[#FFFFFF]',
+    numClass: 'bg-[#171717] text-[#F5F5F5] active:bg-[#2A2A2A]',
+    eqClass: 'bg-[#31B76B] text-[#FFFFFF] active:bg-[#42CC7E]',
+    canvasBg: '#000000',
+    canvasDisplayBg: null,
+    canvasExpr: '#8C8C8C',
+    canvasNum: '#FFFFFF',
+    canvasAc: { bg: '#1F1F1F', fg: '#FF6B6B' },
+    canvasOp: { bg: '#1F1F1F', fg: '#31B76B' },
+    canvasNumBtn: { bg: '#171717', fg: '#F5F5F5' },
+    canvasEq: { bg: '#31B76B', fg: '#FFFFFF' },
+    sparkleColor: '#31B76B',
+  },
+  // Xiaomi / Redmi / POCO HyperOS & MIUI Dark Calculator (deep black + Mi Orange #FF6900)
+  xiaomi: {
+    bg: 'bg-[#0A0A0C] text-[#FFFFFF]',
+    displayBg: 'bg-[#0A0A0C]',
+    displayRadius: '',
+    dividerColor: 'border-b border-[#1E1E22]',
+    exprColor: 'text-[#92929A]',
+    numColor: 'text-[#FFFFFF]',
+    acClass: 'bg-[#1A1A1E] text-[#FF6900] active:bg-[#29292F]',
+    opClass: 'bg-[#1A1A1E] text-[#FF6900] active:bg-[#29292F]',
+    opActiveClass: 'bg-[#FF6900] text-[#FFFFFF]',
+    numClass: 'bg-[#17171A] text-[#F4F4F6] active:bg-[#28282D]',
+    eqClass: 'bg-[#FF6900] text-[#FFFFFF] active:bg-[#FF8533]',
+    canvasBg: '#0A0A0C',
+    canvasDisplayBg: null,
+    canvasExpr: '#92929A',
+    canvasNum: '#FFFFFF',
+    canvasAc: { bg: '#1A1A1E', fg: '#FF6900' },
+    canvasOp: { bg: '#1A1A1E', fg: '#FF6900' },
+    canvasNumBtn: { bg: '#17171A', fg: '#F4F4F6' },
+    canvasEq: { bg: '#FF6900', fg: '#FFFFFF' },
+    sparkleColor: '#FF6900',
+  },
+  // OnePlus / OPPO / Realme OxygenOS & ColorOS Dark Calculator (obsidian + coral-orange #FF5E1A)
+  oneplus: {
+    bg: 'bg-[#0D0E12] text-[#F5F6F8]',
+    displayBg: 'bg-[#13151B]',
+    displayRadius: 'rounded-b-[24px]',
+    dividerColor: null,
+    exprColor: 'text-[#8F94A3]',
+    numColor: 'text-[#FFFFFF]',
+    acClass: 'bg-[#22252E] text-[#FF5E1A] active:bg-[#303440]',
+    opClass: 'bg-[#22252E] text-[#E8EAF0] active:bg-[#303440]',
+    opActiveClass: 'bg-[#FF5E1A] text-[#FFFFFF]',
+    numClass: 'bg-[#1A1C23] text-[#F5F6F8] active:bg-[#282B35]',
+    eqClass: 'bg-[#FF5E1A] text-[#FFFFFF] active:bg-[#FF793D]',
+    canvasBg: '#0D0E12',
+    canvasDisplayBg: '#13151B',
+    canvasExpr: '#8F94A3',
+    canvasNum: '#FFFFFF',
+    canvasAc: { bg: '#22252E', fg: '#FF5E1A' },
+    canvasOp: { bg: '#22252E', fg: '#E8EAF0' },
+    canvasNumBtn: { bg: '#1A1C23', fg: '#F5F6F8' },
+    canvasEq: { bg: '#FF5E1A', fg: '#FFFFFF' },
+    sparkleColor: '#FF5E1A',
+  },
+};
+
 export function CalculatorFace({
   theme,
   displayValue,
@@ -65,6 +274,7 @@ export function CalculatorFace({
   connectedDot = false,
   compact = false,
 }: CalculatorFaceProps) {
+  const resolvedTheme = resolveCalcTheme(theme);
   const formatted = formatCalcDisplay(displayValue);
   const len = formatted.replace(/,/g, '').length;
   const displaySizeClass = compact
@@ -137,42 +347,42 @@ export function CalculatorFace({
     </div>
   ) : null;
 
-  if (theme === 'android') {
-    // Authentic Android Pixel / Material You Dark Calculator
+  if (resolvedTheme !== 'ios') {
+    const skin = ANDROID_SKINS[resolvedTheme];
     return (
       <div
         className={`w-full ${
           compact ? 'h-full' : 'min-h-[100dvh]'
-        } bg-[#141418] text-[#E3E2E6] flex flex-col justify-between select-none touch-none`}
+        } ${skin.bg} flex flex-col justify-between select-none touch-none`}
       >
         {/* Display Panel */}
         <div
-          className={`bg-[#1E1F25] rounded-b-[28px] px-5 ${
+          className={`${skin.displayBg} ${skin.displayRadius} ${skin.dividerColor ?? ''} px-5 ${
             compact ? 'pt-3 pb-4' : 'pt-4 pb-6'
           } flex flex-col justify-between flex-1 min-h-[160px]`}
         >
           {unlockedTopBar}
 
           <div className="text-right space-y-1.5 mt-auto pointer-events-none">
-            <p className="text-[18px] text-[#9FA3B2] font-normal min-h-[26px] truncate tabular-nums">
+            <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
               {expression}
             </p>
             <p
-              className={`${displaySizeClass} font-light tracking-tight leading-none text-[#F2F2F7] tabular-nums break-all`}
+              className={`${displaySizeClass} font-light tracking-tight leading-none ${skin.numColor} tabular-nums break-all`}
             >
               {formatted}
             </p>
           </div>
         </div>
 
-        {/* Material You Keypad */}
+        {/* 4x5 Android / OEM Keypad */}
         <div
           className={`grid grid-cols-4 ${
             compact ? 'gap-2 p-3' : 'gap-2.5 sm:gap-3 px-4 pt-5 pb-7 pb-safe'
           } max-w-md w-full mx-auto`}
         >
           {[
-            { k: 'AC' as CalcKey, label: clearLabel, tone: 'accent_ac' },
+            { k: 'AC' as CalcKey, label: clearLabel === 'AC' && resolvedTheme === 'samsung' ? 'C' : clearLabel, tone: 'accent_ac' },
             { k: 'NEG' as CalcKey, label: '+/−', tone: 'op' },
             { k: 'PCT' as CalcKey, label: '%', tone: 'op' },
             { k: 'DIV' as CalcKey, label: '÷', tone: 'op' },
@@ -196,14 +406,14 @@ export function CalculatorFace({
             const isOpActive = activeOperator === btn.k;
             const toneClass =
               btn.tone === 'accent_ac'
-                ? 'bg-[#3C4A3E] text-[#C4EED0] active:bg-[#4A5C4D]'
+                ? skin.acClass
                 : btn.tone === 'eq'
-                ? 'bg-[#A8C7FA] text-[#062E6F] active:bg-[#C2D8FC]'
+                ? skin.eqClass
                 : btn.tone === 'op'
                 ? isOpActive
-                  ? 'bg-[#D3E3FD] text-[#041E49]'
-                  : 'bg-[#2C364A] text-[#D3E3FD] active:bg-[#3A4660]'
-                : 'bg-[#212228] text-[#E3E2E6] active:bg-[#30323B]';
+                  ? skin.opActiveClass
+                  : skin.opClass
+                : skin.numClass;
 
             return (
               <button
@@ -361,6 +571,7 @@ export function CalculatorShatterCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  const resolvedTheme = resolveCalcTheme(theme);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -382,19 +593,20 @@ export function CalculatorShatterCanvas({
     if (!octx) return;
     octx.scale(dpr, dpr);
 
-    const isAndroid = theme === 'android';
-    octx.fillStyle = isAndroid ? '#141418' : '#000000';
+    const isAndroidFamily = resolvedTheme !== 'ios';
+    const skin = isAndroidFamily ? ANDROID_SKINS[resolvedTheme] : null;
+    octx.fillStyle = skin ? skin.canvasBg : '#000000';
     octx.fillRect(0, 0, width, height);
 
     const padX = Math.max(16, (width - Math.min(width, 448)) / 2 + 16);
     const innerW = width - padX * 2;
-    const gap = isAndroid ? 11 : 13;
+    const gap = isAndroidFamily ? 11 : 13;
     const btnSize = Math.min(82, (innerW - gap * 3) / 4);
     const gridH = btnSize * 5 + gap * 4;
     const gridTop = Math.max(180, height - gridH - 28);
 
-    if (isAndroid) {
-      octx.fillStyle = '#1E1F25';
+    if (skin?.canvasDisplayBg) {
+      octx.fillStyle = skin.canvasDisplayBg;
       octx.beginPath();
       octx.roundRect(0, 0, width, gridTop - 16, [0, 0, 28, 28]);
       octx.fill();
@@ -405,48 +617,48 @@ export function CalculatorShatterCanvas({
     octx.textAlign = 'right';
     octx.textBaseline = 'alphabetic';
     if (expression) {
-      octx.fillStyle = isAndroid ? '#9FA3B2' : '#8E8E93';
+      octx.fillStyle = skin ? skin.canvasExpr : '#8E8E93';
       octx.font = `300 18px "Plus Jakarta Sans", system-ui, sans-serif`;
       octx.fillText(expression, width - padX - 8, gridTop - 88);
     }
 
     const fontPx = formatted.length > 10 ? 44 : formatted.length > 7 ? 56 : 72;
-    octx.fillStyle = isAndroid ? '#F2F2F7' : '#FFFFFF';
+    octx.fillStyle = skin ? skin.canvasNum : '#FFFFFF';
     octx.font = `300 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
     octx.fillText(formatted, width - padX - 8, gridTop - 26);
 
     // Draw keypad buttons
-    const rows = isAndroid
+    const rows = skin
       ? [
           [
-            { l: 'AC', bg: '#3C4A3E', fg: '#C4EED0' },
-            { l: '+/−', bg: '#2C364A', fg: '#D3E3FD' },
-            { l: '%', bg: '#2C364A', fg: '#D3E3FD' },
-            { l: '÷', bg: '#2C364A', fg: '#D3E3FD' },
+            { l: resolvedTheme === 'samsung' ? 'C' : 'AC', bg: skin.canvasAc.bg, fg: skin.canvasAc.fg },
+            { l: '+/−', bg: skin.canvasOp.bg, fg: skin.canvasOp.fg },
+            { l: '%', bg: skin.canvasOp.bg, fg: skin.canvasOp.fg },
+            { l: '÷', bg: skin.canvasOp.bg, fg: skin.canvasOp.fg },
           ],
           [
-            { l: '7', bg: '#212228', fg: '#E3E2E6' },
-            { l: '8', bg: '#212228', fg: '#E3E2E6' },
-            { l: '9', bg: '#212228', fg: '#E3E2E6' },
-            { l: '×', bg: '#2C364A', fg: '#D3E3FD' },
+            { l: '7', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '8', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '9', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '×', bg: skin.canvasOp.bg, fg: skin.canvasOp.fg },
           ],
           [
-            { l: '4', bg: '#212228', fg: '#E3E2E6' },
-            { l: '5', bg: '#212228', fg: '#E3E2E6' },
-            { l: '6', bg: '#212228', fg: '#E3E2E6' },
-            { l: '−', bg: '#2C364A', fg: '#D3E3FD' },
+            { l: '4', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '5', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '6', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '−', bg: skin.canvasOp.bg, fg: skin.canvasOp.fg },
           ],
           [
-            { l: '1', bg: '#212228', fg: '#E3E2E6' },
-            { l: '2', bg: '#212228', fg: '#E3E2E6' },
-            { l: '3', bg: '#212228', fg: '#E3E2E6' },
-            { l: '+', bg: '#2C364A', fg: '#D3E3FD' },
+            { l: '1', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '2', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '3', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '+', bg: skin.canvasOp.bg, fg: skin.canvasOp.fg },
           ],
           [
-            { l: '0', bg: '#212228', fg: '#E3E2E6' },
-            { l: '.', bg: '#212228', fg: '#E3E2E6' },
-            { l: '⌫', bg: '#212228', fg: '#E3E2E6' },
-            { l: '=', bg: '#A8C7FA', fg: '#062E6F' },
+            { l: '0', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '.', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '⌫', bg: skin.canvasNumBtn.bg, fg: skin.canvasNumBtn.fg },
+            { l: '=', bg: skin.canvasEq.bg, fg: skin.canvasEq.fg },
           ],
         ]
       : [
@@ -515,7 +727,6 @@ export function CalculatorShatterCanvas({
       for (let c = 0; c < cols; c++) {
         const x = c * tileW;
         const y = r * tileH;
-        // Stagger: bottom & outer edges crumble first, then top digits dissolve last
         const nx = Math.abs((c + 0.5) / cols - 0.5) * 2;
         const ny = (r + 0.5) / tileRows;
         const waveDelay = 0.42 + (1 - ny) * 0.85 + (1 - nx) * 0.35 + Math.random() * 0.45;
@@ -537,7 +748,7 @@ export function CalculatorShatterCanvas({
           life: 0,
           maxLife: 1.45 + Math.random() * 0.85,
           sparkle: Math.random() < 0.32,
-          sparkleColor: isAndroid ? '#A8C7FA' : '#FF9F0A',
+          sparkleColor: skin ? skin.sparkleColor : '#FF9F0A',
         });
       }
     }
@@ -562,7 +773,6 @@ export function CalculatorShatterCanvas({
       for (const p of particles) {
         if (elapsed < p.delay) {
           aliveCount += 1;
-          // Subtle pre-break shiver
           const tremor =
             elapsed > 0.1 && elapsed < p.delay
               ? Math.sin(elapsed * 42 + p.x) * Math.min(1.6, elapsed * 1.8)
@@ -578,7 +788,6 @@ export function CalculatorShatterCanvas({
             tileW + 0.5,
             tileH + 0.5
           );
-          // Faint fracture glint right before detaching
           if (p.delay - elapsed < 0.22) {
             ctx.strokeStyle = 'rgba(255,255,255,0.28)';
             ctx.lineWidth = 0.75;
@@ -592,7 +801,6 @@ export function CalculatorShatterCanvas({
         if (progress >= 1) continue;
 
         aliveCount += 1;
-        // Gentle levitation then soft gravity drift downward & outward
         p.vy += 175 * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -638,7 +846,7 @@ export function CalculatorShatterCanvas({
 
     animId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(animId);
-  }, [theme, displayValue, expression]);
+  }, [resolvedTheme, displayValue, expression]);
 
   return (
     <canvas

@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  CalcAfterVanish,
-  CalcIdleLook,
-  CalcShatterMode,
-  CalcSpectatorVibration,
-  CalcTeleportPayload,
-  CalcTheme,
-  CalcThrowDirection,
+import {
+  isValidCalcTheme,
+  type CalcAfterVanish,
+  type CalcIdleLook,
+  type CalcShatterMode,
+  type CalcSpectatorVibration,
+  type CalcTeleportPayload,
+  type CalcTheme,
+  type CalcThrowDirection,
+  type ResolvedCalcTheme,
 } from '../server/calcTeleportHub.ts';
 import {
   CalculatorFace,
   CalculatorShatterCanvas,
+  detectDeviceCalcThemeAsync,
+  detectDeviceCalcThemeSync,
   type CalcKey,
 } from './CalculatorFace.tsx';
 
@@ -40,7 +44,12 @@ function getArrivalOffset(dir: CalcThrowDirection): string {
 }
 
 export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorSpectatorProps) {
-  const [theme, setTheme] = useState<CalcTheme>('ios');
+  const [themeMode, setThemeMode] = useState<CalcTheme>('auto');
+  const [detectedTheme, setDetectedTheme] = useState<ResolvedCalcTheme>(() =>
+    detectDeviceCalcThemeSync()
+  );
+  const effectiveTheme: ResolvedCalcTheme =
+    themeMode === 'auto' ? detectedTheme : themeMode;
   const [idleLook, setIdleLook] = useState<CalcIdleLook>('calculator');
   const [stage, setStage] = useState<SpectatorStage>('standby');
   const [displayValue, setDisplayValue] = useState('0');
@@ -69,6 +78,17 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   shatterDelayRef.current = shatterDelaySec;
   const vibrationModeRef = useRef<CalcSpectatorVibration>('strong');
   vibrationModeRef.current = spectatorVibration;
+
+  // Refine Android model brand (Samsung / Xiaomi / OnePlus) via User-Agent Client Hints
+  useEffect(() => {
+    let active = true;
+    void detectDeviceCalcThemeAsync().then((refined) => {
+      if (active) setDetectedTheme(refined);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Zero-save ephemeral browser mode: unregister SW & clear caches on spectator phone
   useEffect(() => {
@@ -230,7 +250,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           ? teleport.spectatorVibration
           : vibrationModeRef.current;
 
-      setTheme(teleport.theme);
+      if (isValidCalcTheme(teleport.theme)) setThemeMode(teleport.theme);
       setDisplayValue(teleport.value);
       setExpression(teleport.expression || '');
       setArrivalDir(teleport.throwDirection);
@@ -301,7 +321,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
 
           if (msg.type === 'calc:ready' || msg.type === 'calc:config_sync') {
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
-            if (msg.theme === 'ios' || msg.theme === 'android') setTheme(msg.theme);
+            if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
             if (msg.spectatorIdleLook === 'calculator' || msg.spectatorIdleLook === 'blank') {
               setIdleLook(msg.spectatorIdleLook);
             }
@@ -329,6 +349,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
               startShatter();
             }
           } else if (msg.type === 'calc:reset') {
+            if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
             handledEventIdRef.current = null;
             handledShatterTsRef.current = null;
             waitingForFlipUpRef.current = false;
@@ -367,7 +388,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           teleport?: CalcTeleportPayload;
           shatterRequestedAt?: number | null;
         };
-        if (data.theme === 'ios' || data.theme === 'android') setTheme(data.theme);
+        if (isValidCalcTheme(data.theme)) setThemeMode(data.theme);
         if (data.spectatorIdleLook === 'calculator' || data.spectatorIdleLook === 'blank') {
           setIdleLook(data.spectatorIdleLook);
         }
@@ -523,7 +544,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     return (
       <div className={containerClass}>
         <CalculatorShatterCanvas
-          theme={theme}
+          theme={effectiveTheme}
           displayValue={displayValue}
           expression={expression}
           onComplete={handleShatterComplete}
@@ -572,7 +593,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         }}
       >
         <CalculatorFace
-          theme={theme}
+          theme={effectiveTheme}
           displayValue={displayValue}
           expression={expression}
           activeOperator={stage === 'standby' ? localOp : null}

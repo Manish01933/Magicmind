@@ -19,7 +19,7 @@ interface TrickLauncherHomeProps {
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
-  theme: 'ios',
+  theme: 'auto',
   forceEnabled: true,
   activePreset: 'dob',
   dobValue: '14081998',

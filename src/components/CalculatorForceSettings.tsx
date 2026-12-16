@@ -401,23 +401,31 @@ export function CalculatorForceSettings({
 
       {/* Calculator Look & Spectator Behavior */}
       <div className="space-y-3 pt-2 border-t border-slate-100">
-        <div className="flex items-center justify-between gap-3">
+        <div className="space-y-2">
           <div>
             <p className="text-xs font-semibold text-slate-800">Calculator Style</p>
-            <p className="text-[11px] text-slate-500">Syncs both phones instantly</p>
+            <p className="text-[11px] text-slate-500">
+              {config.theme === 'auto'
+                ? 'Auto matches each phone’s own OS & brand (iPhone, Samsung, Xiaomi, OnePlus, Android)'
+                : 'Forces this calculator look on both Magician & Spectator phones'}
+            </p>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
             {(
               [
+                { id: 'auto', label: 'Auto (Phone)' },
                 { id: 'ios', label: 'iPhone' },
-                { id: 'android', label: 'Android' },
+                { id: 'samsung', label: 'Samsung' },
+                { id: 'xiaomi', label: 'Xiaomi' },
+                { id: 'oneplus', label: 'OnePlus' },
+                { id: 'android', label: 'Pixel / Android' },
               ] as { id: CalcTheme; label: string }[]
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => onUpdate({ theme: t.id })}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-medium transition-colors truncate ${
                   config.theme === t.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >

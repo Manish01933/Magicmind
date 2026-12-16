@@ -17,8 +17,14 @@ import {
   type CalcConfig,
   type CalcHubPublicState,
   type CalcThrowDirection,
+  type ResolvedCalcTheme,
 } from '../server/calcTeleportHub.ts';
-import { CalculatorFace, type CalcKey } from './CalculatorFace.tsx';
+import {
+  CalculatorFace,
+  detectDeviceCalcThemeAsync,
+  detectDeviceCalcThemeSync,
+  type CalcKey,
+} from './CalculatorFace.tsx';
 import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { MagicCalculatorSpectator } from './MagicCalculatorSpectator.tsx';
 
@@ -51,7 +57,7 @@ export function MagicCalculatorMagician({
 }: MagicCalculatorMagicianProps) {
   const [hubState, setHubState] = useState<CalcHubPublicState>({
     config: {
-      theme: 'ios',
+      theme: 'auto',
       forceEnabled: true,
       activePreset: 'dob',
       dobValue: '14081998',
@@ -84,6 +90,19 @@ export function MagicCalculatorMagician({
   const [showPreview, setShowPreview] = useState(false);
   const [copied, setCopied] = useState(false);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
+  const [localDeviceTheme, setLocalDeviceTheme] = useState<ResolvedCalcTheme>(() =>
+    detectDeviceCalcThemeSync()
+  );
+
+  useEffect(() => {
+    let active = true;
+    void detectDeviceCalcThemeAsync().then((refined) => {
+      if (active) setLocalDeviceTheme(refined);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Genuine calculator + '=' press count force engine state
   const [displayValue, setDisplayValue] = useState('0');
@@ -781,7 +800,7 @@ export function MagicCalculatorMagician({
         style={{ transform: activeTransform }}
       >
         <CalculatorFace
-          theme={hubState.config.theme}
+          theme={hubState.config.theme === 'auto' ? localDeviceTheme : hubState.config.theme}
           displayValue={displayValue}
           expression={expression}
           activeOperator={pendingOp}

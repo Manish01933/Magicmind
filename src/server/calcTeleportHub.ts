@@ -1,7 +1,21 @@
 import crypto from 'crypto';
 import type { WebSocket } from 'ws';
 
-export type CalcTheme = 'ios' | 'android';
+export type ResolvedCalcTheme = 'ios' | 'android' | 'samsung' | 'xiaomi' | 'oneplus';
+export type CalcTheme = 'auto' | ResolvedCalcTheme;
+export const CALC_THEMES: readonly CalcTheme[] = [
+  'auto',
+  'ios',
+  'android',
+  'samsung',
+  'xiaomi',
+  'oneplus',
+] as const;
+
+export function isValidCalcTheme(val: unknown): val is CalcTheme {
+  return typeof val === 'string' && (CALC_THEMES as readonly string[]).includes(val);
+}
+
 export type CalcForceMode = 'toxic_sum' | 'direct_equals';
 export type CalcPresetId = 'dob' | 'today' | 'custom' | 'live_time';
 export type CalcTodayFormat = 'DDMMYYYY' | 'DDMMYY' | 'YYYYMMDD';
@@ -114,7 +128,7 @@ export function resolveActivePresetValue(config: CalcConfig, nowInput?: Date): s
 
 export class CalcTeleportHub {
   private config: CalcConfig = {
-    theme: 'ios',
+    theme: 'auto',
     forceEnabled: true,
     activePreset: 'dob',
     dobValue: '14081998',
@@ -189,7 +203,7 @@ export class CalcTeleportHub {
   }
 
   updateConfig(patch: Partial<CalcConfig>): CalcHubPublicState {
-    if (patch.theme === 'ios' || patch.theme === 'android') {
+    if (isValidCalcTheme(patch.theme)) {
       this.config.theme = patch.theme;
     }
     if (typeof patch.forceEnabled === 'boolean') {
@@ -298,8 +312,7 @@ export class CalcTeleportHub {
       params.throwDirection === 'down'
         ? params.throwDirection
         : 'up';
-    const theme: CalcTheme =
-      params.theme === 'ios' || params.theme === 'android' ? params.theme : this.config.theme;
+    const theme: CalcTheme = isValidCalcTheme(params.theme) ? params.theme : this.config.theme;
 
     const payload: CalcTeleportPayload = {
       eventId: `ct_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
