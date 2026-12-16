@@ -495,8 +495,8 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
       <div
         className="relative z-10 transition-all duration-700 ease-out"
         style={{
-          width: simulated ? '162px' : GENUINE_LARGE_CARD_WIDTH,
-          aspectRatio: '9 / 14',
+          width: simulated ? '168px' : GENUINE_LARGE_CARD_WIDTH,
+          aspectRatio: '5 / 7',
           transform: isArriving
             ? getCardArrivalOffset(arrivalDir)
             : 'translate3d(0, 0, 0) scale(1) rotate(0deg)',

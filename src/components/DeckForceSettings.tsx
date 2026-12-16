@@ -39,7 +39,7 @@ export function DeckForceSettings({ config, onUpdate }: DeckForceSettingsProps) 
       {/* Selected Single Card Preview */}
       <div className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-200/80 rounded-2xl p-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-[48px] h-[75px] shrink-0 shadow-sm">
+          <div className="w-[48px] aspect-[5/7] shrink-0 shadow-sm">
             <BicycleCardFace rank={config.forceRank} suit={config.forceSuit} compact />
           </div>
           <div className="min-w-0">

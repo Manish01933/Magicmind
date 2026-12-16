@@ -782,7 +782,7 @@ export function MagicDeckMagician({
           }`}
           style={{
             width: GENUINE_LARGE_CARD_WIDTH,
-            aspectRatio: '9 / 14',
+            aspectRatio: '5 / 7',
             transform: activeCardTransform,
             perspective: '1400px',
           }}
