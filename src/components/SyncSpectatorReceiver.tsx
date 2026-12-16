@@ -1,14 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MoreVertical, Search, X } from 'lucide-react';
-import type { SpectatorLookMode } from '../server/syncRevealHub.ts';
+import {
+  isValidBrowserTheme,
+  type BrowserTheme,
+  type ResolvedBrowserTheme,
+  type SpectatorLookMode,
+} from '../server/syncRevealHub.ts';
 import {
   FAVORITE_SITES,
   FavoriteSiteIcon,
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
 import {
+  BrowserMaskedBottomBar,
   ChromeMaskedTopBar,
   GoogleWordmark,
+  detectDeviceBrowserThemeAsync,
+  detectDeviceBrowserThemeSync,
+  getBrowserVisualTokens,
   useDoubleTapFullscreen,
 } from './ChromeSharedUI.tsx';
 
@@ -64,6 +73,12 @@ export function SyncSpectatorReceiver({
   const [searchInput, setSearchInput] = useState('');
   const [selectedSite, setSelectedSite] = useState<FavoriteSiteConfig['id']>('google');
   const [lookMode, setLookMode] = useState<SpectatorLookMode>('favorites');
+  const [browserThemeMode, setBrowserThemeMode] = useState<BrowserTheme>('auto');
+  const [detectedBrowserTheme, setDetectedBrowserTheme] = useState<ResolvedBrowserTheme>(() =>
+    detectDeviceBrowserThemeSync()
+  );
+  const effectiveBrowserTheme: ResolvedBrowserTheme =
+    browserThemeMode === 'auto' ? detectedBrowserTheme : browserThemeMode;
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
   const { isFullscreen, handleContainerClick, exitFullscreen } = useDoubleTapFullscreen(simulated);
   const joinedAtRef = useRef<number>(Date.now());
@@ -73,6 +88,16 @@ export function SyncSpectatorReceiver({
   onSimulatedRef.current = onSimulatedRedirect;
   const exitFullscreenRef = useRef(exitFullscreen);
   exitFullscreenRef.current = exitFullscreen;
+
+  useEffect(() => {
+    let active = true;
+    void detectDeviceBrowserThemeAsync().then((refined) => {
+      if (active) setDetectedBrowserTheme(refined);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Zero-save ephemeral browser mode: unregister any SW & clear caches on spectator phone
   useEffect(() => {
@@ -174,6 +199,7 @@ export function SyncSpectatorReceiver({
             type?: string;
             armed?: boolean;
             spectatorLook?: SpectatorLookMode;
+            browserTheme?: BrowserTheme;
             joinedAt?: number;
             trigger?: SyncTriggerPayload;
           };
@@ -184,6 +210,9 @@ export function SyncSpectatorReceiver({
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
             }
+            if (isValidBrowserTheme(msg.browserTheme)) {
+              setBrowserThemeMode(msg.browserTheme);
+            }
             if (msg.armed === false && !simulated) {
               exitFullscreenRef.current();
               window.location.replace('https://www.google.com');
@@ -191,6 +220,9 @@ export function SyncSpectatorReceiver({
           } else if (msg.type === 'sync:look') {
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
+            }
+            if (isValidBrowserTheme(msg.browserTheme)) {
+              setBrowserThemeMode(msg.browserTheme);
             }
           } else if (msg.type === 'sync:redirect' && msg.trigger) {
             executeRedirect(msg.trigger);
@@ -221,10 +253,14 @@ export function SyncSpectatorReceiver({
         const data = (await res.json()) as {
           armed?: boolean;
           spectatorLook?: SpectatorLookMode;
+          browserTheme?: BrowserTheme;
           redirect?: SyncTriggerPayload;
         };
         if (data.spectatorLook === 'favorites' || data.spectatorLook === 'chrome_google') {
           setLookMode(data.spectatorLook);
+        }
+        if (isValidBrowserTheme(data.browserTheme)) {
+          setBrowserThemeMode(data.browserTheme);
         }
         if (data.armed === false && !simulated) {
           exitFullscreenRef.current();
@@ -306,10 +342,22 @@ export function SyncSpectatorReceiver({
     );
   }
 
-  const maskedTopBar = isFullscreen ? (
+  const browserTokens = getBrowserVisualTokens(effectiveBrowserTheme);
+  const showMaskedChrome = isFullscreen || simulated;
+
+  const maskedTopBar = showMaskedChrome ? (
     <ChromeMaskedTopBar
+      browserTheme={effectiveBrowserTheme}
       onHomeClick={() => navigateCleanly('https://www.google.com')}
       onAddressBarClick={() => inputRef.current?.focus()}
+      onMenuClick={() => navigateCleanly('https://www.google.com')}
+    />
+  ) : null;
+
+  const maskedBottomBar = showMaskedChrome ? (
+    <BrowserMaskedBottomBar
+      browserTheme={effectiveBrowserTheme}
+      onHomeClick={() => navigateCleanly('https://www.google.com')}
       onMenuClick={() => navigateCleanly('https://www.google.com')}
     />
   ) : null;
@@ -321,8 +369,8 @@ export function SyncSpectatorReceiver({
       <div
         onClick={handleContainerClick}
         className={`${
-          simulated ? 'min-h-[380px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
-        } bg-white text-[#202124] flex flex-col`}
+          simulated ? 'min-h-[420px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
+        } bg-white text-[#202124] flex flex-col ${browserTokens.rootFontClass}`}
       >
         {maskedTopBar}
 
@@ -347,7 +395,7 @@ export function SyncSpectatorReceiver({
           </div>
 
           <form onSubmit={handleManualSubmit} className="w-full max-w-lg space-y-6">
-            <div className="flex items-center gap-3 px-4 h-12 rounded-full border border-[#DFE1E5] shadow-xs bg-white">
+            <div className={`flex items-center gap-3 px-4 ${browserTokens.searchBarClass}`}>
               <Search className="w-4 h-4 text-[#9AA0A6] shrink-0" />
               <input
                 ref={inputRef}
@@ -361,7 +409,7 @@ export function SyncSpectatorReceiver({
                 spellCheck={false}
                 className="flex-1 text-base text-[#202124] bg-transparent focus:outline-none min-w-0"
               />
-              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
+              <Mic className={`w-4 h-4 ${browserTokens.micColorClass} shrink-0`} />
             </div>
 
             <div className="grid grid-cols-4 gap-3 pt-1">
@@ -372,7 +420,7 @@ export function SyncSpectatorReceiver({
                   onClick={() => handleIconTap(site)}
                   className="flex flex-col items-center gap-2 py-1 active:scale-95 transition-transform"
                 >
-                  <FavoriteSiteIcon id={site.id} />
+                  <FavoriteSiteIcon id={site.id} frameClass={browserTokens.iconFrameClass} />
                   <span className="text-[12px] text-[#5F6368] truncate max-w-[70px]">
                     {site.label}
                   </span>
@@ -381,23 +429,25 @@ export function SyncSpectatorReceiver({
             </div>
           </form>
         </main>
+
+        {maskedBottomBar}
       </div>
     );
   }
 
   const activeSiteObj = FAVORITE_SITES.find((s) => s.id === selectedSite) || FAVORITE_SITES[0];
 
-  // Default: Google + Search Google or type a URL + 9 Shortcuts (Matches Magician Screen)
+  // Default: Google + Search Google or type a URL + 9 Shortcuts (Device-matched browser UI)
   return (
     <div
       onClick={handleContainerClick}
       className={`${
         simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
-      } bg-white text-[#202124] flex flex-col`}
+      } bg-white text-[#202124] flex flex-col ${browserTokens.rootFontClass}`}
     >
       {maskedTopBar}
 
-      <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8">
+      <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8 flex-1">
         <header className="text-center pb-4 flex items-center justify-center">
           <GoogleWordmark />
         </header>
@@ -405,7 +455,7 @@ export function SyncSpectatorReceiver({
         <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
           <form
             onSubmit={handleManualSubmit}
-            className="flex-1 h-12 rounded-full border border-[#DFE1E5] shadow-xs bg-white px-4 flex items-center gap-3"
+            className={`flex-1 px-4 flex items-center gap-3 transition-colors ${browserTokens.searchBarClass}`}
           >
             <button
               type="submit"
@@ -440,7 +490,7 @@ export function SyncSpectatorReceiver({
                 <X className="w-4 h-4" />
               </button>
             ) : (
-              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
+              <Mic className={`w-4 h-4 ${browserTokens.micColorClass} shrink-0`} />
             )}
           </form>
 
@@ -463,7 +513,7 @@ export function SyncSpectatorReceiver({
                 onClick={() => handleIconTap(site)}
                 className="flex flex-col items-center gap-2.5 py-1 rounded-2xl active:scale-95 transition-transform"
               >
-                <FavoriteSiteIcon id={site.id} />
+                <FavoriteSiteIcon id={site.id} frameClass={browserTokens.iconFrameClass} />
                 <span className="text-[13px] font-normal text-[#7A7E83] leading-tight truncate max-w-[78px]">
                   {site.label}
                 </span>
@@ -472,6 +522,8 @@ export function SyncSpectatorReceiver({
           </div>
         </main>
       </div>
+
+      {maskedBottomBar}
     </div>
   );
 }

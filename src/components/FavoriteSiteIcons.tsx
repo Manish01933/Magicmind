@@ -19,11 +19,18 @@ export const FAVORITE_SITES: FavoriteSiteConfig[] = [
   { id: 'wikipedia', label: 'Wikipedia', mode: 'wikipedia' },
 ];
 
-export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
+export function FavoriteSiteIcon({
+  id,
+  frameClass = 'rounded-full',
+}: {
+  id: FavoriteSiteConfig['id'];
+  frameClass?: string;
+}) {
+  const box = `w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] ${frameClass} shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden`;
   switch (id) {
     case 'google':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-white`}>
           <svg viewBox="0 0 48 48" className="w-[54px] h-[54px]" aria-hidden="true">
             <path
               fill="#EA4335"
@@ -47,7 +54,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'imdb':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-white`}>
           <div className="w-full py-1.5 bg-[#F5C518] flex items-center justify-center">
             <span className="text-[#121212] font-black text-[17px] tracking-tight leading-none select-none">
               IMDb
@@ -58,7 +65,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'amazon':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-white`}>
           <svg viewBox="0 0 64 64" className="w-full h-full" aria-hidden="true">
             <text
               x="32"
@@ -92,7 +99,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'youtube':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-white`}>
           <svg viewBox="0 0 64 64" className="w-[50px] h-[50px]" aria-hidden="true">
             <rect x="6" y="15" width="52" height="34" rx="10" fill="#FF0000" />
             <polygon points="27,24 27,40 41,32" fill="#FFFFFF" />
@@ -102,7 +109,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'ebay':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-white shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-white`}>
           <span className="font-bold text-[19px] tracking-tighter leading-none select-none">
             <span className="text-[#E53238]">e</span>
             <span className="text-[#0064D2]">b</span>
@@ -114,7 +121,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'instagram':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full shadow-[0_2px_10px_rgba(0,0,0,0.12)] flex items-center justify-center overflow-hidden">
+        <div className={box}>
           <svg viewBox="0 0 64 64" className="w-full h-full" aria-hidden="true">
             <defs>
               <radialGradient id="ig-grad-circle" cx="30%" cy="107%" r="120%">
@@ -144,7 +151,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'facebook':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-[#3B5998] shadow-[0_2px_10px_rgba(0,0,0,0.12)] flex items-end justify-center overflow-hidden">
+        <div className={`w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] ${frameClass} bg-[#3B5998] shadow-[0_2px_10px_rgba(0,0,0,0.12)] flex items-end justify-center overflow-hidden`}>
           <svg viewBox="0 0 48 48" className="w-[46px] h-[46px]" aria-hidden="true">
             <path
               fill="#FFFFFF"
@@ -156,7 +163,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
 
     case 'twitter':
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-[#55ACEE] shadow-[0_2px_10px_rgba(0,0,0,0.12)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-[#55ACEE]`}>
           <svg viewBox="0 0 48 48" className="w-[34px] h-[34px]" aria-hidden="true">
             <path
               fill="#FFFFFF"
@@ -169,7 +176,7 @@ export function FavoriteSiteIcon({ id }: { id: FavoriteSiteConfig['id'] }) {
     case 'wikipedia':
     default:
       return (
-        <div className="w-[62px] h-[62px] sm:w-[68px] sm:h-[68px] rounded-full bg-[#F2F3F5] shadow-[0_2px_10px_rgba(0,0,0,0.09)] flex items-center justify-center overflow-hidden">
+        <div className={`${box} bg-[#F2F3F5]`}>
           <span className="font-serif text-[#2C2C2E] text-[32px] leading-none select-none">
             W
           </span>

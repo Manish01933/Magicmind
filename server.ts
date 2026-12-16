@@ -9,6 +9,7 @@ import { RemoteFlashEngine } from './src/server/remoteFlashEngine.ts';
 import {
   SyncRevealHub,
   type AmazonRegion,
+  type BrowserTheme,
   type NumberForceConfig,
   type SpectatorLookMode,
   type SyncRevealTargetMode,
@@ -159,6 +160,7 @@ self.addEventListener('activate', (event) => {
       mode: typeof body.mode === 'string' ? (body.mode as SyncRevealTargetMode) : undefined,
       amazonRegion: typeof body.amazonRegion === 'string' ? (body.amazonRegion as AmazonRegion) : undefined,
       spectatorLook: typeof body.spectatorLook === 'string' ? (body.spectatorLook as SpectatorLookMode) : undefined,
+      browserTheme: typeof body.browserTheme === 'string' ? (body.browserTheme as BrowserTheme) : undefined,
       numberForce:
         body.numberForce && typeof body.numberForce === 'object'
           ? (body.numberForce as Partial<NumberForceConfig>)
@@ -898,6 +900,7 @@ self.addEventListener('activate', (event) => {
           mode: typeof msg.mode === 'string' ? (msg.mode as SyncRevealTargetMode) : undefined,
           amazonRegion: typeof msg.amazonRegion === 'string' ? (msg.amazonRegion as AmazonRegion) : undefined,
           spectatorLook: typeof msg.spectatorLook === 'string' ? (msg.spectatorLook as SpectatorLookMode) : undefined,
+          browserTheme: typeof msg.browserTheme === 'string' ? (msg.browserTheme as BrowserTheme) : undefined,
           numberForce:
             msg.numberForce && typeof msg.numberForce === 'object'
               ? (msg.numberForce as Partial<NumberForceConfig>)

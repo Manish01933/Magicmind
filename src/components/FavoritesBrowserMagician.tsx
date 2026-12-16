@@ -18,8 +18,10 @@ import {
 } from 'lucide-react';
 import type {
   AmazonRegion,
+  BrowserTheme,
   NumberForceConfig,
   NumberForceTiming,
+  ResolvedBrowserTheme,
   SpectatorLookMode,
   SyncHubPublicState,
   SyncRevealTargetMode,
@@ -30,8 +32,12 @@ import {
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
 import {
+  BrowserMaskedBottomBar,
   ChromeMaskedTopBar,
   GoogleWordmark,
+  detectDeviceBrowserThemeAsync,
+  detectDeviceBrowserThemeSync,
+  getBrowserVisualTokens,
   useDoubleTapFullscreen,
 } from './ChromeSharedUI.tsx';
 import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
@@ -94,6 +100,7 @@ export function FavoritesBrowserMagician({
     mode: 'google',
     amazonRegion: 'amazon.in',
     spectatorLook: 'favorites',
+    browserTheme: 'auto',
     numberForce: {
       enabled: false,
       targetNumber: '1408',
@@ -106,12 +113,25 @@ export function FavoritesBrowserMagician({
     history: [],
   });
   const [forceTargetDraft, setForceTargetDraft] = useState('1408');
+  const [localBrowserTheme, setLocalBrowserTheme] = useState<ResolvedBrowserTheme>(() =>
+    detectDeviceBrowserThemeSync()
+  );
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const targetSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { isFullscreen, handleContainerClick, exitFullscreen } = useDoubleTapFullscreen(false);
+
+  useEffect(() => {
+    let active = true;
+    void detectDeviceBrowserThemeAsync().then((refined) => {
+      if (active) setLocalBrowserTheme(refined);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const spectatorUrl = useMemo(() => {
     return `${publicOrigin.replace(/\/+$/, '')}/s`;
@@ -264,6 +284,7 @@ export function FavoritesBrowserMagician({
       mode?: SyncRevealTargetMode;
       amazonRegion?: AmazonRegion;
       spectatorLook?: SpectatorLookMode;
+      browserTheme?: BrowserTheme;
       numberForce?: Partial<NumberForceConfig>;
     }) => {
       setHubState((prev) => ({
@@ -273,6 +294,7 @@ export function FavoritesBrowserMagician({
         mode: patch.mode ?? prev.mode,
         amazonRegion: patch.amazonRegion ?? prev.amazonRegion,
         spectatorLook: patch.spectatorLook ?? prev.spectatorLook,
+        browserTheme: patch.browserTheme ?? prev.browserTheme,
         numberForce: patch.numberForce
           ? { ...prev.numberForce, ...patch.numberForce }
           : prev.numberForce,
@@ -428,15 +450,19 @@ export function FavoritesBrowserMagician({
   };
 
   const activeSiteObj = FAVORITE_SITES.find((s) => s.id === selectedSite) || FAVORITE_SITES[0];
+  const effectiveBrowserTheme: ResolvedBrowserTheme =
+    hubState.browserTheme === 'auto' ? localBrowserTheme : hubState.browserTheme;
+  const browserTokens = getBrowserVisualTokens(effectiveBrowserTheme);
 
   return (
     <div
       onClick={handleContainerClick}
-      className="min-h-screen bg-white text-[#202124] flex flex-col"
+      className={`min-h-screen bg-white text-[#202124] flex flex-col ${browserTokens.rootFontClass}`}
     >
-      {/* Shown ONLY when Android Chrome hides 19cart.shop in fullscreen via double-tap */}
+      {/* Shown ONLY when Android Chrome / phone fullscreen hides URL bar via double-tap */}
       {isFullscreen && (
         <ChromeMaskedTopBar
+          browserTheme={effectiveBrowserTheme}
           onHomeClick={() => {
             setQuery('');
             setSelectedSite('google');
@@ -446,8 +472,8 @@ export function FavoritesBrowserMagician({
         />
       )}
 
-      {/* Authentic Mobile Chrome "Google" Top Area */}
-      <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8">
+      {/* Authentic Mobile Browser "Google" Top Area */}
+      <div className="w-full max-w-2xl mx-auto pt-5 sm:pt-8 flex-1">
         <header className="text-center pb-4 flex items-center justify-center">
           <GoogleWordmark />
         </header>
@@ -456,7 +482,7 @@ export function FavoritesBrowserMagician({
         <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
           <form
             onSubmit={handleSearchSubmit}
-            className="flex-1 h-12 rounded-full border border-[#DFE1E5] shadow-xs bg-white px-4 flex items-center gap-3 focus-within:border-[#C6CACF] transition-colors"
+            className={`flex-1 px-4 flex items-center gap-3 transition-colors ${browserTokens.searchBarClass}`}
           >
             <button
               type="submit"
@@ -496,7 +522,7 @@ export function FavoritesBrowserMagician({
                 <X className="w-4 h-4" />
               </button>
             ) : (
-              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
+              <Mic className={`w-4 h-4 ${browserTokens.micColorClass} shrink-0`} />
             )}
           </form>
 
@@ -521,7 +547,7 @@ export function FavoritesBrowserMagician({
           </button>
         </div>
 
-        {/* 4-Column Favorites Brand Grid (Exact 9 Icons from Screenshot) */}
+        {/* 4-Column Favorites Brand Grid */}
         <main className="px-3 sm:px-6 pt-7 pb-12">
           <div className="grid grid-cols-4 gap-y-7 gap-x-2 sm:gap-x-6">
             {FAVORITE_SITES.map((site) => {
@@ -535,13 +561,13 @@ export function FavoritesBrowserMagician({
                   className="flex flex-col items-center gap-2.5 py-1 rounded-2xl active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4]/40"
                 >
                   <div
-                    className={`rounded-full p-0.5 transition-shadow ${
+                    className={`p-0.5 transition-shadow ${
                       isSelected && query.length === 0
-                        ? 'ring-2 ring-[#4285F4]/35'
+                        ? browserTokens.activeIconRingClass
                         : ''
                     }`}
                   >
-                    <FavoriteSiteIcon id={site.id} />
+                    <FavoriteSiteIcon id={site.id} frameClass={browserTokens.iconFrameClass} />
                   </div>
                   <span className="text-[13px] font-normal text-[#7A7E83] leading-tight truncate max-w-[78px]">
                     {site.label}
@@ -552,6 +578,17 @@ export function FavoritesBrowserMagician({
           </div>
         </main>
       </div>
+
+      {isFullscreen && (
+        <BrowserMaskedBottomBar
+          browserTheme={effectiveBrowserTheme}
+          onHomeClick={() => {
+            setQuery('');
+            setSelectedSite('google');
+          }}
+          onMenuClick={() => setMenuOpen(true)}
+        />
+      )}
 
       {/* Hidden Magician Control Drawer (Only opens when tapping ⋮ three dots) */}
       {menuOpen && (
@@ -696,6 +733,43 @@ export function FavoritesBrowserMagician({
 
             {/* Settings Controls */}
             <div className="space-y-3 pt-2 border-t border-slate-100">
+              {/* Spectator Browser Type (Auto-matched to Spectator's Phone) */}
+              <div className="space-y-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-800">Browser Style</p>
+                  <p className="text-[11px] text-slate-500">
+                    {hubState.browserTheme === 'auto'
+                      ? 'Auto matches each phone’s own browser (Safari, Samsung, Mi, OnePlus, Chrome)'
+                      : 'Forces this browser style on both Magician & Spectator phones'}
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto (Phone)' },
+                      { id: 'safari', label: 'iPhone Safari' },
+                      { id: 'samsung', label: 'Samsung' },
+                      { id: 'xiaomi', label: 'Xiaomi' },
+                      { id: 'oneplus', label: 'OnePlus' },
+                      { id: 'android', label: 'Chrome Android' },
+                    ] as { id: BrowserTheme; label: string }[]
+                  ).map((bt) => (
+                    <button
+                      key={bt.id}
+                      type="button"
+                      onClick={() => void updateConfig({ browserTheme: bt.id })}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-medium transition-colors truncate ${
+                        hubState.browserTheme === bt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {bt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Spectator Chrome Clone Look */}
               <div className="flex items-center justify-between gap-3">
                 <div>

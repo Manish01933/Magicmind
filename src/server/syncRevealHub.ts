@@ -18,6 +18,21 @@ export type SyncRevealTargetMode =
 
 export type AmazonRegion = 'amazon.in' | 'amazon.com' | 'amazon.co.uk';
 export type SpectatorLookMode = 'favorites' | 'chrome_google';
+export type ResolvedBrowserTheme = 'safari' | 'android' | 'samsung' | 'xiaomi' | 'oneplus';
+export type BrowserTheme = 'auto' | ResolvedBrowserTheme;
+export const BROWSER_THEMES: readonly BrowserTheme[] = [
+  'auto',
+  'safari',
+  'samsung',
+  'xiaomi',
+  'oneplus',
+  'android',
+] as const;
+
+export function isValidBrowserTheme(val: unknown): val is BrowserTheme {
+  return typeof val === 'string' && (BROWSER_THEMES as readonly string[]).includes(val);
+}
+
 export type NumberForceTiming = 'on_submit' | 'keystroke_mask';
 
 export interface NumberForceConfig {
@@ -64,6 +79,7 @@ export interface SyncHubPublicState {
   mode: SyncRevealTargetMode;
   amazonRegion: AmazonRegion;
   spectatorLook: SpectatorLookMode;
+  browserTheme: BrowserTheme;
   numberForce: NumberForceConfig;
   spectatorCount: number;
   lastTrigger: SyncTriggerRecord | null;
@@ -200,6 +216,7 @@ export class SyncRevealHub {
   private mode: SyncRevealTargetMode = 'google';
   private amazonRegion: AmazonRegion = 'amazon.in';
   private spectatorLook: SpectatorLookMode = 'favorites';
+  private browserTheme: BrowserTheme = 'auto';
   private numberForce: NumberForceConfig = {
     enabled: false,
     targetNumber: '1408',
@@ -219,6 +236,7 @@ export class SyncRevealHub {
       mode: this.mode,
       amazonRegion: this.amazonRegion,
       spectatorLook: this.spectatorLook,
+      browserTheme: this.browserTheme,
       numberForce: { ...this.numberForce },
       spectatorCount: this.spectators.size,
       lastTrigger: this.lastTrigger ? { ...this.lastTrigger } : null,
@@ -244,6 +262,7 @@ export class SyncRevealHub {
       spectatorId: entry.id,
       armed: this.armed,
       spectatorLook: this.spectatorLook,
+      browserTheme: this.browserTheme,
       joinedAt: entry.joinedAt,
     });
 
@@ -265,6 +284,7 @@ export class SyncRevealHub {
     mode?: SyncRevealTargetMode;
     amazonRegion?: AmazonRegion;
     spectatorLook?: SpectatorLookMode;
+    browserTheme?: BrowserTheme;
     numberForce?: Partial<NumberForceConfig>;
   }): SyncHubPublicState {
     if (typeof params.armed === 'boolean') {
@@ -283,10 +303,22 @@ export class SyncRevealHub {
     ) {
       this.amazonRegion = params.amazonRegion;
     }
+    let lookChanged = false;
     if (params.spectatorLook === 'favorites' || params.spectatorLook === 'chrome_google') {
       this.spectatorLook = params.spectatorLook;
+      lookChanged = true;
+    }
+    if (isValidBrowserTheme(params.browserTheme)) {
+      this.browserTheme = params.browserTheme;
+      lookChanged = true;
+    }
+    if (lookChanged) {
       for (const [ws] of this.spectators.entries()) {
-        this.send(ws, { type: 'sync:look', spectatorLook: this.spectatorLook });
+        this.send(ws, {
+          type: 'sync:look',
+          spectatorLook: this.spectatorLook,
+          browserTheme: this.browserTheme,
+        });
       }
     }
     if (params.numberForce && typeof params.numberForce === 'object') {
@@ -324,10 +356,11 @@ export class SyncRevealHub {
   pollForSpectator(sinceTs: number): {
     armed: boolean;
     spectatorLook: SpectatorLookMode;
+    browserTheme: BrowserTheme;
     redirect?: SyncTriggerRecord;
   } {
     if (!this.armed) {
-      return { armed: false, spectatorLook: this.spectatorLook };
+      return { armed: false, spectatorLook: this.spectatorLook, browserTheme: this.browserTheme };
     }
     const now = Date.now();
     if (
@@ -335,9 +368,14 @@ export class SyncRevealHub {
       this.lastTrigger.triggeredAt >= sinceTs &&
       now - this.lastTrigger.triggeredAt <= 120_000
     ) {
-      return { armed: true, spectatorLook: this.spectatorLook, redirect: this.lastTrigger };
+      return {
+        armed: true,
+        spectatorLook: this.spectatorLook,
+        browserTheme: this.browserTheme,
+        redirect: this.lastTrigger,
+      };
     }
-    return { armed: true, spectatorLook: this.spectatorLook };
+    return { armed: true, spectatorLook: this.spectatorLook, browserTheme: this.browserTheme };
   }
 
   async triggerPrediction(params: {
