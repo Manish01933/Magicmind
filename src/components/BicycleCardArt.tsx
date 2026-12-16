@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef } from 'react';
 import { type CardRank, type CardSuit } from '../server/deckTeleportHub.ts';
 
 export const BICYCLE_DECK_ART_URL = '/assets/aistudio/_001-100___20__8df7c3e9.jpg';
+export const BICYCLE_RIDER_BACK_URL = '/assets/aistudio/8006b_be06a613.jpg';
 
 export function isRedSuit(suit: CardSuit): boolean {
   return suit === 'hearts' || suit === 'diamonds';
@@ -108,245 +109,30 @@ export function BicycleDeckBox({ className = '' }: { className?: string }) {
 }
 
 /**
- * Authentic Red Bicycle 808 Rider Back Card Design:
- * Crisp ivory linen white border, crimson red (#CE1624) ornate scroll filigree frame,
- * four corner angel medallions, side rosettes, and central dual-wheel cherub bicycle motif.
+ * Authentic Red Bicycle 808 Rider Back Card Design using the exact user-provided scan.
+ * Slight 1.032 scale trims the tiny outer scanner rim while preserving the full
+ * white Air-Cushion linen border and rounded die-cut corners on black stage surfaces.
  */
 export function BicycleCardBack({ className = '' }: { className?: string }) {
-  const red = '#CE1624';
-  const paper = '#F7F4EC';
-
-  const WheelHalf = ({ flip = false }: { flip?: boolean }) => (
-    <g transform={flip ? 'translate(250,350) rotate(180)' : undefined}>
-      {/* Corner Scroll Medallion Left & Right */}
-      {[false, true].map((mirror, idx) => (
-        <g
-          key={idx}
-          transform={mirror ? 'translate(250,0) scale(-1,1)' : undefined}
-        >
-          {/* Corner Filigree Leaf & Angel Wing Frame */}
-          <path
-            d="M28 30 L74 30 C64 42 52 54 40 66 L28 66 Z"
-            fill={red}
-            opacity="0.16"
-          />
-          <circle cx="48" cy="48" r="17" fill={paper} stroke={red} strokeWidth="2.2" />
-          <circle cx="48" cy="48" r="13" fill="none" stroke={red} strokeWidth="1" strokeDasharray="2 1.8" />
-          {/* Cherub Silhouette inside Corner Medallion */}
-          <circle cx="46" cy="43" r="3.4" fill={red} />
-          <path
-            d="M42 47 C38 50 38 56 44 58 C49 58 54 55 56 49 C53 48 50 49 48 47 Z"
-            fill={red}
-          />
-          <path
-            d="M48 44 C54 39 60 40 58 47 C55 48 51 47 48 44 Z"
-            fill="none"
-            stroke={red}
-            strokeWidth="1.4"
-          />
-          {/* Corner Acanthus Scrolls */}
-          <path
-            d="M66 31 C80 31 86 43 75 49 C69 52 65 47 68 43 M31 66 C31 80 43 86 49 75 C52 69 47 65 43 68"
-            fill="none"
-            stroke={red}
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <path
-            d="M84 32 C98 32 104 42 94 48 C88 51 85 45 89 42"
-            fill="none"
-            stroke={red}
-            strokeWidth="1.7"
-            strokeLinecap="round"
-          />
-          <path
-            d="M32 84 C32 98 42 104 48 94 C51 88 45 85 42 89"
-            fill="none"
-            stroke={red}
-            strokeWidth="1.7"
-            strokeLinecap="round"
-          />
-        </g>
-      ))}
-
-      {/* Top Central Spade-Crest Medallion */}
-      <path
-        d="M125 32 C142 42 154 58 144 72 C137 80 129 76 125 69 C121 76 113 80 106 72 C96 58 108 42 125 32 Z"
-        fill={red}
-      />
-      <path
-        d="M125 38 C137 46 146 58 139 68 C134 74 128 70 125 64 C122 70 116 74 111 68 C104 58 113 46 125 38 Z"
-        fill={paper}
-      />
-      <path
-        d="M125 43 C133 49 139 58 134 65 C130 69 127 66 125 62 C123 66 120 69 116 65 C111 58 117 49 125 43 Z"
-        fill={red}
-      />
-      {/* Top Scroll Band */}
-      <path
-        d="M82 60 C96 50 106 54 109 64 M168 60 C154 50 144 54 141 64"
-        fill="none"
-        stroke={red}
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-
-      {/* Side Rosette Medallions */}
-      {[false, true].map((right, i) => {
-        const cx = right ? 204 : 46;
-        return (
-          <g key={i}>
-            <circle cx={cx} cy="175" r="15" fill={paper} stroke={red} strokeWidth="2" />
-            <circle cx={cx} cy="175" r="10.5" fill={red} />
-            <circle cx={cx} cy="175" r="4" fill={paper} />
-            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
-              <line
-                key={deg}
-                x1={cx}
-                y1="175"
-                x2={cx + Math.cos((deg * Math.PI) / 180) * 10}
-                y2={175 + Math.sin((deg * Math.PI) / 180) * 10}
-                stroke={paper}
-                strokeWidth="1.2"
-              />
-            ))}
-            <path
-              d={`M${cx} 154 C${cx - 8} 138 ${cx + 8} 128 ${cx} 112`}
-              fill="none"
-              stroke={red}
-              strokeWidth="1.8"
-              strokeLinecap="round"
-            />
-          </g>
-        );
-      })}
-
-      {/* Upper Spoked Bicycle Wheel + Cherub Rider */}
-      <g>
-        <circle cx="125" cy="128" r="52" fill={red} />
-        <circle cx="125" cy="128" r="49" fill="none" stroke={paper} strokeWidth="1.4" />
-        <circle cx="125" cy="128" r="45.5" fill="none" stroke={paper} strokeWidth="1" strokeDasharray="3 2" />
-        <circle cx="125" cy="128" r="39" fill={red} stroke={paper} strokeWidth="1.4" />
-        {/* 24 Crisp White Bicycle Wheel Spokes */}
-        {Array.from({ length: 24 }).map((_, sIdx) => {
-          const ang = (sIdx * 15 * Math.PI) / 180;
-          return (
-            <line
-              key={sIdx}
-              x1={125 + Math.cos(ang) * 9}
-              y1={128 + Math.sin(ang) * 9}
-              x2={125 + Math.cos(ang) * 38}
-              y2={128 + Math.sin(ang) * 38}
-              stroke={paper}
-              strokeWidth="1.25"
-              opacity="0.92"
-            />
-          );
-        })}
-        {/* Inner Wheel Hub Ring & Cherub Rider Medallion */}
-        <circle cx="125" cy="128" r="14" fill={paper} stroke={red} strokeWidth="1.6" />
-        <circle cx="125" cy="128" r="10.5" fill={red} />
-        {/* Stylized Cherub on Bike */}
-        <circle cx="125" cy="122" r="2.8" fill={paper} />
-        <path
-          d="M119 128 C121 125 129 125 131 128 L128 134 L122 134 Z"
-          fill={paper}
-        />
-        <path
-          d="M116 123 C119 119 122 121 123 125 M134 123 C131 119 128 121 127 125"
-          fill="none"
-          stroke={paper}
-          strokeWidth="1.3"
-          strokeLinecap="round"
-        />
-      </g>
-    </g>
-  );
-
   return (
     <div
-      className={`relative w-full h-full rounded-[14px] overflow-hidden bg-[#F7F4EC] ring-1 ring-black/20 select-none ${className}`}
-      style={LINEN_TEXTURE_STYLE}
+      className={`relative w-full h-full rounded-[14px] overflow-hidden bg-[#F7F6F3] ring-1 ring-black/20 select-none ${className}`}
     >
-      <svg
-        viewBox="0 0 250 350"
-        className="w-full h-full block"
-        aria-label="Bicycle Rider Back Playing Card"
-      >
-        {/* Ivory Card Background */}
-        <rect x="0" y="0" width="250" height="350" fill={paper} />
+      <img
+        src={BICYCLE_RIDER_BACK_URL}
+        alt="Bicycle Rider Back Playing Card"
+        draggable={false}
+        loading="eager"
+        decoding="sync"
+        className="w-full h-full object-cover scale-[1.032] select-none pointer-events-none"
+      />
 
-        {/* Outer Crimson Frame */}
-        <rect
-          x="18"
-          y="20"
-          width="214"
-          height="310"
-          rx="4"
-          fill="none"
-          stroke={red}
-          strokeWidth="2.6"
-        />
-        {/* Inner Dot-Bead Frame */}
-        <rect
-          x="22.5"
-          y="24.5"
-          width="205"
-          height="301"
-          rx="2.5"
-          fill="none"
-          stroke={red}
-          strokeWidth="1.4"
-          strokeDasharray="2.2 2"
-        />
-        {/* Filigree Border Field */}
-        <rect
-          x="26"
-          y="28"
-          width="198"
-          height="294"
-          fill={red}
-          opacity="0.06"
-        />
-        <rect
-          x="26"
-          y="28"
-          width="198"
-          height="294"
-          fill="none"
-          stroke={red}
-          strokeWidth="1.6"
-        />
-
-        {/* Repeating Side Lattice Flourishes */}
-        {[88, 108, 242, 262].map((y) => (
-          <g key={y}>
-            <circle cx="34" cy={y} r="3.2" fill={red} />
-            <circle cx="216" cy={y} r="3.2" fill={red} />
-          </g>
-        ))}
-
-        {/* Top & Bottom Symmetrical Rider Back Halves */}
-        <WheelHalf />
-        <WheelHalf flip />
-
-        {/* Central Propeller / Crank Axle Medallion bridging the two wheels */}
-        <g>
-          <ellipse cx="125" cy="175" rx="34" ry="12" fill={paper} stroke={red} strokeWidth="1.8" />
-          <ellipse cx="125" cy="175" rx="28" ry="8" fill={red} />
-          <line x1="94" y1="175" x2="156" y2="175" stroke={paper} strokeWidth="2.2" />
-          <circle cx="125" cy="175" r="7.5" fill={paper} stroke={red} strokeWidth="1.8" />
-          <circle cx="125" cy="175" r="3.2" fill={red} />
-        </g>
-      </svg>
-
-      {/* Linen Air-Cushion Sheen */}
+      {/* Subtle Air-Cushion card stock sheen */}
       <div
         className="absolute inset-0 pointer-events-none rounded-[14px]"
         style={{
-          ...LINEN_TEXTURE_STYLE,
           background:
-            'linear-gradient(132deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,0.08) 100%)',
+            'linear-gradient(132deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0) 45%, rgba(0,0,0,0.06) 100%)',
         }}
       />
     </div>

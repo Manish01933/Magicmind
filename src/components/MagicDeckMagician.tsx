@@ -22,6 +22,7 @@ import {
   type DeckThrowDirection,
 } from '../server/deckTeleportHub.ts';
 import {
+  BICYCLE_RIDER_BACK_URL,
   BicycleCardBack,
   BicycleCardFace,
   GENUINE_LARGE_CARD_WIDTH,
@@ -75,9 +76,9 @@ export function MagicDeckMagician({
   const [copied, setCopied] = useState(false);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
 
-  // Blank waiting -> Single tap shows ONLY the 1 card selected in Settings
+  // Blank waiting -> Touch screen reveals ONLY the 1 card (Bicycle back first), Double-tap flips to force card
   const [stage, setStage] = useState<MagicianStage>('blank_waiting');
-  const [isFaceUp, setIsFaceUp] = useState(true);
+  const [isFaceUp, setIsFaceUp] = useState(false);
 
   // Touch / Float / Throw state for the single card
   const [dragState, setDragState] = useState<DragState>('none');
@@ -167,9 +168,11 @@ export function MagicDeckMagician({
     });
   }, [enterLockedFullscreen, exitFullscreenClean, vibrateLight]);
 
-  // Pure-black stage + Android back-swipe guard
+  // Pure-black stage + Android back-swipe guard + instant card back preload
   useEffect(() => {
     document.title = 'Bicycle Card';
+    const preload = new Image();
+    preload.src = BICYCLE_RIDER_BACK_URL;
     const prevBg = document.body.style.backgroundColor;
     document.body.style.backgroundColor = '#000000';
     const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -364,7 +367,7 @@ export function MagicDeckMagician({
         setIsLaunchingTeleport(false);
         setDragOffset({ x: 0, y: 0 });
         setStage('blank_waiting');
-        setIsFaceUp(true);
+        setIsFaceUp(false);
       }, 310);
     },
     [selectedRank, selectedSuit, vibrateLight]
@@ -544,7 +547,7 @@ export function MagicDeckMagician({
     }
   };
 
-  // Touching blank black screen reveals ONLY the 1 card chosen in Settings!
+  // Touching blank black screen reveals the card face-down (Bicycle Rider Back first!)
   const handleSurfaceClick = () => {
     clearBgHold();
     if (bgHoldFiredRef.current) {
@@ -558,7 +561,8 @@ export function MagicDeckMagician({
         enterLockedFullscreen();
       }
       vibrateLight([16]);
-      setIsFaceUp(true);
+      cardLastTapRef.current = 0;
+      setIsFaceUp(false);
       setFlyTransform(null);
       setDragOffset({ x: 0, y: 0 });
       setDragState('none');
@@ -608,7 +612,7 @@ export function MagicDeckMagician({
     }, 280);
   };
 
-  // Single Tap -> immediate 3D flip (Front <-> Back); Double Tap -> hides back to blank black
+  // Double Tap -> flips between Bicycle Rider Back and the Force Card
   const handleLargeCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
     clearBgHold();
@@ -622,17 +626,14 @@ export function MagicDeckMagician({
     }
 
     const now = Date.now();
-    if (now - cardLastTapRef.current > 0 && now - cardLastTapRef.current <= 260) {
+    if (cardLastTapRef.current > 0 && now - cardLastTapRef.current <= 340) {
       cardLastTapRef.current = 0;
-      setStage('blank_waiting');
-      setIsFaceUp(true);
-      vibrateLight([16]);
+      setIsFaceUp((prev) => !prev);
+      vibrateLight([18, 20, 26]);
       return;
     }
 
     cardLastTapRef.current = now;
-    setIsFaceUp((prev) => !prev);
-    vibrateLight([12]);
   };
 
   const triggerRemoteShatter = useCallback(() => {
@@ -650,7 +651,7 @@ export function MagicDeckMagician({
     setDragOffset({ x: 0, y: 0 });
     setFlyTransform(null);
     setIsLaunchingTeleport(false);
-    setIsFaceUp(true);
+    setIsFaceUp(false);
     setStage('blank_waiting');
     if (wsRef.current && wsRef.current.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'deck:reset' }));
@@ -728,7 +729,7 @@ export function MagicDeckMagician({
                 type="button"
                 onClick={() => {
                   setStage('blank_waiting');
-                  setIsFaceUp(true);
+                  setIsFaceUp(false);
                 }}
                 className="min-h-[44px] px-3.5 rounded-full bg-white/12 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md"
               >
@@ -1000,8 +1001,8 @@ export function MagicDeckMagician({
               )}
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Starts blank black · Touch screen to reveal ONLY your selected card · Single-tap
-                flips Front/Back · Double-tap hides card · Throw in any direction to teleport to{' '}
+                Starts blank black · Touch screen to show Bicycle card back · Double-tap card to
+                flip &amp; reveal your force card · Drag or flick in any direction to teleport to{' '}
                 <span className="font-mono-tabular text-slate-700">/d</span>.
               </p>
             </div>

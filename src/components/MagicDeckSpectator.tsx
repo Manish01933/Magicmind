@@ -8,6 +8,7 @@ import type {
   DeckVibrationMode,
 } from '../server/deckTeleportHub.ts';
 import {
+  BICYCLE_RIDER_BACK_URL,
   BicycleCardBack,
   BicycleCardFace,
   GENUINE_LARGE_CARD_WIDTH,
@@ -86,8 +87,10 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
     }
   }, [simulated]);
 
-  // Pitch-black locked screen theme & neutral title
+  // Pitch-black locked screen theme, neutral title & instant card back preload
   useEffect(() => {
+    const preload = new Image();
+    preload.src = BICYCLE_RIDER_BACK_URL;
     if (simulated || typeof document === 'undefined') return;
     const prevTitle = document.title;
     const prevBg = document.body.style.backgroundColor;
