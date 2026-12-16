@@ -264,13 +264,14 @@ export function DeckForceSettings({ config, onUpdate }: DeckForceSettingsProps) 
             </button>
           </div>
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            <span className="font-semibold text-slate-700">Step 1:</span> Tap outer edge like a
-            clock (<span className="font-mono-tabular">1=A, 2–10, 11=J, 12=Q, 12×2=K</span>).{' '}
-            <span className="font-semibold text-slate-700">Step 2:</span> Tap center quadrant:{' '}
+            <span className="font-semibold text-slate-700">Card-Slide Clock:</span> Lift Card #1 →
+            slide into Suit corner (
             <span className="text-[#C8102E] font-semibold">Top-Left ♦</span>,{' '}
             <span className="text-[#C8102E] font-semibold">Top-Right ♥</span>,{' '}
             <span className="text-slate-900 font-semibold">Bottom-Left ♣</span>,{' '}
-            <span className="text-slate-900 font-semibold">Bottom-Right ♠</span>.
+            <span className="text-slate-900 font-semibold">Bottom-Right ♠</span>) → glide to Clock{' '}
+            <span className="font-mono-tabular">1=A, 2–10, 11=J, 12=Q (hold 12=K)</span> &amp;
+            release. Deal down to any # &amp; tap to flip!
           </p>
         </div>
       </div>

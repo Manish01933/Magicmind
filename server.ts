@@ -257,6 +257,7 @@ self.addEventListener('activate', (event) => {
   app.post('/api/deck/teleport', rateLimit(120, 60_000), (req, res) => {
     const body = req.body || {};
     const result = deckHub.triggerTeleport({
+      eventId: typeof body.eventId === 'string' ? body.eventId : undefined,
       rank: typeof body.rank === 'string' ? (body.rank as CardRank) : undefined,
       suit: typeof body.suit === 'string' ? (body.suit as CardSuit) : undefined,
       throwDirection:
@@ -979,6 +980,7 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'deck:teleport') {
         deckHub.triggerTeleport({
+          eventId: typeof msg.eventId === 'string' ? msg.eventId : undefined,
           rank: typeof msg.rank === 'string' ? (msg.rank as CardRank) : undefined,
           suit: typeof msg.suit === 'string' ? (msg.suit as CardSuit) : undefined,
           throwDirection:

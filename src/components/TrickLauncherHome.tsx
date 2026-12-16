@@ -422,7 +422,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 <h2 className="text-lg font-semibold text-slate-900">Bicycle Card Teleport</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   Hidden 1–12 clock + 4-suit center sets any card live. Swipe down to deal 1–52
-                  cards safely; hold &amp; throw up/side to teleport to /d.
+                  cards safely; throw Left or Right to teleport to /d.
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
                   Forced Card ·{' '}

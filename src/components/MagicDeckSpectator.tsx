@@ -55,7 +55,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
   const [afterVanish, setAfterVanish] = useState<DeckAfterVanish>('black_locked');
   const [flashActive, setFlashActive] = useState(false);
 
-  const joinedAtRef = useRef<number>(Date.now());
+  const joinedAtRef = useRef<number>(0);
   const handledEventIdRef = useRef<string | null>(null);
   const handledShatterTsRef = useRef<number | null>(null);
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -338,6 +338,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         });
         if (!res.ok) return;
         const data = (await res.json()) as {
+          serverNow?: number;
           shatterDelaySec?: number;
           brightLightFlash?: boolean;
           spectatorVibration?: DeckVibrationMode;
@@ -345,6 +346,9 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
           teleport?: DeckTeleportPayload;
           shatterRequestedAt?: number | null;
         };
+        if (joinedAtRef.current === 0 && typeof data.serverNow === 'number') {
+          joinedAtRef.current = data.serverNow;
+        }
         if (typeof data.shatterDelaySec === 'number') setShatterDelaySec(data.shatterDelaySec);
         if (typeof data.brightLightFlash === 'boolean') setBrightLightFlash(data.brightLightFlash);
         if (

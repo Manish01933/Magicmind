@@ -218,10 +218,24 @@ export class DeckTeleportHub {
   }
 
   triggerTeleport(params: {
+    eventId?: string;
     rank?: CardRank;
     suit?: CardSuit;
     throwDirection?: DeckThrowDirection;
   }): { teleport: DeckTeleportPayload; deliveredCount: number; state: DeckHubPublicState } {
+    const cleanEventId =
+      typeof params.eventId === 'string' && params.eventId.trim()
+        ? params.eventId.trim().slice(0, 64)
+        : `dt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+    if (this.lastTeleport && this.lastTeleport.eventId === cleanEventId) {
+      return {
+        teleport: this.lastTeleport,
+        deliveredCount: this.spectators.size,
+        state: this.getPublicState(),
+      };
+    }
+
     const rank: CardRank = isCardRank(params.rank) ? params.rank : this.config.forceRank;
     const suit: CardSuit = isCardSuit(params.suit) ? params.suit : this.config.forceSuit;
     const dir: DeckThrowDirection =
@@ -230,10 +244,10 @@ export class DeckTeleportHub {
       params.throwDirection === 'up' ||
       params.throwDirection === 'down'
         ? params.throwDirection
-        : 'up';
+        : 'right';
 
     const payload: DeckTeleportPayload = {
-      eventId: `dt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      eventId: cleanEventId,
       rank,
       suit,
       throwDirection: dir,
@@ -302,6 +316,7 @@ export class DeckTeleportHub {
   }
 
   pollForSpectator(sinceTs: number): {
+    serverNow: number;
     shatterDelaySec: number;
     brightLightFlash: boolean;
     spectatorVibration: DeckVibrationMode;
@@ -311,6 +326,7 @@ export class DeckTeleportHub {
   } {
     const now = Date.now();
     const base = {
+      serverNow: now,
       shatterDelaySec: this.config.shatterDelaySec,
       brightLightFlash: this.config.brightLightFlash,
       spectatorVibration: this.config.spectatorVibration,
@@ -318,6 +334,7 @@ export class DeckTeleportHub {
     };
 
     if (
+      sinceTs > 0 &&
       this.lastTeleport &&
       this.lastTeleport.triggeredAt >= sinceTs &&
       now - this.lastTeleport.triggeredAt <= 180_000
