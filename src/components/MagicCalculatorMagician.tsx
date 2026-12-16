@@ -138,9 +138,10 @@ export function MagicCalculatorMagician({
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const blankLastTapRef = useRef<number>(0);
   const blankHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blankHoldStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const unlockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlockStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pctTapCountRef = useRef<number>(0);
-  const pctTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const controlsUnlockedRef = useRef<boolean>(false);
   controlsUnlockedRef.current = controlsUnlocked;
   const wsRef = useRef<WebSocket | null>(null);
@@ -366,39 +367,9 @@ export function MagicCalculatorMagician({
     }
 
     // Secret Unlock: tapping % 3 times in a row toggles Back + Settings nav bar & fullscreen lock
-    if (k === 'PCT') {
-      pctTapCountRef.current += 1;
-      if (pctTapTimerRef.current) clearTimeout(pctTapTimerRef.current);
-      pctTapTimerRef.current = setTimeout(() => {
-        pctTapCountRef.current = 0;
-      }, 2400);
-
-      if (pctTapCountRef.current >= 3) {
-        pctTapCountRef.current = 0;
-        if (pctTapTimerRef.current) clearTimeout(pctTapTimerRef.current);
-        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-          navigator.vibrate([18, 25, 18]);
-        }
-        if (controlsUnlocked) {
-          setControlsUnlocked(false);
-          setMenuOpen(false);
-          enterLockedFullscreen();
-        } else {
-          setControlsUnlocked(true);
-          exitFullscreenClean();
-        }
-        return;
-      }
-    } else {
-      pctTapCountRef.current = 0;
-      if (pctTapTimerRef.current) {
-        clearTimeout(pctTapTimerRef.current);
-        pctTapTimerRef.current = null;
-      }
-      // Keep locked mode edge-to-edge fullscreen if browser wasn't already fullscreen
-      if (!controlsUnlocked && !document.fullscreenElement) {
-        enterLockedFullscreen();
-      }
+    // Keep locked mode edge-to-edge fullscreen if browser wasn't already fullscreen
+    if (!controlsUnlocked && !document.fullscreenElement) {
+      enterLockedFullscreen();
     }
 
     if (k === 'AC') {
@@ -611,9 +582,32 @@ export function MagicCalculatorMagician({
     [fireTeleportThrow]
   );
 
+  const clearUnlockHold = useCallback(() => {
+    unlockStartRef.current = null;
+    if (unlockHoldTimerRef.current) {
+      clearTimeout(unlockHoldTimerRef.current);
+      unlockHoldTimerRef.current = null;
+    }
+  }, []);
+
+  const clearBlankHold = useCallback(() => {
+    blankHoldStartRef.current = null;
+    if (blankHoldTimerRef.current) {
+      clearTimeout(blankHoldTimerRef.current);
+      blankHoldTimerRef.current = null;
+    }
+  }, []);
+
   // Window-level pointer tracking so finger never loses control even when calculator shrinks or hits screen edges
   useEffect(() => {
     const onWinPointerMove = (ev: PointerEvent) => {
+      const unlockStart = unlockStartRef.current;
+      if (unlockStart && ev.pointerId === unlockStart.pointerId) {
+        if (Math.hypot(ev.clientX - unlockStart.x, ev.clientY - unlockStart.y) > 16) {
+          clearUnlockHold();
+        }
+      }
+
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
 
@@ -642,12 +636,18 @@ export function MagicCalculatorMagician({
     };
 
     const onWinPointerUp = (ev: PointerEvent) => {
+      if (unlockStartRef.current?.pointerId === ev.pointerId) {
+        clearUnlockHold();
+      }
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
       finishDragGesture(ev.clientX, ev.clientY);
     };
 
     const onWinPointerCancel = (ev: PointerEvent) => {
+      if (unlockStartRef.current?.pointerId === ev.pointerId) {
+        clearUnlockHold();
+      }
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
       finishDragGesture(start.lastX, start.lastY);
@@ -661,20 +661,55 @@ export function MagicCalculatorMagician({
       window.removeEventListener('pointerup', onWinPointerUp);
       window.removeEventListener('pointercancel', onWinPointerCancel);
     };
-  }, [finishDragGesture]);
+  }, [clearUnlockHold, finishDragGesture]);
 
-  // Pointer down for Long-Press (300ms) -> Float under finger -> Throw in Spectator's direction!
+  // Pointer down: 5s stationary hold unlocks Bar & Nav; top bezel never floats; keypad 300ms hold floats to throw
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen || isVanishedLocal) return;
     if (!e.isPrimary) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-calc-unlocked-bar="true"]')) return;
 
+    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
+      enterLockedFullscreen();
+    }
+
     if (suppressResetTimerRef.current) {
       clearTimeout(suppressResetTimerRef.current);
       suppressResetTimerRef.current = null;
     }
     suppressClickRef.current = false;
+
+    // Strict 5-second continuous stationary long press to unlock bar & nav bar
+    clearUnlockHold();
+    if (!controlsUnlockedRef.current) {
+      unlockStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      unlockHoldTimerRef.current = setTimeout(() => {
+        clearUnlockHold();
+        if (holdTimerRef.current) {
+          clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        isFloatingRef.current = false;
+        dragOffsetRef.current = { x: 0, y: 0 };
+        setIsFloating(false);
+        setDragOffset({ x: 0, y: 0 });
+        dragStartRef.current = null;
+        suppressClickRef.current = true;
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([22, 35, 22]);
+        }
+        setControlsUnlocked(true);
+        exitFullscreenClean();
+      }, 5000);
+    }
+
+    // Top bezel/header zone (above display digits) stays calm for 5s unlock instead of floating
+    const inTopHeaderZone = e.clientY < window.innerHeight * 0.22;
+    if (inTopHeaderZone) {
+      dragStartRef.current = null;
+      return;
+    }
 
     const now = performance.now();
     dragStartRef.current = {
@@ -740,23 +775,37 @@ export function MagicCalculatorMagician({
     }
   };
 
-  // Blank Black Screen after Magician throws the Calculator away!
+  // Blank Black Screen after Magician throws the Calculator away! (5s hold unlocks bar & nav)
   if (isVanishedLocal && !menuOpen) {
     return (
       <div
         className="w-full min-h-[100dvh] h-[100dvh] bg-black select-none touch-none"
-        onPointerDown={() => {
-          if (blankHoldTimerRef.current) clearTimeout(blankHoldTimerRef.current);
+        onPointerDown={(e) => {
+          if (!controlsUnlockedRef.current && !document.fullscreenElement) {
+            enterLockedFullscreen();
+          }
+          clearBlankHold();
+          blankHoldStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
           blankHoldTimerRef.current = setTimeout(() => {
-            setMenuOpen(true);
-          }, 750);
+            clearBlankHold();
+            if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+              navigator.vibrate([22, 35, 22]);
+            }
+            setControlsUnlocked(true);
+            setIsVanishedLocal(false);
+            exitFullscreenClean();
+          }, 5000);
         }}
-        onPointerUp={() => {
-          if (blankHoldTimerRef.current) {
-            clearTimeout(blankHoldTimerRef.current);
-            blankHoldTimerRef.current = null;
+        onPointerMove={(e) => {
+          const start = blankHoldStartRef.current;
+          if (start && e.pointerId === start.pointerId) {
+            if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 16) {
+              clearBlankHold();
+            }
           }
         }}
+        onPointerUp={clearBlankHold}
+        onPointerCancel={clearBlankHold}
         onClick={() => {
           const now = Date.now();
           if (now - blankLastTapRef.current > 0 && now - blankLastTapRef.current <= 380) {
@@ -821,7 +870,7 @@ export function MagicCalculatorMagician({
         />
       </div>
 
-      {/* Hidden Magician Calculator Settings Drawer (opens via 3x % -> ⋮) */}
+      {/* Hidden Magician Calculator Settings Drawer (opens via 5s hold -> ⋮) */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
@@ -877,7 +926,7 @@ export function MagicCalculatorMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    exitFullscreenClean();
+                    enterLockedFullscreen();
                     onSwitchToWeb();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"

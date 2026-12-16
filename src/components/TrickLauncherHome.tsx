@@ -222,6 +222,11 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     }
   };
 
+  const launchWebFullscreen = () => {
+    requestEdgeFullscreen();
+    onSelectTrick('web');
+  };
+
   const launchCalculatorFullscreen = () => {
     requestEdgeFullscreen();
     void flushPendingCalcConfig().finally(() => {
@@ -276,11 +281,11 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => onSelectTrick('web')}
+            onClick={launchWebFullscreen}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                onSelectTrick('web');
+                launchWebFullscreen();
               }
             }}
             className="group bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left hover:border-slate-300 transition-all active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
@@ -298,8 +303,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">Web Prediction</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Google Chrome search clone with 9 sites, Number Force, and instant face-down
-                  spectator redirect.
+                  Opens fullscreen with bars &amp; nav locked. Hold any blank space for 5s to unlock
+                  Back &amp; Settings.
                 </p>
               </div>
             </div>
@@ -348,9 +353,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">Calculator Teleport</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Opens fullscreen with zero bars. Tap{' '}
-                  <span className="font-mono-tabular font-semibold text-slate-800">%</span> 3 times
-                  inside calculator to unlock Back &amp; Settings.
+                  Opens fullscreen with zero bars &amp; nav locked. Hold still for 5s to unlock
+                  Back &amp; Settings.
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
                   {PRESET_LABEL[calcConfig.activePreset]} ·{' '}
@@ -421,8 +425,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">Card Teleport</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Opens completely blank black. Touch the screen to show only the 1 card set in
-                  Settings, then throw it to teleport to /d.
+                  Opens blank black with bars &amp; nav locked. Touch screen for card back, double-tap
+                  to flip, hold 5s on black to unlock Back &amp; Settings.
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
                   Selected Card ·{' '}

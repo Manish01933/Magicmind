@@ -296,6 +296,11 @@ export function CalculatorFace({
     onKeyPress?.(k);
   };
 
+  const isDarkTheme = resolvedTheme === 'ios';
+  const unlockedBtnClass = isDarkTheme
+    ? 'bg-white/10 active:bg-white/20 text-white'
+    : 'bg-black/8 active:bg-black/15 text-slate-900';
+
   const unlockedTopBar = showUnlockedBar ? (
     <div
       data-calc-unlocked-bar="true"
@@ -309,7 +314,7 @@ export function CalculatorFace({
           onBackClick?.();
         }}
         aria-label="Back to routines"
-        className="min-h-[44px] px-3 rounded-full bg-white/10 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5"
+        className={`min-h-[44px] px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 ${unlockedBtnClass}`}
       >
         <ArrowLeft className="w-4 h-4" />
         <span>Back</span>
@@ -323,7 +328,7 @@ export function CalculatorFace({
             onLockClick?.();
           }}
           aria-label="Lock fullscreen"
-          className="min-h-[44px] px-3 rounded-full bg-white/10 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5"
+          className={`min-h-[44px] px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 ${unlockedBtnClass}`}
         >
           <Lock className="w-3.5 h-3.5" />
           <span>Hide Bar</span>
@@ -336,7 +341,7 @@ export function CalculatorFace({
             onMenuClick?.();
           }}
           aria-label="Calculator menu"
-          className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 active:bg-white/20 flex items-center justify-center text-white relative"
+          className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center relative ${unlockedBtnClass}`}
         >
           <MoreVertical className="w-5 h-5" />
           {connectedDot && (

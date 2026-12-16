@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   Hash,
+  Lock,
   Mic,
   MoreVertical,
   Power,
@@ -32,13 +33,10 @@ import {
   type FavoriteSiteConfig,
 } from './FavoriteSiteIcons.tsx';
 import {
-  BrowserMaskedBottomBar,
-  ChromeMaskedTopBar,
   GoogleWordmark,
   detectDeviceBrowserThemeAsync,
   detectDeviceBrowserThemeSync,
   getBrowserVisualTokens,
-  useDoubleTapFullscreen,
 } from './ChromeSharedUI.tsx';
 import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
 
@@ -121,7 +119,37 @@ export function FavoritesBrowserMagician({
   const wsRef = useRef<WebSocket | null>(null);
   const targetSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const { isFullscreen, handleContainerClick, exitFullscreen } = useDoubleTapFullscreen(false);
+  // Strict Bar + Nav Lock state (starts locked; unlocks ONLY after 5-second continuous hold)
+  const [controlsUnlocked, setControlsUnlocked] = useState(false);
+  const controlsUnlockedRef = useRef(false);
+  controlsUnlockedRef.current = controlsUnlocked;
+  const unlockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlockStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+
+  const enterLockedFullscreen = useCallback(() => {
+    if (typeof document === 'undefined' || document.fullscreenElement) return;
+    const el = document.documentElement;
+    if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
+        el.requestFullscreen().catch(() => {});
+      });
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const clearUnlockHold = useCallback(() => {
+    unlockStartRef.current = null;
+    if (unlockHoldTimerRef.current) {
+      clearTimeout(unlockHoldTimerRef.current);
+      unlockHoldTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -143,7 +171,44 @@ export function FavoritesBrowserMagician({
 
   useEffect(() => {
     document.title = 'Google';
-  }, []);
+
+    // Trap Android back button / edge back-swipe while bar & nav are locked
+    window.history.pushState({ webLocked: true }, '', window.location.pathname);
+    const onPopState = () => {
+      if (!controlsUnlockedRef.current) {
+        window.history.pushState({ webLocked: true }, '', window.location.pathname);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      clearUnlockHold();
+    };
+  }, [clearUnlockHold]);
+
+  useEffect(() => {
+    const onWinPointerMove = (ev: PointerEvent) => {
+      const start = unlockStartRef.current;
+      if (start && ev.pointerId === start.pointerId) {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 16) {
+          clearUnlockHold();
+        }
+      }
+    };
+    const onWinPointerEnd = (ev: PointerEvent) => {
+      if (unlockStartRef.current?.pointerId === ev.pointerId) {
+        clearUnlockHold();
+      }
+    };
+    window.addEventListener('pointermove', onWinPointerMove);
+    window.addEventListener('pointerup', onWinPointerEnd);
+    window.addEventListener('pointercancel', onWinPointerEnd);
+    return () => {
+      window.removeEventListener('pointermove', onWinPointerMove);
+      window.removeEventListener('pointerup', onWinPointerEnd);
+      window.removeEventListener('pointercancel', onWinPointerEnd);
+    };
+  }, [clearUnlockHold]);
 
   // Resolve public domain (e.g. https://www.19cart.shop) and AI status
   useEffect(() => {
@@ -454,22 +519,86 @@ export function FavoritesBrowserMagician({
     hubState.browserTheme === 'auto' ? localBrowserTheme : hubState.browserTheme;
   const browserTokens = getBrowserVisualTokens(effectiveBrowserTheme);
 
+  const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (menuOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-web-unlocked-bar="true"]')) return;
+
+    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
+      enterLockedFullscreen();
+    }
+
+    if (
+      !controlsUnlockedRef.current &&
+      e.isPrimary &&
+      !target?.closest('input, textarea, select, button, a, form')
+    ) {
+      clearUnlockHold();
+      unlockStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      unlockHoldTimerRef.current = setTimeout(() => {
+        clearUnlockHold();
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([22, 35, 22]);
+        }
+        setControlsUnlocked(true);
+        exitFullscreen();
+      }, 5000);
+    }
+  };
+
   return (
     <div
-      onClick={handleContainerClick}
-      className={`min-h-screen bg-white text-[#202124] flex flex-col ${browserTokens.rootFontClass}`}
+      onPointerDown={handleSurfacePointerDown}
+      onContextMenu={(e) => e.preventDefault()}
+      className={`min-h-[100dvh] bg-white text-[#202124] flex flex-col select-none ${browserTokens.rootFontClass}`}
     >
-      {/* Shown ONLY when Android Chrome / phone fullscreen hides URL bar via double-tap */}
-      {isFullscreen && (
-        <ChromeMaskedTopBar
-          browserTheme={effectiveBrowserTheme}
-          onHomeClick={() => {
-            setQuery('');
-            setSelectedSite('google');
-          }}
-          onAddressBarClick={() => inputRef.current?.focus()}
-          onMenuClick={() => setMenuOpen(true)}
-        />
+      {/* Unlocked Discreet Navigation Bar (ONLY visible after 5-second continuous hold) */}
+      {controlsUnlocked && (
+        <div
+          data-web-unlocked-bar="true"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              exitFullscreen();
+              onBackToLauncher?.();
+            }}
+            className="min-h-[40px] px-3 rounded-full bg-slate-100 active:bg-slate-200 text-slate-800 text-xs font-medium inline-flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setControlsUnlocked(false);
+                setMenuOpen(false);
+                enterLockedFullscreen();
+              }}
+              className="min-h-[40px] px-3 rounded-full bg-slate-900 text-white text-xs font-medium inline-flex items-center gap-1.5"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Hide Bar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Remote settings"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-slate-100 active:bg-slate-200 flex items-center justify-center text-slate-700 relative"
+            >
+              <MoreVertical className="w-4 h-4" />
+              {(hubState.spectatorCount > 0 || justPushed) && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500 absolute bottom-2 right-2" />
+              )}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Authentic Mobile Browser "Google" Top Area */}
@@ -478,7 +607,7 @@ export function FavoritesBrowserMagician({
           <GoogleWordmark />
         </header>
 
-        {/* Search Pill + 3-Dots Menu */}
+        {/* Search Pill + Locked 3-Dots Icon */}
         <div className="px-4 pb-4 border-b border-[#EBEBEB] flex items-center gap-1.5">
           <form
             onSubmit={handleSearchSubmit}
@@ -506,7 +635,7 @@ export function FavoritesBrowserMagician({
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="flex-1 bg-transparent text-[16px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
+              className="flex-1 bg-transparent text-[16px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0 select-text"
             />
 
             {query.length > 0 ? (
@@ -526,18 +655,19 @@ export function FavoritesBrowserMagician({
             )}
           </form>
 
-          {/* Discreet 3-Vertical-Dots Browser Menu — Opens Magician Remote Link & Settings */}
+          {/* Discreet 3-Vertical-Dots Browser Menu — Strictly Locked until 5s Hold unlocks controls */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              if (!controlsUnlocked) return;
               setMenuOpen(true);
             }}
             aria-label="Browser menu"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5F6368] hover:text-[#202124] rounded-full active:bg-slate-100 relative shrink-0"
           >
             <MoreVertical className="w-5 h-5" />
-            {(hubState.spectatorCount > 0 || justPushed) && (
+            {controlsUnlocked && (hubState.spectatorCount > 0 || justPushed) && (
               <span
                 className={`w-1.5 h-1.5 rounded-full absolute bottom-2 right-2.5 ${
                   justPushed ? 'bg-emerald-500' : 'bg-emerald-500/80'
@@ -579,18 +709,7 @@ export function FavoritesBrowserMagician({
         </main>
       </div>
 
-      {isFullscreen && (
-        <BrowserMaskedBottomBar
-          browserTheme={effectiveBrowserTheme}
-          onHomeClick={() => {
-            setQuery('');
-            setSelectedSite('google');
-          }}
-          onMenuClick={() => setMenuOpen(true)}
-        />
-      )}
-
-      {/* Hidden Magician Control Drawer (Only opens when tapping ⋮ three dots) */}
+      {/* Hidden Magician Control Drawer (Only opens after 5s hold unlocks bar) */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-end sm:items-center justify-center"
@@ -621,36 +740,47 @@ export function FavoritesBrowserMagician({
               </button>
             </div>
 
-            {/* Trick Switcher */}
-            {(onBackToLauncher || onSwitchToCalc) && (
-              <div className="grid grid-cols-2 gap-2">
-                {onBackToLauncher && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onBackToLauncher();
-                    }}
-                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>All Tricks</span>
-                  </button>
-                )}
-                {onSwitchToCalc && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onSwitchToCalc();
-                    }}
-                    className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <span>Calculator Teleport</span>
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Trick Switcher + Re-lock */}
+            <div className="grid grid-cols-3 gap-2">
+              {onBackToLauncher && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    exitFullscreen();
+                    onBackToLauncher();
+                  }}
+                  className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>All Tricks</span>
+                </button>
+              )}
+              {onSwitchToCalc && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    enterLockedFullscreen();
+                    onSwitchToCalc();
+                  }}
+                  className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
+                >
+                  <span>Calculator</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setControlsUnlocked(false);
+                  enterLockedFullscreen();
+                }}
+                className="min-h-[44px] px-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
+              >
+                Lock Fullscreen
+              </button>
+            </div>
 
             {/* Spectator Remote Clone Link */}
             <div className="space-y-2.5">

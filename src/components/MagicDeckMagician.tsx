@@ -89,6 +89,7 @@ export function MagicDeckMagician({
   // Gesture refs
   const cardLastTapRef = useRef<number>(0);
   const bgHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bgHoldStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const bgHoldFiredRef = useRef<boolean>(false);
   const cardHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressTapRef = useRef<boolean>(false);
@@ -97,8 +98,6 @@ export function MagicDeckMagician({
   const dragOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const cardElRef = useRef<HTMLDivElement | null>(null);
-  const activePointersRef = useRef<Set<number>>(new Set());
-  const twoFingerCooldownRef = useRef<number>(0);
   const dragStartRef = useRef<{
     pointerId: number;
     x: number;
@@ -486,64 +485,74 @@ export function MagicDeckMagician({
     };
 
     const onWinPointerUp = (ev: PointerEvent) => {
-      activePointersRef.current.delete(ev.pointerId);
+      if (bgHoldStartRef.current?.pointerId === ev.pointerId) {
+        clearBgHold();
+      }
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
       finishCardDrag(ev.clientX, ev.clientY);
     };
 
     const onWinPointerCancel = (ev: PointerEvent) => {
-      activePointersRef.current.delete(ev.pointerId);
+      if (bgHoldStartRef.current?.pointerId === ev.pointerId) {
+        clearBgHold();
+      }
       const start = dragStartRef.current;
       if (!start || ev.pointerId !== start.pointerId) return;
       finishCardDrag(start.lastX, start.lastY);
     };
 
+    const onWinPointerMoveBg = (ev: PointerEvent) => {
+      const bg = bgHoldStartRef.current;
+      if (bg && ev.pointerId === bg.pointerId) {
+        if (Math.hypot(ev.clientX - bg.x, ev.clientY - bg.y) > 18) {
+          clearBgHold();
+        }
+      }
+    };
+
     window.addEventListener('pointermove', onWinPointerMove, { passive: false });
+    window.addEventListener('pointermove', onWinPointerMoveBg);
     window.addEventListener('pointerup', onWinPointerUp);
     window.addEventListener('pointercancel', onWinPointerCancel);
     return () => {
       window.removeEventListener('pointermove', onWinPointerMove);
+      window.removeEventListener('pointermove', onWinPointerMoveBg);
       window.removeEventListener('pointerup', onWinPointerUp);
       window.removeEventListener('pointercancel', onWinPointerCancel);
     };
   }, [finishCardDrag]);
 
   const clearBgHold = () => {
+    bgHoldStartRef.current = null;
     if (bgHoldTimerRef.current) {
       clearTimeout(bgHoldTimerRef.current);
       bgHoldTimerRef.current = null;
     }
   };
 
-  // Surface PointerDown: 2-finger tap anywhere OR 1-second hold on background unlocks Back & Settings
+  // Surface PointerDown: bar & nav stay strictly locked until 5-second (5000ms) continuous hold
   const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-deck-unlocked-bar="true"]')) return;
 
-    activePointersRef.current.add(e.pointerId);
-    if (activePointersRef.current.size === 2) {
-      const now = Date.now();
-      if (now - twoFingerCooldownRef.current > 500) {
-        twoFingerCooldownRef.current = now;
-        bgHoldFiredRef.current = true;
-        clearBgHold();
-        if (cardHoldTimerRef.current) clearTimeout(cardHoldTimerRef.current);
-        dragStartRef.current = null;
-        toggleUnlockedBar();
-      }
-      return;
+    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
+      enterLockedFullscreen();
     }
 
-    // Long-press 950ms on blank background unlocks Back & Settings without showing card
+    // Strict 5-second stationary long-press on background unlocks Back, Bar & Settings
     if (e.isPrimary && !target?.closest('[data-card-interactive="true"]')) {
       bgHoldFiredRef.current = false;
       clearBgHold();
+      bgHoldStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
       bgHoldTimerRef.current = setTimeout(() => {
+        bgHoldStartRef.current = null;
         bgHoldFiredRef.current = true;
-        toggleUnlockedBar();
-      }, 950);
+        if (!controlsUnlockedRef.current) {
+          toggleUnlockedBar();
+        }
+      }, 5000);
     }
   };
 
@@ -703,7 +712,7 @@ export function MagicDeckMagician({
         />
       )}
 
-      {/* Unlocked Discreet Navigation Bar (ONLY visible after 2-finger tap OR 1s background hold) */}
+      {/* Unlocked Discreet Navigation Bar (ONLY visible after 5-second continuous hold) */}
       {controlsUnlocked && !isMagicFloating && (
         <div
           data-deck-unlocked-bar="true"
@@ -831,7 +840,7 @@ export function MagicDeckMagician({
         </div>
       )}
 
-      {/* Hidden Magician Card Settings Drawer (opens via 2-finger tap OR 1s hold -> ⋮) */}
+      {/* Hidden Magician Card Settings Drawer (opens via 5s hold -> ⋮) */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
@@ -893,7 +902,7 @@ export function MagicDeckMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    exitFullscreenClean();
+                    enterLockedFullscreen();
                     onSwitchToCalc();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
@@ -906,7 +915,7 @@ export function MagicDeckMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    exitFullscreenClean();
+                    enterLockedFullscreen();
                     onSwitchToWeb();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
