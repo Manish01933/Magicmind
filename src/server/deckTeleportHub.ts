@@ -57,14 +57,25 @@ export function cardDisplayLabel(rank: CardRank, suit: CardSuit): string {
   return `${rank}${cardSuitSymbol(suit)}`;
 }
 
+export interface CardSlot {
+  rank: CardRank;
+  suit: CardSuit;
+}
+
+export const DEFAULT_FOUR_CARDS: CardSlot[] = [
+  { rank: 'A', suit: 'spades' },
+  { rank: 'Q', suit: 'hearts' },
+  { rank: '7', suit: 'diamonds' },
+  { rank: 'K', suit: 'clubs' },
+];
+
 export interface DeckConfig {
   forceRank: CardRank;
   forceSuit: CardSuit;
-  /** 'acaan' = deal downward to ANY number 1-52 then flip reveals forced card; 'fixed_position' = at exact #N */
+  fourCards: CardSlot[];
+  /** Kept for backward compatibility; single-card mode uses 4-card selector -> 1 large card */
   forceMode: DeckForceMode;
-  /** Which card position (1-10) in fixed_position mode holds the forced card */
   forcePosition: number;
-  /** Practice-only visual overlay showing the hidden 1-12 clock + 4 center suit zones */
   showClockPracticeGuide: boolean;
   shatterDelaySec: number;
   brightLightFlash: boolean;
@@ -110,6 +121,7 @@ export class DeckTeleportHub {
   private config: DeckConfig = {
     forceRank: 'A',
     forceSuit: 'spades',
+    fourCards: DEFAULT_FOUR_CARDS.map((c) => ({ ...c })),
     forceMode: 'acaan',
     forcePosition: 3,
     showClockPracticeGuide: false,
@@ -127,7 +139,10 @@ export class DeckTeleportHub {
 
   getPublicState(): DeckHubPublicState {
     return {
-      config: { ...this.config },
+      config: {
+        ...this.config,
+        fourCards: this.config.fourCards.map((c) => ({ ...c })),
+      },
       spectatorCount: this.spectators.size,
       phase: this.phase,
       lastTeleport: this.lastTeleport ? { ...this.lastTeleport } : null,
@@ -176,6 +191,21 @@ export class DeckTeleportHub {
     }
     if (isCardSuit(patch.forceSuit)) {
       this.config.forceSuit = patch.forceSuit;
+    }
+    if (Array.isArray(patch.fourCards) && patch.fourCards.length === 4) {
+      const sanitized: CardSlot[] = [];
+      let valid = true;
+      for (const item of patch.fourCards) {
+        if (item && isCardRank(item.rank) && isCardSuit(item.suit)) {
+          sanitized.push({ rank: item.rank, suit: item.suit });
+        } else {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        this.config.fourCards = sanitized;
+      }
     }
     if (patch.forceMode === 'acaan' || patch.forceMode === 'fixed_position') {
       this.config.forceMode = patch.forceMode;

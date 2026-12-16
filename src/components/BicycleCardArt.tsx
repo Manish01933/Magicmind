@@ -186,6 +186,8 @@ const PIP_LAYOUTS: Record<string, PipCoord[]> = {
   ],
 };
 
+export const GENUINE_LARGE_CARD_WIDTH = 'min(82vw, 50dvh, 330px)';
+
 /**
  * Authentic Bicycle-style Poker Playing Card Face for all 52 cards (A-K x 4 suits).
  */
@@ -193,13 +195,18 @@ export function BicycleCardFace({
   rank,
   suit,
   compact = false,
+  size,
   className = '',
 }: {
   rank: CardRank;
   suit: CardSuit;
   compact?: boolean;
+  size?: 'thumb' | 'grid' | 'large';
   className?: string;
 }) {
+  const mode: 'thumb' | 'grid' | 'large' = size || (compact ? 'thumb' : 'large');
+  const isThumb = mode === 'thumb';
+  const isGrid = mode === 'grid';
   const red = isRedSuit(suit);
   const ink = red ? '#C8102E' : '#141416';
   const symbol = cardSuitSymbol(suit);
@@ -208,75 +215,81 @@ export function BicycleCardFace({
 
   const courtTitle = rank === 'K' ? 'KING' : rank === 'Q' ? 'QUEEN' : 'JACK';
 
+  const cornerPosTL = isThumb ? 'top-1.5 left-1.5' : isGrid ? 'top-2 left-2' : 'top-3 left-3';
+  const cornerPosBR = isThumb ? 'bottom-1.5 right-1.5' : isGrid ? 'bottom-2 right-2' : 'bottom-3 right-3';
+  const rankFontCls = isThumb
+    ? 'text-[13px]'
+    : isGrid
+    ? rank === '10'
+      ? 'text-[16px]'
+      : 'text-[18px]'
+    : rank === '10'
+    ? 'text-[26px]'
+    : 'text-[30px]';
+  const cornerSuitCls = isThumb ? 'text-[12px] -mt-0.5' : isGrid ? 'text-[15px] -mt-0.5' : 'text-[23px] -mt-0.5';
+  const centerInsetCls = isThumb
+    ? 'inset-x-3.5 inset-y-4'
+    : isGrid
+    ? 'inset-x-5 inset-y-6'
+    : 'inset-x-9 inset-y-10';
+
   return (
     <div
       className={`relative w-full h-full rounded-[14px] overflow-hidden bg-[#FCFBF8] ring-1 ring-black/15 select-none ${className}`}
       style={{ color: ink }}
     >
       {/* Top-Left Corner Index */}
-      <div
-        className={`absolute ${
-          compact ? 'top-1.5 left-1.5' : 'top-2.5 left-2.5'
-        } flex flex-col items-center leading-none pointer-events-none`}
-      >
-        <span
-          className={`font-serif font-bold tracking-tighter ${
-            compact ? 'text-[13px]' : rank === '10' ? 'text-[21px]' : 'text-[25px]'
-          }`}
-        >
+      <div className={`absolute ${cornerPosTL} flex flex-col items-center leading-none pointer-events-none`}>
+        <span className={`font-serif font-bold tracking-tighter ${rankFontCls}`}>
           {rank}
         </span>
-        <span className={compact ? 'text-[12px] -mt-0.5' : 'text-[20px] -mt-0.5'}>{symbol}</span>
+        <span className={cornerSuitCls}>{symbol}</span>
       </div>
 
       {/* Bottom-Right Rotated Corner Index */}
       <div
-        className={`absolute ${
-          compact ? 'bottom-1.5 right-1.5' : 'bottom-2.5 right-2.5'
-        } flex flex-col items-center leading-none rotate-180 pointer-events-none`}
+        className={`absolute ${cornerPosBR} flex flex-col items-center leading-none rotate-180 pointer-events-none`}
       >
-        <span
-          className={`font-serif font-bold tracking-tighter ${
-            compact ? 'text-[13px]' : rank === '10' ? 'text-[21px]' : 'text-[25px]'
-          }`}
-        >
+        <span className={`font-serif font-bold tracking-tighter ${rankFontCls}`}>
           {rank}
         </span>
-        <span className={compact ? 'text-[12px] -mt-0.5' : 'text-[20px] -mt-0.5'}>{symbol}</span>
+        <span className={cornerSuitCls}>{symbol}</span>
       </div>
 
       {/* Center Card Artwork */}
-      <div
-        className={`absolute ${
-          compact ? 'inset-x-3.5 inset-y-4' : 'inset-x-8 inset-y-9'
-        } flex items-center justify-center pointer-events-none`}
-      >
+      <div className={`absolute ${centerInsetCls} flex items-center justify-center pointer-events-none`}>
         {rank === 'A' ? (
           <div className="flex flex-col items-center justify-center text-center">
             {suit === 'spades' ? (
               <div className="relative flex flex-col items-center">
                 <span
                   className={`${
-                    compact ? 'text-[44px]' : 'text-[118px]'
+                    isThumb ? 'text-[44px]' : isGrid ? 'text-[72px]' : 'text-[138px]'
                   } leading-none drop-shadow-[0_2px_2px_rgba(0,0,0,0.08)]`}
                 >
                   ♠
                 </span>
-                {!compact && (
-                  <span className="mt-1 text-[9px] font-serif tracking-[0.28em] uppercase text-[#141416]/75">
+                {mode === 'large' && (
+                  <span className="mt-1.5 text-[10px] font-serif tracking-[0.28em] uppercase text-[#141416]/75">
                     BICYCLE · U.S.A.
                   </span>
                 )}
               </div>
             ) : (
-              <span className={`${compact ? 'text-[42px]' : 'text-[108px]'} leading-none`}>
+              <span
+                className={`${
+                  isThumb ? 'text-[42px]' : isGrid ? 'text-[68px]' : 'text-[128px]'
+                } leading-none`}
+              >
                 {symbol}
               </span>
             )}
           </div>
         ) : isCourt ? (
           <div
-            className="w-full h-full rounded-lg border-2 flex flex-col items-center justify-between py-3 px-2 relative overflow-hidden"
+            className={`w-full h-full rounded-lg border-2 flex flex-col items-center justify-between ${
+              isGrid ? 'py-2 px-1.5' : 'py-3.5 px-2.5'
+            } relative overflow-hidden`}
             style={{
               borderColor: red ? 'rgba(200,16,46,0.35)' : 'rgba(20,20,22,0.3)',
               background: red
@@ -285,40 +298,52 @@ export function BicycleCardFace({
             }}
           >
             <div className="flex items-center justify-between w-full px-1 opacity-85">
-              <span className={compact ? 'text-[11px]' : 'text-[22px]'}>{symbol}</span>
+              <span className={isThumb ? 'text-[11px]' : isGrid ? 'text-[14px]' : 'text-[24px]'}>
+                {symbol}
+              </span>
               <span
                 className={`${
-                  compact ? 'text-[7px]' : 'text-[10px]'
+                  isThumb ? 'text-[7px]' : isGrid ? 'text-[8px]' : 'text-[11px]'
                 } font-serif font-semibold tracking-[0.22em] text-[#9A7420]`}
               >
                 {courtTitle}
               </span>
-              <span className={compact ? 'text-[11px]' : 'text-[22px]'}>{symbol}</span>
+              <span className={isThumb ? 'text-[11px]' : isGrid ? 'text-[14px]' : 'text-[24px]'}>
+                {symbol}
+              </span>
             </div>
 
             <div className="flex flex-col items-center justify-center my-auto">
               <span
                 className={`font-serif font-bold leading-none ${
-                  compact ? 'text-[30px]' : 'text-[72px]'
+                  isThumb ? 'text-[30px]' : isGrid ? 'text-[44px]' : 'text-[84px]'
                 }`}
               >
                 {rank}
               </span>
-              <span className={`${compact ? 'text-[18px]' : 'text-[42px]'} leading-none -mt-1`}>
+              <span
+                className={`${
+                  isThumb ? 'text-[18px]' : isGrid ? 'text-[26px]' : 'text-[48px]'
+                } leading-none -mt-1`}
+              >
                 {symbol}
               </span>
             </div>
 
             <div className="flex items-center justify-between w-full px-1 rotate-180 opacity-85">
-              <span className={compact ? 'text-[11px]' : 'text-[22px]'}>{symbol}</span>
+              <span className={isThumb ? 'text-[11px]' : isGrid ? 'text-[14px]' : 'text-[24px]'}>
+                {symbol}
+              </span>
               <span
                 className={`${
-                  compact ? 'text-[7px]' : 'text-[10px]'
+                  isThumb ? 'text-[7px]' : isGrid ? 'text-[8px]' : 'text-[11px]'
                 } font-serif font-semibold tracking-[0.22em] text-[#9A7420]`}
               >
                 {courtTitle}
               </span>
-              <span className={compact ? 'text-[11px]' : 'text-[22px]'}>{symbol}</span>
+              <span className={isThumb ? 'text-[11px]' : isGrid ? 'text-[14px]' : 'text-[24px]'}>
+                {symbol}
+              </span>
             </div>
           </div>
         ) : (
@@ -327,7 +352,7 @@ export function BicycleCardFace({
               <span
                 key={idx}
                 className={`absolute leading-none ${
-                  compact ? 'text-[13px]' : 'text-[30px]'
+                  isThumb ? 'text-[13px]' : isGrid ? 'text-[19px]' : 'text-[36px]'
                 }`}
                 style={{
                   left: `${pip.x}%`,
@@ -405,8 +430,8 @@ export function PlayingCardShatterCanvas({
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
 
-    // Match the centered Bridge-size (9:14) card dimensions on screen
-    const cardW = Math.min(width * 0.62, 240);
+    // Match the centered genuine large Bridge/Poker (9:14) card dimensions on screen
+    const cardW = Math.min(width * 0.82, height * 0.50, 330);
     const cardH = cardW * (14 / 9);
     const cardX = (width - cardW) / 2;
     const cardY = (height - cardH) / 2;

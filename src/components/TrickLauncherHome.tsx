@@ -7,12 +7,12 @@ import {
 } from '../server/calcTeleportHub.ts';
 import {
   cardDisplayLabel,
+  DEFAULT_FOUR_CARDS,
   type DeckConfig,
   type DeckHubPublicState,
 } from '../server/deckTeleportHub.ts';
 import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
-import { isRedSuit } from './BicycleCardArt.tsx';
 
 interface TrickLauncherHomeProps {
   onSelectTrick: (trick: 'web' | 'calc' | 'deck') => void;
@@ -43,6 +43,7 @@ const DEFAULT_CALC_CONFIG: CalcConfig = {
 const DEFAULT_DECK_CONFIG: DeckConfig = {
   forceRank: 'A',
   forceSuit: 'spades',
+  fourCards: DEFAULT_FOUR_CARDS.map((c) => ({ ...c })),
   forceMode: 'acaan',
   forcePosition: 3,
   showClockPracticeGuide: false,
@@ -244,8 +245,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const calcLink = `${publicOrigin.replace(/\/+$/, '')}/c`;
   const deckLink = `${publicOrigin.replace(/\/+$/, '')}/d`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
-  const deckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
-  const deckCardIsRed = isRedSuit(deckConfig.forceSuit);
+  const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
 
   const copyLink = async (e: React.MouseEvent, id: 'web' | 'calc' | 'deck', url: string) => {
     e.stopPropagation();
@@ -419,21 +419,14 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               </div>
 
               <div className="space-y-1.5">
-                <h2 className="text-lg font-semibold text-slate-900">Bicycle Card Teleport</h2>
+                <h2 className="text-lg font-semibold text-slate-900">Card Teleport</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Hidden 1–12 clock + 4-suit center sets any card live. Swipe down to deal 1–52
-                  cards safely; throw Left or Right to teleport to /d.
+                  Opens completely blank black. Touch the screen to show only the 1 card set in
+                  Settings, then throw it to teleport to /d.
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
-                  Forced Card ·{' '}
-                  <span
-                    className={`font-bold ${
-                      deckCardIsRed ? 'text-[#C8102E]' : 'text-slate-900'
-                    }`}
-                  >
-                    {deckCardLabel}
-                  </span>{' '}
-                  · {deckConfig.forceMode === 'fixed_position' ? `#${deckConfig.forcePosition}` : 'ACAAN 1–52'} ·{' '}
+                  Selected Card ·{' '}
+                  <span className="font-semibold text-slate-800">{selectedDeckCardLabel}</span> ·{' '}
                   {deckConfig.shatterDelaySec}s shatter
                 </p>
               </div>
@@ -476,7 +469,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                   onClick={launchDeckFullscreen}
                   className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between transition-colors"
                 >
-                  <span>Open Deck</span>
+                  <span>Open Card</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
@@ -553,10 +546,10 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Bicycle Card Force Settings
+                  Card Force Settings
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Choose any of 52 cards &amp; configure spectator /d arrival
+                  Choose the 1 card to show on touch &amp; teleport to /d
                 </p>
               </div>
               <button
@@ -587,7 +580,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 }}
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
-                <span>Save &amp; Launch Deck</span>
+                <span>Save &amp; Open Card</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
