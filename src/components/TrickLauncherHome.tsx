@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Calculator, Check, Copy, Globe, Settings, Spade, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Calculator,
+  Check,
+  Copy,
+  Globe,
+  Layers,
+  Settings,
+  Spade,
+  X,
+} from 'lucide-react';
 import {
   resolveActivePresetValue,
   type CalcConfig,
@@ -15,7 +25,7 @@ import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
 
 interface TrickLauncherHomeProps {
-  onSelectTrick: (trick: 'web' | 'calc' | 'deck') => void;
+  onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo') => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -65,11 +75,14 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [webSpectators, setWebSpectators] = useState(0);
   const [calcSpectators, setCalcSpectators] = useState(0);
   const [deckSpectators, setDeckSpectators] = useState(0);
+  const [comboSpectators, setComboSpectators] = useState(0);
   const [calcConfig, setCalcConfig] = useState<CalcConfig>(DEFAULT_CALC_CONFIG);
   const [deckConfig, setDeckConfig] = useState<DeckConfig>(DEFAULT_DECK_CONFIG);
   const [calcSettingsOpen, setCalcSettingsOpen] = useState(false);
   const [deckSettingsOpen, setDeckSettingsOpen] = useState(false);
-  const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | null>(null);
+  const [comboSettingsOpen, setComboSettingsOpen] = useState(false);
+  const [comboSettingsTab, setComboSettingsTab] = useState<'calc' | 'card'>('calc');
+  const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | 'combo' | null>(null);
 
   const calcSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingCalcPatchRef = useRef<Partial<CalcConfig> | null>(null);
@@ -126,6 +139,15 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           if (typeof d.spectatorCount === 'number') setDeckSpectators(d.spectatorCount);
           if (includeConfig && d.config) {
             setDeckConfig((prev) => ({ ...prev, ...d.config }));
+          }
+        })
+        .catch(() => {});
+
+      fetch('/api/combo/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { spectatorCount?: number } | null) => {
+          if (active && typeof d?.spectatorCount === 'number') {
+            setComboSpectators(d.spectatorCount);
           }
         })
         .catch(() => {});
@@ -241,6 +263,13 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     });
   };
 
+  const launchComboFullscreen = () => {
+    requestEdgeFullscreen();
+    void Promise.all([flushPendingCalcConfig(), flushPendingDeckConfig()]).finally(() => {
+      onSelectTrick('combo');
+    });
+  };
+
   const baseHost = useMemo(
     () => publicOrigin.replace(/\/+$/, '').replace(/^https?:\/\//i, ''),
     [publicOrigin]
@@ -249,10 +278,15 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const webLink = `${publicOrigin.replace(/\/+$/, '')}/s`;
   const calcLink = `${publicOrigin.replace(/\/+$/, '')}/c`;
   const deckLink = `${publicOrigin.replace(/\/+$/, '')}/d`;
+  const comboLink = `${publicOrigin.replace(/\/+$/, '')}/x`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
   const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
 
-  const copyLink = async (e: React.MouseEvent, id: 'web' | 'calc' | 'deck', url: string) => {
+  const copyLink = async (
+    e: React.MouseEvent,
+    id: 'web' | 'calc' | 'deck' | 'combo',
+    url: string
+  ) => {
     e.stopPropagation();
     try {
       await navigator.clipboard.writeText(url);
@@ -265,7 +299,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
   return (
     <div className="min-h-[100dvh] bg-[#F7F8FA] text-[#111827] flex flex-col justify-center px-5 py-10 sm:px-8">
-      <div className="w-full max-w-6xl mx-auto space-y-8">
+      <div className="w-full max-w-5xl mx-auto space-y-8">
         <header className="space-y-2">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
             Choose Routine
@@ -276,7 +310,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           </p>
         </header>
 
-        <main className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+        <main className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
           {/* Trick 1: Web Prediction */}
           <div
             role="button"
@@ -462,7 +496,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 <button
                   type="button"
                   onClick={() => setDeckSettingsOpen(true)}
-                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
                 >
                   <Settings className="w-4 h-4" />
                   <span>Settings</span>
@@ -471,9 +505,81 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 <button
                   type="button"
                   onClick={launchDeckFullscreen}
-                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between transition-colors"
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
                 >
                   <span>Open Card</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Trick 4: Combined Calculator + Card Teleport (/combo <-> /x) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#F3F4F6] text-slate-900 flex items-center justify-center">
+                  <Layers className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {comboSpectators > 0 ? `${comboSpectators} connected` : '04'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">Calc + Card Combo</h2>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Starts with Calculator; after it vanishes, screen stays pitch black. Long-press
+                  upper side (1.5s) for vibration to activate Card trick on the same screen.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {resolvedPreview}
+                  </span>{' '}
+                  ·{' '}
+                  <span className="font-semibold text-slate-800">{selectedDeckCardLabel}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Spectator Link</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/x
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'combo', comboLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'combo' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'combo' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setComboSettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchComboFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Combo</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
@@ -585,6 +691,92 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 <span>Save &amp; Open Card</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Combo (Calc + Card) Settings Sheet right on 19cart.shop */}
+      {comboSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setComboSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Combo Settings (Calc + Card)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Spectator link /x stays pitch-black after Calculator before Card arrives
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setComboSettingsOpen(false)}
+                aria-label="Close combo settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setComboSettingsTab('calc')}
+                className={`min-h-[40px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  comboSettingsTab === 'calc'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>Calculator Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setComboSettingsTab('card')}
+                className={`min-h-[40px] rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  comboSettingsTab === 'card'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Spade className="w-3.5 h-3.5" />
+                <span>Card Settings</span>
+              </button>
+            </div>
+
+            {comboSettingsTab === 'calc' ? (
+              <CalculatorForceSettings config={calcConfig} onUpdate={updateCalcConfig} />
+            ) : (
+              <DeckForceSettings config={deckConfig} onUpdate={updateDeckConfig} />
+            )}
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setComboSettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setComboSettingsOpen(false);
+                  launchComboFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Combo</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

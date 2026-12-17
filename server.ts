@@ -28,6 +28,7 @@ import {
   type DeckConfig,
   type DeckThrowDirection,
 } from './src/server/deckTeleportHub.ts';
+import { ComboTeleportHub } from './src/server/comboTeleportHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -81,6 +82,7 @@ async function startServer() {
   const syncHub = new SyncRevealHub();
   const calcHub = new CalcTeleportHub();
   const deckHub = new DeckTeleportHub();
+  const comboHub = new ComboTeleportHub(calcHub, deckHub);
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -145,13 +147,16 @@ self.addEventListener('activate', (event) => {
       p === '/web' ||
       p === '/calc' ||
       p === '/deck' ||
+      p === '/combo' ||
       p === '/s' ||
       p === '/m' ||
       p === '/c' ||
       p === '/d' ||
+      p === '/x' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
-      p.startsWith('/api/deck')
+      p.startsWith('/api/deck') ||
+      p.startsWith('/api/combo')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -312,6 +317,80 @@ self.addEventListener('activate', (event) => {
   app.get('/api/deck/poll', rateLimit(240, 60_000), (req, res) => {
     const since = Number(req.query.since) || Date.now();
     return res.json(deckHub.pollForSpectator(since));
+  });
+
+  // ---------------------------------------------------------------------------
+  // COMBINED CALCULATOR + CARD ROUTINE APIs (/combo <-> /x)
+  // ---------------------------------------------------------------------------
+  app.get('/api/combo/state', (_req, res) => {
+    return res.json(comboHub.getPublicState());
+  });
+
+  app.post('/api/combo/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as { calc?: Partial<CalcConfig>; deck?: Partial<DeckConfig> };
+    return res.json(comboHub.updateConfig({ calc: body.calc, deck: body.deck }));
+  });
+
+  app.post('/api/combo/teleport-calc', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body || {};
+    const value = String(body.value ?? '0').trim();
+    const result = comboHub.triggerCalcTeleport({
+      value,
+      expression: typeof body.expression === 'string' ? body.expression : '',
+      theme: typeof body.theme === 'string' ? (body.theme as CalcTheme) : undefined,
+      throwDirection:
+        typeof body.throwDirection === 'string'
+          ? (body.throwDirection as CalcThrowDirection)
+          : undefined,
+    });
+    return res.json(result);
+  });
+
+  app.post('/api/combo/shatter-calc', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.triggerCalcShatter());
+  });
+
+  app.post('/api/combo/calc-vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.markCalcVanished());
+  });
+
+  app.post('/api/combo/activate-card', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.activateCardPhase());
+  });
+
+  app.post('/api/combo/teleport-card', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body || {};
+    const result = comboHub.triggerCardTeleport({
+      eventId: typeof body.eventId === 'string' ? body.eventId : undefined,
+      rank: typeof body.rank === 'string' ? (body.rank as CardRank) : undefined,
+      suit: typeof body.suit === 'string' ? (body.suit as CardSuit) : undefined,
+      throwDirection:
+        typeof body.throwDirection === 'string'
+          ? (body.throwDirection as DeckThrowDirection)
+          : undefined,
+    });
+    return res.json(result);
+  });
+
+  app.post('/api/combo/card-revealed', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.markCardRevealed());
+  });
+
+  app.post('/api/combo/shatter-card', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.triggerCardShatter());
+  });
+
+  app.post('/api/combo/card-vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.markCardVanished());
+  });
+
+  app.post('/api/combo/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(comboHub.resetRoutine());
+  });
+
+  app.get('/api/combo/poll', rateLimit(240, 60_000), (req, res) => {
+    const since = Number(req.query.since) || Date.now();
+    return res.json(comboHub.pollForSpectator(since));
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1037,6 +1116,92 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Combined Calculator + Card Routine WebSocket channel (/combo <-> /x)
+      if (type === 'combo:join') {
+        const cbRole = String(msg.role || '');
+        if (cbRole === 'magician') {
+          comboHub.registerMagician(ws);
+        } else if (cbRole === 'spectator') {
+          comboHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'combo:config') {
+        comboHub.updateConfig({
+          calc:
+            msg.calc && typeof msg.calc === 'object'
+              ? (msg.calc as Partial<CalcConfig>)
+              : undefined,
+          deck:
+            msg.deck && typeof msg.deck === 'object'
+              ? (msg.deck as Partial<DeckConfig>)
+              : undefined,
+        });
+        return;
+      }
+
+      if (type === 'combo:teleport_calc') {
+        comboHub.triggerCalcTeleport({
+          value: String(msg.value ?? '0'),
+          expression: typeof msg.expression === 'string' ? msg.expression : '',
+          theme: typeof msg.theme === 'string' ? (msg.theme as CalcTheme) : undefined,
+          throwDirection:
+            typeof msg.throwDirection === 'string'
+              ? (msg.throwDirection as CalcThrowDirection)
+              : undefined,
+        });
+        return;
+      }
+
+      if (type === 'combo:shatter_calc') {
+        comboHub.triggerCalcShatter();
+        return;
+      }
+
+      if (type === 'combo:calc_vanished') {
+        comboHub.markCalcVanished();
+        return;
+      }
+
+      if (type === 'combo:activate_card') {
+        comboHub.activateCardPhase();
+        return;
+      }
+
+      if (type === 'combo:teleport_card') {
+        comboHub.triggerCardTeleport({
+          eventId: typeof msg.eventId === 'string' ? msg.eventId : undefined,
+          rank: typeof msg.rank === 'string' ? (msg.rank as CardRank) : undefined,
+          suit: typeof msg.suit === 'string' ? (msg.suit as CardSuit) : undefined,
+          throwDirection:
+            typeof msg.throwDirection === 'string'
+              ? (msg.throwDirection as DeckThrowDirection)
+              : undefined,
+        });
+        return;
+      }
+
+      if (type === 'combo:card_revealed') {
+        comboHub.markCardRevealed();
+        return;
+      }
+
+      if (type === 'combo:shatter_card') {
+        comboHub.triggerCardShatter();
+        return;
+      }
+
+      if (type === 'combo:card_vanished') {
+        comboHub.markCardVanished();
+        return;
+      }
+
+      if (type === 'combo:reset') {
+        comboHub.resetRoutine();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -1061,6 +1226,7 @@ self.addEventListener('activate', (event) => {
       syncHub.unregister(ws);
       calcHub.unregister(ws);
       deckHub.unregister(ws);
+      comboHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

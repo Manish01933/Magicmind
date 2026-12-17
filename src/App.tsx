@@ -6,6 +6,8 @@ import { MagicCalculatorMagician } from './components/MagicCalculatorMagician.ts
 import { MagicCalculatorSpectator } from './components/MagicCalculatorSpectator.tsx';
 import { MagicDeckMagician } from './components/MagicDeckMagician.tsx';
 import { MagicDeckSpectator } from './components/MagicDeckSpectator.tsx';
+import { MagicComboMagician } from './components/MagicComboMagician.tsx';
+import { MagicComboSpectator } from './components/MagicComboSpectator.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -15,16 +17,20 @@ type AppRoute =
   | 'calc_magician'
   | 'calc_spectator'
   | 'deck_magician'
-  | 'deck_spectator';
+  | 'deck_spectator'
+  | 'combo_magician'
+  | 'combo_spectator';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
   if (clean === '/s' || clean === '/m') return 'web_spectator';
   if (clean === '/c') return 'calc_spectator';
   if (clean === '/d') return 'deck_spectator';
+  if (clean === '/x') return 'combo_spectator';
   if (clean === '/web') return 'web_magician';
   if (clean === '/calc') return 'calc_magician';
   if (clean === '/deck') return 'deck_magician';
+  if (clean === '/combo') return 'combo_magician';
   return 'launcher';
 }
 
@@ -56,6 +62,10 @@ function MagicSuiteRouter() {
     return <MagicDeckSpectator />;
   }
 
+  if (route === 'combo_spectator') {
+    return <MagicComboSpectator />;
+  }
+
   if (route === 'web_magician') {
     return (
       <FavoritesBrowserMagician
@@ -84,10 +94,22 @@ function MagicSuiteRouter() {
     );
   }
 
+  if (route === 'combo_magician') {
+    return <MagicComboMagician onBackToLauncher={() => navigate('/')} />;
+  }
+
   return (
     <TrickLauncherHome
       onSelectTrick={(trick) =>
-        navigate(trick === 'web' ? '/web' : trick === 'calc' ? '/calc' : '/deck')
+        navigate(
+          trick === 'web'
+            ? '/web'
+            : trick === 'calc'
+            ? '/calc'
+            : trick === 'deck'
+            ? '/deck'
+            : '/combo'
+        )
       }
     />
   );
