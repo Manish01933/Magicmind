@@ -65,6 +65,10 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
   const shatterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vanishExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hapticsPrimedRef = useRef<boolean>(false);
+  const dragonAudioRef = useRef<HTMLAudioElement | null>(null);
+  const dragonAudioUnlockedRef = useRef<boolean>(false);
+  const stageRef = useRef<SpectatorCardStage>('black_locked');
+  stageRef.current = stage;
   const vibrationModeRef = useRef<DeckVibrationMode>('strong');
   vibrationModeRef.current = spectatorVibration;
   const shatterDelayRef = useRef<number>(5);
@@ -147,12 +151,63 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
     [simulated]
   );
 
-  // Single tap on black screen primes Android vibration + enters edge-to-edge fullscreen
+  const ensureDragonAudio = useCallback(() => {
+    if (simulated || typeof Audio === 'undefined') return null;
+    if (!dragonAudioRef.current) {
+      const audio = new Audio('/dragon.mp3');
+      audio.preload = 'auto';
+      dragonAudioRef.current = audio;
+    }
+    return dragonAudioRef.current;
+  }, [simulated]);
+
+  const stopDragonAudio = useCallback(() => {
+    const audio = dragonAudioRef.current;
+    if (!audio) return;
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Single tap on black screen primes Android vibration, audio unlock + enters edge-to-edge fullscreen
   const primeSpectatorSession = useCallback(() => {
     if (simulated || typeof document === 'undefined') return;
     if (!hapticsPrimedRef.current) {
       hapticsPrimedRef.current = true;
       triggerHaptic(1);
+    }
+    if (!dragonAudioUnlockedRef.current) {
+      const audio = ensureDragonAudio();
+      if (audio) {
+        try {
+          audio.muted = true;
+          audio.volume = 0;
+          const playPromise = audio.play();
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise
+              .then(() => {
+                audio.pause();
+                audio.currentTime = 0;
+                audio.muted = false;
+                audio.volume = 1;
+                dragonAudioUnlockedRef.current = true;
+              })
+              .catch(() => {
+                audio.muted = false;
+                audio.volume = 1;
+              });
+          } else {
+            audio.muted = false;
+            audio.volume = 1;
+          }
+        } catch {
+          audio.muted = false;
+          audio.volume = 1;
+        }
+      }
     }
     if (!document.fullscreenElement) {
       const el = document.documentElement;
@@ -162,24 +217,40 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         });
       }
     }
-  }, [simulated, triggerHaptic]);
+  }, [simulated, triggerHaptic, ensureDragonAudio]);
 
   const startShatter = useCallback(() => {
     if (shatterTimerRef.current) {
       clearTimeout(shatterTimerRef.current);
       shatterTimerRef.current = null;
     }
-    setStage((prev) => {
-      if (prev === 'shattering' || prev === 'vanished' || prev === 'black_locked') return prev;
-      const mode = vibrationModeRef.current;
-      if (mode === 'strong') {
-        triggerHaptic([45, 35, 35, 30, 65]);
-      } else if (mode === 'subtle') {
-        triggerHaptic([22, 35, 22]);
+    const curr = stageRef.current;
+    if (curr === 'shattering' || curr === 'vanished' || curr === 'black_locked') return;
+    stageRef.current = 'shattering';
+
+    const mode = vibrationModeRef.current;
+    if (mode === 'strong') {
+      triggerHaptic([45, 35, 35, 30, 65]);
+    } else if (mode === 'subtle') {
+      triggerHaptic([22, 35, 22]);
+    }
+
+    if (!simulated) {
+      const audio = ensureDragonAudio();
+      if (audio) {
+        try {
+          audio.muted = false;
+          audio.volume = 1;
+          audio.currentTime = 0;
+          void audio.play().catch(() => {});
+        } catch {
+          // ignore if dragon.mp3 has not been placed in src/ yet
+        }
       }
-      return 'shattering';
-    });
-  }, [triggerHaptic]);
+    }
+
+    setStage('shattering');
+  }, [triggerHaptic, simulated, ensureDragonAudio]);
 
   const handleIncomingTeleport = useCallback(
     (teleport: DeckTeleportPayload) => {
@@ -191,6 +262,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
       if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+      stopDragonAudio();
 
       const vibMode: DeckVibrationMode =
         teleport.spectatorVibration === 'strong' ||
@@ -226,7 +298,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         setStage('waiting_flip');
       }, 65);
     },
-    [triggerHaptic]
+    [triggerHaptic, stopDragonAudio]
   );
 
   // Spectator taps the appeared Bicycle card -> flips face-up to forced card -> 5s later shatters!
@@ -314,6 +386,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
             if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
             if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
             if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+            stopDragonAudio();
             setFlashActive(false);
             setStage('black_locked');
           }
@@ -392,9 +465,10 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
       if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+      stopDragonAudio();
       ws?.close();
     };
-  }, [handleIncomingTeleport, startShatter]);
+  }, [handleIncomingTeleport, startShatter, stopDragonAudio]);
 
   const handleShatterComplete = useCallback(() => {
     setStage('vanished');

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -89,6 +90,28 @@ async function startServer() {
   // Safe AI provider status (never returns any API keys)
   app.get('/api/ai/status', (_req, res) => {
     res.json(getAiProviderStatus());
+  });
+
+  // Dynamic vanish sound effect route (magician can drop dragon.mp3 into src/ anytime)
+  app.get(['/dragon.mp3', '/src/dragon.mp3', '/assets/dragon.mp3'], (_req, res) => {
+    const candidates = [
+      path.resolve(__dirname, 'src/dragon.mp3'),
+      path.resolve(__dirname, 'src/assets/dragon.mp3'),
+      path.resolve(__dirname, 'public/dragon.mp3'),
+      path.resolve(__dirname, 'dist/dragon.mp3'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+          res.type('audio/mpeg');
+          return res.sendFile(candidate);
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    return res.status(404).json({ error: 'dragon.mp3 not found in src/' });
   });
 
   // Self-destroying service worker to evict any previously cached old PWA version

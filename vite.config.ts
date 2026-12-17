@@ -25,6 +25,10 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const srcDragonMp3 = path.resolve(__dirname, 'src/dragon.mp3');
+          if (fs.existsSync(distDir) && fs.existsSync(srcDragonMp3)) {
+            fs.copyFileSync(srcDragonMp3, path.resolve(distDir, 'dragon.mp3'));
+          }
         },
       },
     ],

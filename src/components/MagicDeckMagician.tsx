@@ -17,6 +17,7 @@ import {
 import {
   cardDisplayLabel,
   DEFAULT_FOUR_CARDS,
+  type CardSlot,
   type DeckConfig,
   type DeckHubPublicState,
   type DeckThrowDirection,
@@ -88,6 +89,7 @@ export function MagicDeckMagician({
 
   // Gesture refs
   const cardLastTapRef = useRef<number>(0);
+  const zoneHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bgHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bgHoldStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const bgHoldFiredRef = useRef<boolean>(false);
@@ -110,11 +112,17 @@ export function MagicDeckMagician({
   } | null>(null);
   const controlsUnlockedRef = useRef<boolean>(false);
   controlsUnlockedRef.current = controlsUnlocked;
+  const fourCardsRef = useRef<CardSlot[]>(DEFAULT_FOUR_CARDS);
+  fourCardsRef.current =
+    Array.isArray(hubState.config.fourCards) && hubState.config.fourCards.length === 4
+      ? hubState.config.fourCards
+      : DEFAULT_FOUR_CARDS;
+  const [activeCardOverride, setActiveCardOverride] = useState<CardSlot | null>(null);
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  const selectedRank = hubState.config.forceRank;
-  const selectedSuit = hubState.config.forceSuit;
+  const selectedRank = activeCardOverride?.rank ?? hubState.config.forceRank;
+  const selectedSuit = activeCardOverride?.suit ?? hubState.config.forceSuit;
 
   const enterLockedFullscreen = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -300,6 +308,9 @@ export function MagicDeckMagician({
   }, [showQr, menuOpen, spectatorUrl]);
 
   const updateConfig = useCallback((patch: Partial<DeckConfig>) => {
+    if (patch.forceRank || patch.forceSuit) {
+      setActiveCardOverride(null);
+    }
     setHubState((prev) => ({
       ...prev,
       config: { ...prev.config, ...patch },
@@ -525,13 +536,19 @@ export function MagicDeckMagician({
 
   const clearBgHold = () => {
     bgHoldStartRef.current = null;
+    if (zoneHoldTimerRef.current) {
+      clearTimeout(zoneHoldTimerRef.current);
+      zoneHoldTimerRef.current = null;
+    }
     if (bgHoldTimerRef.current) {
       clearTimeout(bgHoldTimerRef.current);
       bgHoldTimerRef.current = null;
     }
   };
 
-  // Surface PointerDown: bar & nav stay strictly locked until 5-second (5000ms) continuous hold
+  // Surface PointerDown:
+  // - 2s stationary hold on any of the 4 screen quadrants (Upper Left/Right, Bottom Left/Right) silently switches force card with light vibration
+  // - 5s continuous stationary hold unlocks Back, Bar & Settings
   const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen) return;
     const target = e.target as HTMLElement | null;
@@ -541,13 +558,31 @@ export function MagicDeckMagician({
       enterLockedFullscreen();
     }
 
-    // Strict 5-second stationary long-press on background unlocks Back, Bar & Settings
     if (e.isPrimary && !target?.closest('[data-card-interactive="true"]')) {
       bgHoldFiredRef.current = false;
       clearBgHold();
-      bgHoldStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      const touchX = e.clientX;
+      const touchY = e.clientY;
+      bgHoldStartRef.current = { pointerId: e.pointerId, x: touchX, y: touchY };
+
+      // 2-second hold selects quadrant's card as Force Card silently with light haptic pulse
+      zoneHoldTimerRef.current = setTimeout(() => {
+        zoneHoldTimerRef.current = null;
+        const w = window.innerWidth || 1;
+        const h = window.innerHeight || 1;
+        const isUpper = touchY < h * 0.5;
+        const isLeft = touchX < w * 0.5;
+        const zoneIdx = isUpper ? (isLeft ? 0 : 1) : isLeft ? 2 : 3;
+        const cards = fourCardsRef.current;
+        const chosen = cards[zoneIdx] ?? DEFAULT_FOUR_CARDS[zoneIdx];
+        setActiveCardOverride({ rank: chosen.rank, suit: chosen.suit });
+        bgHoldFiredRef.current = true;
+        vibrateLight([20]);
+      }, 2000);
+
+      // Strict 5-second stationary hold unlocks Back, Bar & Settings
       bgHoldTimerRef.current = setTimeout(() => {
-        bgHoldStartRef.current = null;
+        clearBgHold();
         bgHoldFiredRef.current = true;
         if (!controlsUnlockedRef.current) {
           toggleUnlockedBar();
@@ -661,6 +696,7 @@ export function MagicDeckMagician({
     setFlyTransform(null);
     setIsLaunchingTeleport(false);
     setIsFaceUp(false);
+    setActiveCardOverride(null);
     setStage('blank_waiting');
     if (wsRef.current && wsRef.current.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'deck:reset' }));
@@ -1010,8 +1046,9 @@ export function MagicDeckMagician({
               )}
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Starts blank black · Touch screen to show Bicycle card back · Double-tap card to
-                flip &amp; reveal your force card · Drag or flick in any direction to teleport to{' '}
+                Starts blank black · Hold any corner 2s to switch force card with subtle vibration ·
+                Touch screen to show Bicycle card back · Double-tap card to flip &amp; reveal force
+                card · Drag or flick in any direction to teleport to{' '}
                 <span className="font-mono-tabular text-slate-700">/d</span>.
               </p>
             </div>
