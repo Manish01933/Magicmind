@@ -30,6 +30,12 @@ import {
 } from './BicycleCardArt.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
 import { MagicDeckSpectator } from './MagicDeckSpectator.tsx';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useRoutineScreenLock,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface MagicDeckMagicianProps {
   onBackToLauncher?: () => void;
@@ -64,6 +70,7 @@ export function MagicDeckMagician({
       afterVanishAction: 'black_locked',
     },
     spectatorCount: 0,
+    routineLocked: true,
     phase: 'idle',
     lastTeleport: null,
     shatterRequestedAt: null,
@@ -75,7 +82,12 @@ export function MagicDeckMagician({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [showPreview, setShowPreview] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => {
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
+      ? 'https://m01.in'
+      : window.location.origin;
+  });
 
   // Blank waiting -> Touch screen reveals ONLY the 1 card (Bicycle back first), Double-tap flips to force card
   const [stage, setStage] = useState<MagicianStage>('blank_waiting');
@@ -124,21 +136,31 @@ export function MagicDeckMagician({
   const selectedRank = activeCardOverride?.rank ?? hubState.config.forceRank;
   const selectedSuit = activeCardOverride?.suit ?? hubState.config.forceSuit;
 
-  const enterLockedFullscreen = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    if (document.fullscreenElement) return;
-    const el = document.documentElement;
-    if (typeof el.requestFullscreen === 'function') {
-      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-        el.requestFullscreen().catch(() => {});
-      });
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !controlsUnlocked && !showPreview,
+    historyKey: 'deckLocked',
+  });
+
+  const syncRemoteLock = useCallback((locked: boolean) => {
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'deck:set_lock', locked }));
     }
+    fetch('/api/deck/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked }),
+    }).catch(() => {});
   }, []);
 
-  const exitFullscreenClean = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-      document.exitFullscreen().catch(() => {});
+  const clearBgHoldTimers = useCallback(() => {
+    bgHoldStartRef.current = null;
+    if (zoneHoldTimerRef.current) {
+      clearTimeout(zoneHoldTimerRef.current);
+      zoneHoldTimerRef.current = null;
+    }
+    if (bgHoldTimerRef.current) {
+      clearTimeout(bgHoldTimerRef.current);
+      bgHoldTimerRef.current = null;
     }
   }, []);
 
@@ -161,21 +183,25 @@ export function MagicDeckMagician({
     }
   }, []);
 
-  const toggleUnlockedBar = useCallback(() => {
+  const unlockRoutine = useCallback(() => {
+    clearBgHoldTimers();
+    bgHoldFiredRef.current = true;
     vibrateLight([18, 25, 18]);
-    setControlsUnlocked((prev) => {
-      const next = !prev;
-      if (next) {
-        exitFullscreenClean();
-      } else {
-        setMenuOpen(false);
-        enterLockedFullscreen();
-      }
-      return next;
-    });
-  }, [enterLockedFullscreen, exitFullscreenClean, vibrateLight]);
+    setControlsUnlocked(true);
+    exitEdgeFullscreen();
+    syncRemoteLock(false);
+  }, [clearBgHoldTimers, syncRemoteLock, vibrateLight]);
 
-  // Pure-black stage + Android back-swipe guard + instant card back preload
+  const relockRoutine = useCallback(() => {
+    setControlsUnlocked(false);
+    setMenuOpen(false);
+    requestEdgeFullscreen();
+    syncRemoteLock(true);
+  }, [syncRemoteLock]);
+
+  const { registerTap: registerUnlockTripleTap } = useTripleTapDetector(unlockRoutine);
+
+  // Pure-black stage + instant card back preload
   useEffect(() => {
     document.title = 'Bicycle Card';
     const preload = new Image();
@@ -185,23 +211,15 @@ export function MagicDeckMagician({
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     const prevTheme = themeMeta?.getAttribute('content') || '#FFFFFF';
     themeMeta?.setAttribute('content', '#000000');
-
-    window.history.pushState({ deckLocked: true }, '', window.location.pathname);
-    const onPopState = () => {
-      if (!controlsUnlockedRef.current) {
-        window.history.pushState({ deckLocked: true }, '', window.location.pathname);
-      }
-    };
-    window.addEventListener('popstate', onPopState);
+    syncRemoteLock(true);
 
     return () => {
-      window.removeEventListener('popstate', onPopState);
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevTheme);
     };
-  }, []);
+  }, [syncRemoteLock]);
 
-  // Resolve public origin (e.g. https://www.19cart.shop)
+  // Resolve public origin (e.g. https://m01.in)
   useEffect(() => {
     let active = true;
     fetch('/api/config/public-url', { cache: 'no-store' })
@@ -535,30 +553,31 @@ export function MagicDeckMagician({
   }, [finishCardDrag]);
 
   const clearBgHold = () => {
-    bgHoldStartRef.current = null;
-    if (zoneHoldTimerRef.current) {
-      clearTimeout(zoneHoldTimerRef.current);
-      zoneHoldTimerRef.current = null;
-    }
-    if (bgHoldTimerRef.current) {
-      clearTimeout(bgHoldTimerRef.current);
-      bgHoldTimerRef.current = null;
-    }
+    clearBgHoldTimers();
   };
 
   // Surface PointerDown:
-  // - 2s stationary hold on any of the 4 screen quadrants (Upper Left/Right, Bottom Left/Right) silently switches force card with light vibration
+  // - 3-tap in top strip (y < 22%) or bottom edge (y > 85%) outside card finishes & unlocks BOTH phones
+  // - 2s stationary hold on any of the 4 screen quadrants silently switches force card with light vibration
   // - 5s continuous stationary hold unlocks Back, Bar & Settings
   const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-deck-unlocked-bar="true"]')) return;
 
-    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlockedRef.current) {
+      enforceLockGesture();
     }
 
     if (e.isPrimary && !target?.closest('[data-card-interactive="true"]')) {
+      const h = window.innerHeight || 1;
+      const inEdgeUnlockZone = e.clientY < h * 0.22 || e.clientY > h * 0.85;
+      if (!controlsUnlockedRef.current && inEdgeUnlockZone) {
+        if (registerUnlockTripleTap(e.clientX, e.clientY)) {
+          return;
+        }
+      }
+
       bgHoldFiredRef.current = false;
       clearBgHold();
       const touchX = e.clientX;
@@ -569,7 +588,6 @@ export function MagicDeckMagician({
       zoneHoldTimerRef.current = setTimeout(() => {
         zoneHoldTimerRef.current = null;
         const w = window.innerWidth || 1;
-        const h = window.innerHeight || 1;
         const isUpper = touchY < h * 0.5;
         const isLeft = touchX < w * 0.5;
         const zoneIdx = isUpper ? (isLeft ? 0 : 1) : isLeft ? 2 : 3;
@@ -582,17 +600,15 @@ export function MagicDeckMagician({
 
       // Strict 5-second stationary hold unlocks Back, Bar & Settings
       bgHoldTimerRef.current = setTimeout(() => {
-        clearBgHold();
-        bgHoldFiredRef.current = true;
         if (!controlsUnlockedRef.current) {
-          toggleUnlockedBar();
+          unlockRoutine();
         }
       }, 5000);
     }
   };
 
   // Touching blank black screen reveals the card face-down (Bicycle Rider Back first!)
-  const handleSurfaceClick = () => {
+  const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
     clearBgHold();
     if (bgHoldFiredRef.current) {
       bgHoldFiredRef.current = false;
@@ -600,9 +616,15 @@ export function MagicDeckMagician({
     }
     if (menuOpen) return;
 
+    const h = window.innerHeight || 1;
+    // Top-most bar strip & bottom edge strip stay reserved for 3-tap unlock without popping card accidentally
+    if (e.clientY < h * 0.14 || e.clientY > h * 0.88) {
+      return;
+    }
+
     if (stage === 'blank_waiting') {
-      if (!controlsUnlocked && !document.fullscreenElement) {
-        enterLockedFullscreen();
+      if (!controlsUnlocked) {
+        enforceLockGesture();
       }
       vibrateLight([16]);
       cardLastTapRef.current = 0;
@@ -665,8 +687,8 @@ export function MagicDeckMagician({
       return;
     }
 
-    if (!controlsUnlocked && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlocked) {
+      enforceLockGesture();
     }
 
     const now = Date.now();
@@ -759,7 +781,8 @@ export function MagicDeckMagician({
           <button
             type="button"
             onClick={() => {
-              exitFullscreenClean();
+              exitEdgeFullscreen();
+              syncRemoteLock(false);
               onBackToLauncher?.();
             }}
             className="min-h-[44px] px-3.5 rounded-full bg-white/12 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md"
@@ -784,11 +807,7 @@ export function MagicDeckMagician({
 
             <button
               type="button"
-              onClick={() => {
-                setControlsUnlocked(false);
-                setMenuOpen(false);
-                enterLockedFullscreen();
-              }}
+              onClick={relockRoutine}
               className="min-h-[44px] px-3.5 rounded-full bg-white/12 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -924,7 +943,8 @@ export function MagicDeckMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    exitFullscreenClean();
+                    exitEdgeFullscreen();
+                    syncRemoteLock(false);
                     onBackToLauncher();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1"
@@ -938,7 +958,7 @@ export function MagicDeckMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    enterLockedFullscreen();
+                    requestEdgeFullscreen();
                     onSwitchToCalc();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
@@ -951,7 +971,7 @@ export function MagicDeckMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    enterLockedFullscreen();
+                    requestEdgeFullscreen();
                     onSwitchToWeb();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
@@ -961,11 +981,7 @@ export function MagicDeckMagician({
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setControlsUnlocked(false);
-                  enterLockedFullscreen();
-                }}
+                onClick={relockRoutine}
                 className="min-h-[44px] px-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
               >
                 Lock Fullscreen

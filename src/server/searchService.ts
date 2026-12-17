@@ -464,7 +464,7 @@ export async function lookupWikipediaArticle(rawQuery: string): Promise<{
       q
     )}&srlimit=1&format=json&utf8=1`;
     const sRes = await fetch(searchUrl, {
-      headers: { 'User-Agent': 'MagicMindSyncReveal/1.0 (https://19cart.shop)' },
+      headers: { 'User-Agent': 'MagicMindSyncReveal/1.0 (https://m01.in)' },
       signal: AbortSignal.timeout(5000),
     });
     let bestTitle = q;
@@ -481,7 +481,7 @@ export async function lookupWikipediaArticle(rawQuery: string): Promise<{
       bestTitle.replace(/ /g, '_')
     )}`;
     const sumRes = await fetch(summaryUrl, {
-      headers: { 'User-Agent': 'MagicMindSyncReveal/1.0 (https://19cart.shop)' },
+      headers: { 'User-Agent': 'MagicMindSyncReveal/1.0 (https://m01.in)' },
       signal: AbortSignal.timeout(5000),
     });
     if (sumRes.ok) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { ArrowLeft, Delete, Lock, MoreVertical } from 'lucide-react';
 import type { CalcTheme, ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
+import { createRisingSmokeSystem } from './SmokeEffectEngine.ts';
 
 export type CalcKey =
   | 'AC'
@@ -758,7 +759,9 @@ export function CalculatorShatterCanvas({
       }
     }
 
-    // 3. Animate hairline crack tremor -> shard separation -> dust fade into pure black
+    const smoke = createRisingSmokeSystem(width, height);
+
+    // 3. Animate rising bottom smoke + hairline crack tremor -> shard dissolve -> full smoke -> black
     let animId = 0;
     const startTs = performance.now();
     let lastTs = startTs;
@@ -769,9 +772,13 @@ export function CalculatorShatterCanvas({
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
 
+      smoke.step(dt, elapsed);
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, width, height);
+
+      smoke.renderBack(ctx, elapsed);
 
       let aliveCount = 0;
 
@@ -840,7 +847,9 @@ export function CalculatorShatterCanvas({
         ctx.restore();
       }
 
-      if (aliveCount === 0 && !completed) {
+      smoke.renderFront(ctx, elapsed);
+
+      if (aliveCount === 0 && smoke.isComplete(elapsed) && !completed) {
         completed = true;
         onCompleteRef.current();
         return;

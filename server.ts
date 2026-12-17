@@ -228,6 +228,11 @@ self.addEventListener('activate', (event) => {
     return res.json(syncHub.clearHistory());
   });
 
+  app.post('/api/sync/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(syncHub.setRoutineLocked(locked));
+  });
+
   // ---------------------------------------------------------------------------
   // MAGIC CALCULATOR TELEPORTATION & SHATTER APIs (/calc <-> /c)
   // ---------------------------------------------------------------------------
@@ -265,6 +270,11 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/calc/reset', rateLimit(120, 60_000), (_req, res) => {
     return res.json(calcHub.resetRoutine());
+  });
+
+  app.post('/api/calc/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(calcHub.setRoutineLocked(locked));
   });
 
   app.get('/api/calc/poll', rateLimit(240, 60_000), (req, res) => {
@@ -312,6 +322,11 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/deck/reset', rateLimit(120, 60_000), (_req, res) => {
     return res.json(deckHub.resetRoutine());
+  });
+
+  app.post('/api/deck/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(deckHub.setRoutineLocked(locked));
   });
 
   app.get('/api/deck/poll', rateLimit(240, 60_000), (req, res) => {
@@ -388,6 +403,11 @@ self.addEventListener('activate', (event) => {
     return res.json(comboHub.resetRoutine());
   });
 
+  app.post('/api/combo/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(comboHub.setRoutineLocked(locked));
+  });
+
   app.get('/api/combo/poll', rateLimit(240, 60_000), (req, res) => {
     const since = Number(req.query.since) || Date.now();
     return res.json(comboHub.pollForSpectator(since));
@@ -423,9 +443,11 @@ self.addEventListener('activate', (event) => {
     res.status(201).json(created);
   });
 
-  // Expose real deployment public URL configuration (never hardcoded placeholder or third-party shortener)
+  // Expose real deployment public URL configuration (defaults to https://m01.in)
   app.get('/api/config/public-url', (req, res) => {
-    const rawExplicit = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const DEFAULT_PUBLIC_APP_URL = 'https://m01.in';
+    const rawEnv = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+    const rawExplicit = /(?:^|\/\/)(?:www\.)?19cart\.shop$/i.test(rawEnv) ? '' : rawEnv;
     const explicitPublic = rawExplicit
       ? /^https?:\/\//i.test(rawExplicit)
         ? rawExplicit
@@ -439,19 +461,29 @@ self.addEventListener('activate', (event) => {
       .split(',')[0]
       .trim();
 
-    let publicBaseUrl = explicitPublic;
-    let source: 'PUBLIC_APP_URL' | 'APP_URL' | 'request_host' = 'PUBLIC_APP_URL';
+    const isPreviewOrLocalHost = (val: string) =>
+      !val ||
+      /ais-(dev|pre)-.*\.run\.app/i.test(val) ||
+      /localhost|127\.0\.0\.1/i.test(val);
 
-    if (!publicBaseUrl && envAppUrl && /^https?:\/\//i.test(envAppUrl)) {
-      publicBaseUrl = envAppUrl;
-      source = 'APP_URL';
-    }
-    if (!publicBaseUrl && forwardedHost) {
+    let publicBaseUrl = explicitPublic;
+    let source: 'PUBLIC_APP_URL' | 'APP_URL' | 'request_host' | 'default_domain' = 'PUBLIC_APP_URL';
+
+    if (!publicBaseUrl && forwardedHost && !isPreviewOrLocalHost(forwardedHost)) {
       publicBaseUrl = `${proto}://${forwardedHost}`;
       source = 'request_host';
     }
+    if (!publicBaseUrl && envAppUrl && /^https?:\/\//i.test(envAppUrl) && !isPreviewOrLocalHost(envAppUrl)) {
+      publicBaseUrl = envAppUrl;
+      source = 'APP_URL';
+    }
+    if (!publicBaseUrl) {
+      publicBaseUrl = DEFAULT_PUBLIC_APP_URL;
+      source = 'default_domain';
+    }
 
-    const isPreviewDomain = /ais-dev-.*\.run\.app/i.test(publicBaseUrl) || /localhost|127\.0\.0\.1/i.test(publicBaseUrl);
+    const isPreviewDomain =
+      /ais-dev-.*\.run\.app/i.test(publicBaseUrl) || /localhost|127\.0\.0\.1/i.test(publicBaseUrl);
     return res.json({
       publicUrl: publicBaseUrl,
       publicBaseUrl,
@@ -1023,6 +1055,11 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'sync:set_lock') {
+        syncHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
+        return;
+      }
+
       // Magic Calculator Teleport WebSocket channel (/calc <-> /c)
       if (type === 'calc:join') {
         const cRole = String(msg.role || '');
@@ -1064,6 +1101,11 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'calc:reset') {
         calcHub.resetRoutine();
+        return;
+      }
+
+      if (type === 'calc:set_lock') {
+        calcHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
         return;
       }
 
@@ -1113,6 +1155,11 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'deck:reset') {
         deckHub.resetRoutine();
+        return;
+      }
+
+      if (type === 'deck:set_lock') {
+        deckHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
         return;
       }
 
@@ -1199,6 +1246,11 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'combo:reset') {
         comboHub.resetRoutine();
+        return;
+      }
+
+      if (type === 'combo:set_lock') {
+        comboHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
         return;
       }
 

@@ -31,6 +31,10 @@ import {
   GENUINE_LARGE_CARD_WIDTH,
   PlayingCardShatterCanvas,
 } from './BicycleCardArt.tsx';
+import {
+  exitEdgeFullscreen,
+  useRoutineScreenLock,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface MagicComboSpectatorProps {
   simulated?: boolean;
@@ -92,6 +96,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
   const [idleLook, setIdleLook] = useState<CalcIdleLook>('calculator');
 
   const [stage, setStage] = useState<ComboSpectatorStage>('calc_standby');
+  const [routineLocked, setRoutineLocked] = useState(true);
 
   // Phase 1: Calculator state
   const [displayValue, setDisplayValue] = useState('0');
@@ -193,32 +198,10 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
     };
   }, [simulated]);
 
-  // Wake Lock keeps screen alive across both Calculator vanish and Card arrival
-  useEffect(() => {
-    if (simulated || typeof navigator === 'undefined') return;
-    let wakeLock: { release?: () => Promise<void> } | null = null;
-    const navWithWake = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
-    };
-    const acquire = async () => {
-      try {
-        if (navWithWake.wakeLock) {
-          wakeLock = await navWithWake.wakeLock.request('screen');
-        }
-      } catch {
-        // ignore
-      }
-    };
-    void acquire();
-    const onVis = () => {
-      if (document.visibilityState === 'visible') void acquire();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      void wakeLock?.release?.();
-    };
-  }, [simulated]);
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !simulated && routineLocked,
+    historyKey: 'comboSpectatorLocked',
+  });
 
   const triggerHaptic = useCallback(
     (pattern: number | number[]) => {
@@ -292,15 +275,8 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
         }
       }
     }
-    if (!document.fullscreenElement) {
-      const el = document.documentElement;
-      if (typeof el.requestFullscreen === 'function') {
-        el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-          el.requestFullscreen().catch(() => {});
-        });
-      }
-    }
-  }, [simulated, triggerHaptic, ensureDragonAudio]);
+    enforceLockGesture();
+  }, [enforceLockGesture, simulated, triggerHaptic, ensureDragonAudio]);
 
   // Phase 1: Shatter Calculator
   const startCalcShatter = useCallback(() => {
@@ -587,6 +563,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
           const msg = JSON.parse(event.data as string) as {
             type?: string;
             joinedAt?: number;
+            routineLocked?: boolean;
             calcConfig?: Parameters<typeof applyServerConfigs>[0];
             deckConfig?: Parameters<typeof applyServerConfigs>[1];
             teleport?: unknown;
@@ -597,8 +574,16 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
 
           if (msg.type === 'combo:ready' || msg.type === 'combo:config_sync') {
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
+            if (typeof msg.routineLocked === 'boolean') {
+              setRoutineLocked(msg.routineLocked);
+              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+            }
             applyServerConfigs(msg.calcConfig, msg.deckConfig);
+          } else if (msg.type === 'combo:lock_state' && typeof msg.routineLocked === 'boolean') {
+            setRoutineLocked(msg.routineLocked);
+            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'combo:calc_teleported' && msg.teleport) {
+            setRoutineLocked(true);
             handleIncomingCalcTeleport(msg.teleport as CalcTeleportPayload);
           } else if (msg.type === 'combo:calc_shatter_now') {
             if (msg.shatterRequestedAt && handledCalcShatterTsRef.current !== msg.shatterRequestedAt) {
@@ -608,12 +593,14 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
               startCalcShatter();
             }
           } else if (msg.type === 'combo:card_armed') {
+            setRoutineLocked(true);
             // If Calculator wasn't thrown yet, quietly settle into black screen waiting for the card throw
             if (stageRef.current === 'calc_standby') {
               stageRef.current = 'black_waiting_card';
               setStage('black_waiting_card');
             }
           } else if (msg.type === 'combo:card_teleported' && msg.teleport) {
+            setRoutineLocked(true);
             handleIncomingCardTeleport(msg.teleport as DeckTeleportPayload);
           } else if (msg.type === 'combo:card_shatter_now') {
             if (msg.shatterRequestedAt && handledCardShatterTsRef.current !== msg.shatterRequestedAt) {
@@ -623,6 +610,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
               startCardShatter();
             }
           } else if (msg.type === 'combo:reset') {
+            setRoutineLocked(true);
             if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
             if (msg.spectatorIdleLook === 'calculator' || msg.spectatorIdleLook === 'blank') {
               setIdleLook(msg.spectatorIdleLook);
@@ -671,6 +659,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
         if (!res.ok) return;
         const data = (await res.json()) as {
           serverNow?: number;
+          routineLocked?: boolean;
           calcConfig?: Parameters<typeof applyServerConfigs>[0];
           deckConfig?: Parameters<typeof applyServerConfigs>[1];
           calcTeleport?: CalcTeleportPayload;
@@ -681,8 +670,13 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
         if (joinedAtRef.current === 0 && typeof data.serverNow === 'number') {
           joinedAtRef.current = data.serverNow;
         }
+        if (typeof data.routineLocked === 'boolean') {
+          setRoutineLocked(data.routineLocked);
+          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
+        }
         applyServerConfigs(data.calcConfig, data.deckConfig);
         if (data.calcTeleport && handledCalcEventIdRef.current !== data.calcTeleport.eventId) {
+          setRoutineLocked(true);
           handleIncomingCalcTeleport(data.calcTeleport);
         }
         if (
@@ -694,6 +688,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
           startCalcShatter();
         }
         if (data.cardTeleport && handledCardEventIdRef.current !== data.cardTeleport.eventId) {
+          setRoutineLocked(true);
           handleIncomingCardTeleport(data.cardTeleport);
         }
         if (
@@ -726,6 +721,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
     applyServerConfigs,
     handleIncomingCalcTeleport,
     handleIncomingCardTeleport,
+    simulated,
     startCalcShatter,
     startCardShatter,
     stopDragonAudio,
@@ -748,9 +744,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
       fetch('/api/combo/card-vanished', { method: 'POST' }).catch(() => {});
       if (cardAfterVanish === 'google_replace') {
         vanishExitTimerRef.current = setTimeout(() => {
-          if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-            document.exitFullscreen().catch(() => {});
-          }
+          exitEdgeFullscreen();
           window.location.replace('https://www.google.com');
         }, 900);
       }

@@ -36,6 +36,7 @@ export interface ComboHubPublicState {
   calcConfig: CalcConfig;
   deckConfig: DeckConfig;
   spectatorCount: number;
+  routineLocked: boolean;
   phase: ComboPhase;
   lastCalcTeleport: CalcTeleportPayload | null;
   calcShatterRequestedAt: number | null;
@@ -62,6 +63,7 @@ export class ComboTeleportHub {
   private calcHub: CalcTeleportHub;
   private deckHub: DeckTeleportHub;
 
+  private routineLocked = true;
   private phase: ComboPhase = 'calc_idle';
   private lastCalcTeleport: CalcTeleportPayload | null = null;
   private calcShatterRequestedAt: number | null = null;
@@ -82,6 +84,7 @@ export class ComboTeleportHub {
       calcConfig: this.calcHub.getPublicState().config,
       deckConfig: this.deckHub.getPublicState().config,
       spectatorCount: this.spectators.size,
+      routineLocked: this.routineLocked,
       phase: this.phase,
       lastCalcTeleport: this.lastCalcTeleport ? { ...this.lastCalcTeleport } : null,
       calcShatterRequestedAt: this.calcShatterRequestedAt,
@@ -111,6 +114,7 @@ export class ComboTeleportHub {
       type: 'combo:ready',
       spectatorId: entry.id,
       joinedAt: entry.joinedAt,
+      routineLocked: this.routineLocked,
       phase: this.phase,
       calcConfig: {
         theme: calcCfg.theme,
@@ -208,6 +212,7 @@ export class ComboTeleportHub {
       triggeredAt: Date.now(),
     };
 
+    this.routineLocked = true;
     this.phase = 'calc_teleported';
     this.lastCalcTeleport = payload;
     this.calcShatterRequestedAt = null;
@@ -254,6 +259,7 @@ export class ComboTeleportHub {
 
   // Magician long-presses upper side on black vanished screen -> activates Card trick seamlessly
   activateCardPhase(): ComboHubPublicState {
+    this.routineLocked = true;
     this.phase = 'card_active';
     this.cardActivatedAt = Date.now();
     for (const [ws] of this.spectators.entries()) {
@@ -309,6 +315,7 @@ export class ComboTeleportHub {
       triggeredAt: Date.now(),
     };
 
+    this.routineLocked = true;
     this.phase = 'card_teleported';
     this.lastCardTeleport = payload;
     this.cardShatterRequestedAt = null;
@@ -359,8 +366,18 @@ export class ComboTeleportHub {
     return this.getPublicState();
   }
 
+  setRoutineLocked(locked: boolean): ComboHubPublicState {
+    this.routineLocked = Boolean(locked);
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, { type: 'combo:lock_state', routineLocked: this.routineLocked });
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
   resetRoutine(): ComboHubPublicState {
     const calcCfg = this.calcHub.getPublicState().config;
+    this.routineLocked = true;
     this.phase = 'calc_idle';
     this.lastCalcTeleport = null;
     this.calcShatterRequestedAt = null;
@@ -371,6 +388,7 @@ export class ComboTeleportHub {
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
         type: 'combo:reset',
+        routineLocked: true,
         theme: calcCfg.theme,
         spectatorIdleLook: calcCfg.spectatorIdleLook,
       });
@@ -381,6 +399,7 @@ export class ComboTeleportHub {
 
   pollForSpectator(sinceTs: number): {
     serverNow: number;
+    routineLocked: boolean;
     phase: ComboPhase;
     calcConfig: {
       theme: CalcTheme;
@@ -407,6 +426,7 @@ export class ComboTeleportHub {
 
     const result: ReturnType<ComboTeleportHub['pollForSpectator']> = {
       serverNow: now,
+      routineLocked: this.routineLocked,
       phase: this.phase,
       calcConfig: {
         theme: calcCfg.theme,

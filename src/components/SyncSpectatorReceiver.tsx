@@ -18,8 +18,11 @@ import {
   detectDeviceBrowserThemeAsync,
   detectDeviceBrowserThemeSync,
   getBrowserVisualTokens,
-  useDoubleTapFullscreen,
 } from './ChromeSharedUI.tsx';
+import {
+  exitEdgeFullscreen,
+  useRoutineScreenLock,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface SyncTriggerPayload {
   id: string;
@@ -80,14 +83,16 @@ export function SyncSpectatorReceiver({
   const effectiveBrowserTheme: ResolvedBrowserTheme =
     browserThemeMode === 'auto' ? detectedBrowserTheme : browserThemeMode;
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
-  const { isFullscreen, handleContainerClick, exitFullscreen } = useDoubleTapFullscreen(simulated);
+  const [routineLocked, setRoutineLocked] = useState(true);
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !simulated && routineLocked,
+    historyKey: 'webSpectatorLocked',
+  });
   const joinedAtRef = useRef<number>(Date.now());
   const redirectedRef = useRef<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onSimulatedRef = useRef(onSimulatedRedirect);
   onSimulatedRef.current = onSimulatedRedirect;
-  const exitFullscreenRef = useRef(exitFullscreen);
-  exitFullscreenRef.current = exitFullscreen;
 
   useEffect(() => {
     let active = true;
@@ -130,36 +135,7 @@ export function SyncSpectatorReceiver({
     };
   }, [simulated]);
 
-  // Keep face-down phone awake & connected while on the table
-  useEffect(() => {
-    if (simulated || typeof navigator === 'undefined') return;
-    let wakeLock: { release?: () => Promise<void> } | null = null;
-    const navWithWake = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
-    };
-
-    const requestLock = async () => {
-      try {
-        if (navWithWake.wakeLock) {
-          wakeLock = await navWithWake.wakeLock.request('screen');
-        }
-      } catch {
-        // ignore if unsupported
-      }
-    };
-
-    void requestLock();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void requestLock();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      void wakeLock?.release?.();
-    };
-  }, [simulated]);
+  // Screen WakeLock + edge-to-edge fullscreen + hardware back guard managed by useRoutineScreenLock above
 
   // Live WebSocket + resilient HTTP poll listener for instant REAL redirect
   useEffect(() => {
@@ -177,7 +153,7 @@ export function SyncSpectatorReceiver({
       }
       if (redirectedRef.current) return;
       redirectedRef.current = true;
-      exitFullscreenRef.current();
+      exitEdgeFullscreen();
       window.location.replace(trigger.targetUrl);
     };
 
@@ -198,6 +174,7 @@ export function SyncSpectatorReceiver({
           const msg = JSON.parse(event.data as string) as {
             type?: string;
             armed?: boolean;
+            routineLocked?: boolean;
             spectatorLook?: SpectatorLookMode;
             browserTheme?: BrowserTheme;
             joinedAt?: number;
@@ -207,6 +184,10 @@ export function SyncSpectatorReceiver({
             if (typeof msg.joinedAt === 'number') {
               joinedAtRef.current = msg.joinedAt;
             }
+            if (typeof msg.routineLocked === 'boolean') {
+              setRoutineLocked(msg.routineLocked);
+              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+            }
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
             }
@@ -214,9 +195,12 @@ export function SyncSpectatorReceiver({
               setBrowserThemeMode(msg.browserTheme);
             }
             if (msg.armed === false && !simulated) {
-              exitFullscreenRef.current();
+              exitEdgeFullscreen();
               window.location.replace('https://www.google.com');
             }
+          } else if (msg.type === 'sync:lock_state' && typeof msg.routineLocked === 'boolean') {
+            setRoutineLocked(msg.routineLocked);
+            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'sync:look') {
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
@@ -252,10 +236,15 @@ export function SyncSpectatorReceiver({
         if (!res.ok) return;
         const data = (await res.json()) as {
           armed?: boolean;
+          routineLocked?: boolean;
           spectatorLook?: SpectatorLookMode;
           browserTheme?: BrowserTheme;
           redirect?: SyncTriggerPayload;
         };
+        if (typeof data.routineLocked === 'boolean') {
+          setRoutineLocked(data.routineLocked);
+          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
+        }
         if (data.spectatorLook === 'favorites' || data.spectatorLook === 'chrome_google') {
           setLookMode(data.spectatorLook);
         }
@@ -263,7 +252,7 @@ export function SyncSpectatorReceiver({
           setBrowserThemeMode(data.browserTheme);
         }
         if (data.armed === false && !simulated) {
-          exitFullscreenRef.current();
+          exitEdgeFullscreen();
           window.location.replace('https://www.google.com');
           return;
         }
@@ -285,7 +274,7 @@ export function SyncSpectatorReceiver({
 
   const navigateCleanly = (url: string) => {
     if (simulated) return;
-    exitFullscreen();
+    exitEdgeFullscreen();
     window.location.replace(url);
   };
 
@@ -343,7 +332,8 @@ export function SyncSpectatorReceiver({
   }
 
   const browserTokens = getBrowserVisualTokens(effectiveBrowserTheme);
-  const showMaskedChrome = isFullscreen || simulated;
+  // Head bar & nav bar remain strictly hidden on Spectator's live phone until Magician ends trick
+  const showMaskedChrome = simulated;
 
   const maskedTopBar = showMaskedChrome ? (
     <ChromeMaskedTopBar
@@ -367,10 +357,13 @@ export function SyncSpectatorReceiver({
     const quickShortcuts = FAVORITE_SITES.slice(0, 4);
     return (
       <div
-        onClick={handleContainerClick}
+        onPointerDown={() => {
+          if (!simulated && routineLocked) enforceLockGesture();
+        }}
+        onContextMenu={(e) => e.preventDefault()}
         className={`${
-          simulated ? 'min-h-[420px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
-        } bg-white text-[#202124] flex flex-col ${browserTokens.rootFontClass}`}
+          simulated ? 'min-h-[420px] rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-[100dvh]'
+        } bg-white text-[#202124] flex flex-col select-none ${browserTokens.rootFontClass}`}
       >
         {maskedTopBar}
 
@@ -440,10 +433,13 @@ export function SyncSpectatorReceiver({
   // Default: Google + Search Google or type a URL + 9 Shortcuts (Device-matched browser UI)
   return (
     <div
-      onClick={handleContainerClick}
+      onPointerDown={() => {
+        if (!simulated && routineLocked) enforceLockGesture();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
       className={`${
-        simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-screen'
-      } bg-white text-[#202124] flex flex-col ${browserTokens.rootFontClass}`}
+        simulated ? 'rounded-2xl border border-slate-200 overflow-hidden' : 'min-h-[100dvh]'
+      } bg-white text-[#202124] flex flex-col select-none ${browserTokens.rootFontClass}`}
     >
       {maskedTopBar}
 

@@ -17,6 +17,10 @@ import {
   detectDeviceCalcThemeSync,
   type CalcKey,
 } from './CalculatorFace.tsx';
+import {
+  exitEdgeFullscreen,
+  useRoutineScreenLock,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface MagicCalculatorSpectatorProps {
   simulated?: boolean;
@@ -59,6 +63,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   const [shatterDelaySec, setShatterDelaySec] = useState(5);
   const [afterVanish, setAfterVanish] = useState<CalcAfterVanish>('google_replace');
   const [spectatorVibration, setSpectatorVibration] = useState<CalcSpectatorVibration>('strong');
+  const [routineLocked, setRoutineLocked] = useState(true);
 
   // Local working calculator state in standby (so if spectator taps before throw, it works genuinely)
   const [localAcc, setLocalAcc] = useState<number | null>(null);
@@ -138,6 +143,11 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     [simulated]
   );
 
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !simulated && routineLocked,
+    historyKey: 'calcSpectatorLocked',
+  });
+
   // Android Chrome requires at least one user touch gesture to unlock remote navigator.vibrate()
   const primeSpectatorSession = useCallback(() => {
     if (simulated || typeof document === 'undefined') return;
@@ -145,46 +155,8 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       hapticsPrimedRef.current = true;
       triggerHaptic(1);
     }
-    if (!document.fullscreenElement) {
-      const el = document.documentElement;
-      if (typeof el.requestFullscreen === 'function') {
-        el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-          el.requestFullscreen().catch(() => {});
-        });
-      }
-    }
-  }, [simulated, triggerHaptic]);
-
-  // Keep face-down phone awake while on the table
-  useEffect(() => {
-    if (simulated || typeof navigator === 'undefined') return;
-    let wakeLock: { release?: () => Promise<void> } | null = null;
-    const navWithWake = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
-    };
-
-    const requestLock = async () => {
-      try {
-        if (navWithWake.wakeLock) {
-          wakeLock = await navWithWake.wakeLock.request('screen');
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    void requestLock();
-    const onVis = () => {
-      if (document.visibilityState === 'visible') {
-        void requestLock();
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      void wakeLock?.release?.();
-    };
-  }, [simulated]);
+    enforceLockGesture();
+  }, [enforceLockGesture, simulated, triggerHaptic]);
 
   const startShatter = useCallback(() => {
     if (shatterTimerRef.current) {
@@ -309,6 +281,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           const msg = JSON.parse(event.data as string) as {
             type?: string;
             joinedAt?: number;
+            routineLocked?: boolean;
             theme?: CalcTheme;
             spectatorIdleLook?: CalcIdleLook;
             shatterMode?: CalcShatterMode;
@@ -321,6 +294,10 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
 
           if (msg.type === 'calc:ready' || msg.type === 'calc:config_sync') {
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
+            if (typeof msg.routineLocked === 'boolean') {
+              setRoutineLocked(msg.routineLocked);
+              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+            }
             if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
             if (msg.spectatorIdleLook === 'calculator' || msg.spectatorIdleLook === 'blank') {
               setIdleLook(msg.spectatorIdleLook);
@@ -339,7 +316,11 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             ) {
               setSpectatorVibration(msg.spectatorVibration);
             }
+          } else if (msg.type === 'calc:lock_state' && typeof msg.routineLocked === 'boolean') {
+            setRoutineLocked(msg.routineLocked);
+            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'calc:teleported' && msg.teleport) {
+            setRoutineLocked(true);
             handleIncomingTeleport(msg.teleport);
           } else if (msg.type === 'calc:shatter_now') {
             if (msg.shatterRequestedAt && handledShatterTsRef.current !== msg.shatterRequestedAt) {
@@ -349,6 +330,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
               startShatter();
             }
           } else if (msg.type === 'calc:reset') {
+            setRoutineLocked(true);
             if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
             handledEventIdRef.current = null;
             handledShatterTsRef.current = null;
@@ -382,12 +364,17 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         const res = await fetch(`/api/calc/poll?since=${joinedAtRef.current}`, { cache: 'no-store' });
         if (!res.ok) return;
         const data = (await res.json()) as {
+          routineLocked?: boolean;
           theme?: CalcTheme;
           spectatorIdleLook?: CalcIdleLook;
           spectatorVibration?: CalcSpectatorVibration;
           teleport?: CalcTeleportPayload;
           shatterRequestedAt?: number | null;
         };
+        if (typeof data.routineLocked === 'boolean') {
+          setRoutineLocked(data.routineLocked);
+          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
+        }
         if (isValidCalcTheme(data.theme)) setThemeMode(data.theme);
         if (data.spectatorIdleLook === 'calculator' || data.spectatorIdleLook === 'blank') {
           setIdleLook(data.spectatorIdleLook);
@@ -400,6 +387,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           setSpectatorVibration(data.spectatorVibration);
         }
         if (data.teleport && handledEventIdRef.current !== data.teleport.eventId) {
+          setRoutineLocked(true);
           handleIncomingTeleport(data.teleport);
         }
         if (
@@ -424,7 +412,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
       ws?.close();
     };
-  }, [handleIncomingTeleport, startShatter]);
+  }, [handleIncomingTeleport, simulated, startShatter]);
 
   const handleShatterComplete = useCallback(() => {
     setStage('vanished');
@@ -432,9 +420,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       fetch('/api/calc/vanished', { method: 'POST' }).catch(() => {});
       if (afterVanish === 'google_replace') {
         vanishExitTimerRef.current = setTimeout(() => {
-          if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-            document.exitFullscreen().catch(() => {});
-          }
+          exitEdgeFullscreen();
           window.location.replace('https://www.google.com');
         }, 900);
       }

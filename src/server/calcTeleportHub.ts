@@ -72,6 +72,7 @@ export interface CalcTeleportPayload {
 export interface CalcHubPublicState {
   config: CalcConfig;
   spectatorCount: number;
+  routineLocked: boolean;
   phase: CalcPhase;
   lastTeleport: CalcTeleportPayload | null;
   shatterRequestedAt: number | null;
@@ -149,6 +150,7 @@ export class CalcTeleportHub {
     spectatorVibration: 'strong',
   };
 
+  private routineLocked = true;
   private phase: CalcPhase = 'idle';
   private lastTeleport: CalcTeleportPayload | null = null;
   private shatterRequestedAt: number | null = null;
@@ -159,6 +161,7 @@ export class CalcTeleportHub {
     return {
       config: { ...this.config },
       spectatorCount: this.spectators.size,
+      routineLocked: this.routineLocked,
       phase: this.phase,
       lastTeleport: this.lastTeleport ? { ...this.lastTeleport } : null,
       shatterRequestedAt: this.shatterRequestedAt,
@@ -182,6 +185,7 @@ export class CalcTeleportHub {
       type: 'calc:ready',
       spectatorId: entry.id,
       joinedAt: entry.joinedAt,
+      routineLocked: this.routineLocked,
       theme: this.config.theme,
       spectatorIdleLook: this.config.spectatorIdleLook,
       shatterMode: this.config.shatterMode,
@@ -327,6 +331,7 @@ export class CalcTeleportHub {
       triggeredAt: Date.now(),
     };
 
+    this.routineLocked = true;
     this.phase = 'teleported';
     this.lastTeleport = payload;
     this.shatterRequestedAt = null;
@@ -365,13 +370,24 @@ export class CalcTeleportHub {
     return this.getPublicState();
   }
 
+  setRoutineLocked(locked: boolean): CalcHubPublicState {
+    this.routineLocked = Boolean(locked);
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, { type: 'calc:lock_state', routineLocked: this.routineLocked });
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
   resetRoutine(): CalcHubPublicState {
+    this.routineLocked = true;
     this.phase = 'idle';
     this.lastTeleport = null;
     this.shatterRequestedAt = null;
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
         type: 'calc:reset',
+        routineLocked: true,
         theme: this.config.theme,
         spectatorIdleLook: this.config.spectatorIdleLook,
       });
@@ -381,6 +397,7 @@ export class CalcTeleportHub {
   }
 
   pollForSpectator(sinceTs: number): {
+    routineLocked: boolean;
     theme: CalcTheme;
     spectatorIdleLook: CalcIdleLook;
     shatterMode: CalcShatterMode;
@@ -392,6 +409,7 @@ export class CalcTeleportHub {
   } {
     const now = Date.now();
     const base = {
+      routineLocked: this.routineLocked,
       theme: this.config.theme,
       spectatorIdleLook: this.config.spectatorIdleLook,
       shatterMode: this.config.shatterMode,

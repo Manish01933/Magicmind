@@ -45,6 +45,12 @@ import {
 import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
 import { MagicComboSpectator } from './MagicComboSpectator.tsx';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useRoutineScreenLock,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface MagicComboMagicianProps {
   onBackToLauncher?: () => void;
@@ -112,6 +118,7 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       afterVanishAction: 'black_locked',
     },
     spectatorCount: 0,
+    routineLocked: true,
     phase: 'calc_idle',
     lastCalcTeleport: null,
     calcShatterRequestedAt: null,
@@ -134,7 +141,12 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [showPreview, setShowPreview] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => {
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
+      ? 'https://m01.in'
+      : window.location.origin;
+  });
   const [localDeviceTheme, setLocalDeviceTheme] = useState<ResolvedCalcTheme>(() =>
     detectDeviceCalcThemeSync()
   );
@@ -237,29 +249,56 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
     }
   }, []);
 
-  const enterLockedFullscreen = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    if (document.fullscreenElement) return;
-    const el = document.documentElement;
-    if (typeof el.requestFullscreen === 'function') {
-      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-        el.requestFullscreen().catch(() => {});
-      });
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !controlsUnlocked && !showPreview,
+    historyKey: 'comboLocked',
+  });
+
+  const syncRemoteLock = useCallback((locked: boolean) => {
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'combo:set_lock', locked }));
     }
+    fetch('/api/combo/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked }),
+    }).catch(() => {});
   }, []);
 
-  const exitFullscreenClean = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-      document.exitFullscreen().catch(() => {});
+  const clearUnlockTimers = useCallback(() => {
+    calcUnlockStartRef.current = null;
+    if (calcUnlockTimerRef.current) {
+      clearTimeout(calcUnlockTimerRef.current);
+      calcUnlockTimerRef.current = null;
+    }
+    bgHoldStartRef.current = null;
+    if (bgPrimaryTimerRef.current) {
+      clearTimeout(bgPrimaryTimerRef.current);
+      bgPrimaryTimerRef.current = null;
+    }
+    if (bgUnlockTimerRef.current) {
+      clearTimeout(bgUnlockTimerRef.current);
+      bgUnlockTimerRef.current = null;
     }
   }, []);
 
   const unlockControlsBar = useCallback(() => {
+    clearUnlockTimers();
+    bgHoldFiredRef.current = true;
     vibrateLight([22, 35, 22]);
     setControlsUnlocked(true);
-    exitFullscreenClean();
-  }, [exitFullscreenClean, vibrateLight]);
+    exitEdgeFullscreen();
+    syncRemoteLock(false);
+  }, [clearUnlockTimers, syncRemoteLock, vibrateLight]);
+
+  const relockRoutine = useCallback(() => {
+    setControlsUnlocked(false);
+    setMenuOpen(false);
+    requestEdgeFullscreen();
+    syncRemoteLock(true);
+  }, [syncRemoteLock]);
+
+  const { registerTap: registerUnlockTripleTap } = useTripleTapDetector(unlockControlsBar);
 
   const spectatorUrl = useMemo(
     () => `${publicOrigin.replace(/\/+$/, '')}/x`,
@@ -270,7 +309,7 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
     [spectatorUrl]
   );
 
-  // Page setup: pure black background, preload card back, guard hardware back swipe
+  // Page setup: pure black background, preload card back
   useEffect(() => {
     const preload = new Image();
     preload.src = BICYCLE_RIDER_BACK_URL;
@@ -289,15 +328,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
   }, [stage]);
 
   useEffect(() => {
-    window.history.pushState({ comboLocked: true }, '', window.location.pathname);
-    const onPopState = () => {
-      if (!controlsUnlockedRef.current) {
-        window.history.pushState({ comboLocked: true }, '', window.location.pathname);
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+    syncRemoteLock(true);
+  }, [syncRemoteLock]);
 
   // Resolve public origin
   useEffect(() => {
@@ -505,8 +537,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       return;
     }
 
-    if (!controlsUnlocked && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlocked) {
+      enforceLockGesture();
     }
 
     if (k === 'AC') {
@@ -973,8 +1005,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-combo-unlocked-bar="true"]')) return;
 
-    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlockedRef.current) {
+      enforceLockGesture();
     }
 
     if (suppressCalcResetTimerRef.current) {
@@ -982,6 +1014,14 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       suppressCalcResetTimerRef.current = null;
     }
     suppressCalcClickRef.current = false;
+
+    if (!controlsUnlockedRef.current && e.clientY < window.innerHeight * 0.34) {
+      if (registerUnlockTripleTap(e.clientX, e.clientY)) {
+        suppressCalcClickRef.current = true;
+        calcDragStartRef.current = null;
+        return;
+      }
+    }
 
     clearCalcUnlockHold();
     if (!controlsUnlockedRef.current) {
@@ -1048,11 +1088,19 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-combo-unlocked-bar="true"]')) return;
 
-    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlockedRef.current) {
+      enforceLockGesture();
     }
 
     if (e.isPrimary && !target?.closest('[data-card-interactive="true"]')) {
+      const h = window.innerHeight || 1;
+      const inEdgeUnlockZone = e.clientY < h * 0.24 || e.clientY > h * 0.85;
+      if (!controlsUnlockedRef.current && inEdgeUnlockZone) {
+        if (registerUnlockTripleTap(e.clientX, e.clientY)) {
+          return;
+        }
+      }
+
       bgHoldFiredRef.current = false;
       clearBgHold();
       const touchX = e.clientX;
@@ -1060,7 +1108,7 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       bgHoldStartRef.current = { pointerId: e.pointerId, x: touchX, y: touchY };
 
       if (stageRef.current === 'calc_vanished_black') {
-        const isUpperSide = touchY < (window.innerHeight || 1) * 0.45;
+        const isUpperSide = touchY < h * 0.45;
         if (isUpperSide) {
           bgPrimaryTimerRef.current = setTimeout(() => {
             bgPrimaryTimerRef.current = null;
@@ -1074,7 +1122,6 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
         bgPrimaryTimerRef.current = setTimeout(() => {
           bgPrimaryTimerRef.current = null;
           const w = window.innerWidth || 1;
-          const h = window.innerHeight || 1;
           const isUpper = touchY < h * 0.5;
           const isLeft = touchX < w * 0.5;
           const zoneIdx = isUpper ? (isLeft ? 0 : 1) : isLeft ? 2 : 3;
@@ -1088,8 +1135,6 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
 
       // Strict 5-second stationary hold unlocks hidden controls bar
       bgUnlockTimerRef.current = setTimeout(() => {
-        clearBgHold();
-        bgHoldFiredRef.current = true;
         if (!controlsUnlockedRef.current) {
           unlockControlsBar();
         }
@@ -1097,13 +1142,18 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
     }
   };
 
-  const handleBlackOrCardSurfaceClick = () => {
+  const handleBlackOrCardSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
     clearBgHold();
     if (bgHoldFiredRef.current) {
       bgHoldFiredRef.current = false;
       return;
     }
     if (menuOpen) return;
+
+    const h = window.innerHeight || 1;
+    if (e.clientY < h * 0.14 || e.clientY > h * 0.88) {
+      return;
+    }
 
     if (stage === 'calc_vanished_black') {
       if (hubState.phase === 'calc_teleported') {
@@ -1113,8 +1163,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
     }
 
     if (stage === 'card_blank_waiting') {
-      if (!controlsUnlocked && !document.fullscreenElement) {
-        enterLockedFullscreen();
+      if (!controlsUnlocked) {
+        enforceLockGesture();
       }
       vibrateLight([16]);
       cardLastTapRef.current = 0;
@@ -1176,8 +1226,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       return;
     }
 
-    if (!controlsUnlocked && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlocked) {
+      enforceLockGesture();
     }
 
     const now = Date.now();
@@ -1280,7 +1330,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
           <button
             type="button"
             onClick={() => {
-              exitFullscreenClean();
+              exitEdgeFullscreen();
+              syncRemoteLock(false);
               onBackToLauncher?.();
             }}
             className="min-h-[44px] px-3.5 rounded-full bg-white/12 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md"
@@ -1305,11 +1356,7 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
 
             <button
               type="button"
-              onClick={() => {
-                setControlsUnlocked(false);
-                setMenuOpen(false);
-                enterLockedFullscreen();
-              }}
+              onClick={relockRoutine}
               className="min-h-[44px] px-3.5 rounded-full bg-white/12 active:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -1356,15 +1403,12 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
             onKeyPress={handleCalcKeyPress}
             showUnlockedBar={controlsUnlocked && !isCalcFloating}
             onBackClick={() => {
-              exitFullscreenClean();
+              exitEdgeFullscreen();
+              syncRemoteLock(false);
               onBackToLauncher?.();
             }}
             onMenuClick={() => setMenuOpen(true)}
-            onLockClick={() => {
-              setControlsUnlocked(false);
-              setMenuOpen(false);
-              enterLockedFullscreen();
-            }}
+            onLockClick={relockRoutine}
             connectedDot={hubState.spectatorCount > 0 || forceLocked}
           />
         </div>
@@ -1488,7 +1532,8 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    exitFullscreenClean();
+                    exitEdgeFullscreen();
+                    syncRemoteLock(false);
                     onBackToLauncher();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1"
@@ -1513,11 +1558,7 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setControlsUnlocked(false);
-                  enterLockedFullscreen();
-                }}
+                onClick={relockRoutine}
                 className="min-h-[44px] px-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
               >
                 Lock Fullscreen

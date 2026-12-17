@@ -74,7 +74,9 @@ export async function callOpenRouterChat(params: {
   if (!apiKey) return null;
 
   const model = getOpenRouterModel();
-  const referer = process.env.PUBLIC_APP_URL?.trim() || 'https://www.19cart.shop';
+  const rawReferer = process.env.PUBLIC_APP_URL?.trim() || '';
+  const referer =
+    rawReferer && !/19cart\.shop/i.test(rawReferer) ? rawReferer : 'https://m01.in';
 
   try {
     const res = await fetch(OPENROUTER_API_URL, {

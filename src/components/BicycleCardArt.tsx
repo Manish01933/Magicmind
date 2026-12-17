@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { type CardRank, type CardSuit } from '../server/deckTeleportHub.ts';
+import { createRisingSmokeSystem } from './SmokeEffectEngine.ts';
 
 export const BICYCLE_DECK_ART_URL = '/assets/aistudio/_001-100___20__8df7c3e9.jpg';
 export const BICYCLE_RIDER_BACK_URL = '/assets/aistudio/8006b_be06a613.jpg';
@@ -997,6 +998,8 @@ export function PlayingCardShatterCanvas({
       }
     }
 
+    const smoke = createRisingSmokeSystem(width, height);
+
     let animId = 0;
     const startTs = performance.now();
     let lastTs = startTs;
@@ -1007,9 +1010,13 @@ export function PlayingCardShatterCanvas({
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
 
+      smoke.step(dt, elapsed);
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, width, height);
+
+      smoke.renderBack(ctx, elapsed);
 
       let alive = 0;
       for (const p of shards) {
@@ -1076,7 +1083,9 @@ export function PlayingCardShatterCanvas({
         ctx.restore();
       }
 
-      if (alive === 0 && !done) {
+      smoke.renderFront(ctx, elapsed);
+
+      if (alive === 0 && smoke.isComplete(elapsed) && !done) {
         done = true;
         onCompleteRef.current();
         return;

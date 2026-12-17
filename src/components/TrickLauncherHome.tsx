@@ -71,7 +71,12 @@ const PRESET_LABEL: Record<CalcConfig['activePreset'], string> = {
 };
 
 export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
-  const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => {
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
+      ? 'https://m01.in'
+      : window.location.origin;
+  });
   const [webSpectators, setWebSpectators] = useState(0);
   const [calcSpectators, setCalcSpectators] = useState(0);
   const [deckSpectators, setDeckSpectators] = useState(0);
@@ -244,13 +249,23 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     }
   };
 
+  const lockHubSession = (ns: 'sync' | 'calc' | 'deck' | 'combo') => {
+    fetch(`/api/${ns}/lock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: true }),
+    }).catch(() => {});
+  };
+
   const launchWebFullscreen = () => {
     requestEdgeFullscreen();
+    lockHubSession('sync');
     onSelectTrick('web');
   };
 
   const launchCalculatorFullscreen = () => {
     requestEdgeFullscreen();
+    lockHubSession('calc');
     void flushPendingCalcConfig().finally(() => {
       onSelectTrick('calc');
     });
@@ -258,6 +273,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
   const launchDeckFullscreen = () => {
     requestEdgeFullscreen();
+    lockHubSession('deck');
     void flushPendingDeckConfig().finally(() => {
       onSelectTrick('deck');
     });
@@ -265,6 +281,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
   const launchComboFullscreen = () => {
     requestEdgeFullscreen();
+    lockHubSession('combo');
     void Promise.all([flushPendingCalcConfig(), flushPendingDeckConfig()]).finally(() => {
       onSelectTrick('combo');
     });
@@ -588,7 +605,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
         </main>
       </div>
 
-      {/* Calculator Force Settings Sheet right on 19cart.shop */}
+      {/* Calculator Force Settings Sheet right on m01.in */}
       {calcSettingsOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
@@ -643,7 +660,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
         </div>
       )}
 
-      {/* Bicycle Deck Force Settings Sheet right on 19cart.shop */}
+      {/* Bicycle Deck Force Settings Sheet right on m01.in */}
       {deckSettingsOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
@@ -698,7 +715,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
         </div>
       )}
 
-      {/* Combo (Calc + Card) Settings Sheet right on 19cart.shop */}
+      {/* Combo (Calc + Card) Settings Sheet right on m01.in */}
       {comboSettingsOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"

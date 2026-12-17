@@ -14,6 +14,10 @@ import {
   GENUINE_LARGE_CARD_WIDTH,
   PlayingCardShatterCanvas,
 } from './BicycleCardArt.tsx';
+import {
+  exitEdgeFullscreen,
+  useRoutineScreenLock,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface MagicDeckSpectatorProps {
   simulated?: boolean;
@@ -56,6 +60,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
   const [spectatorVibration, setSpectatorVibration] = useState<DeckVibrationMode>('strong');
   const [afterVanish, setAfterVanish] = useState<DeckAfterVanish>('black_locked');
   const [flashActive, setFlashActive] = useState(false);
+  const [routineLocked, setRoutineLocked] = useState(true);
 
   const joinedAtRef = useRef<number>(0);
   const handledEventIdRef = useRef<string | null>(null);
@@ -110,32 +115,10 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
     };
   }, [simulated]);
 
-  // Keep locked-looking black phone awake on the table
-  useEffect(() => {
-    if (simulated || typeof navigator === 'undefined') return;
-    let wakeLock: { release?: () => Promise<void> } | null = null;
-    const navWithWake = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
-    };
-    const acquire = async () => {
-      try {
-        if (navWithWake.wakeLock) {
-          wakeLock = await navWithWake.wakeLock.request('screen');
-        }
-      } catch {
-        // ignore
-      }
-    };
-    void acquire();
-    const onVis = () => {
-      if (document.visibilityState === 'visible') void acquire();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      void wakeLock?.release?.();
-    };
-  }, [simulated]);
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !simulated && routineLocked,
+    historyKey: 'deckSpectatorLocked',
+  });
 
   const triggerHaptic = useCallback(
     (pattern: number | number[]) => {
@@ -209,15 +192,8 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         }
       }
     }
-    if (!document.fullscreenElement) {
-      const el = document.documentElement;
-      if (typeof el.requestFullscreen === 'function') {
-        el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-          el.requestFullscreen().catch(() => {});
-        });
-      }
-    }
-  }, [simulated, triggerHaptic, ensureDragonAudio]);
+    enforceLockGesture();
+  }, [enforceLockGesture, simulated, triggerHaptic, ensureDragonAudio]);
 
   const startShatter = useCallback(() => {
     if (shatterTimerRef.current) {
@@ -345,6 +321,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
           const msg = JSON.parse(event.data as string) as {
             type?: string;
             joinedAt?: number;
+            routineLocked?: boolean;
             shatterDelaySec?: number;
             brightLightFlash?: boolean;
             spectatorVibration?: DeckVibrationMode;
@@ -355,6 +332,10 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
 
           if (msg.type === 'deck:ready' || msg.type === 'deck:config_sync') {
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
+            if (typeof msg.routineLocked === 'boolean') {
+              setRoutineLocked(msg.routineLocked);
+              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+            }
             if (typeof msg.shatterDelaySec === 'number') setShatterDelaySec(msg.shatterDelaySec);
             if (typeof msg.brightLightFlash === 'boolean') setBrightLightFlash(msg.brightLightFlash);
             if (
@@ -370,7 +351,11 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
             ) {
               setAfterVanish(msg.afterVanishAction);
             }
+          } else if (msg.type === 'deck:lock_state' && typeof msg.routineLocked === 'boolean') {
+            setRoutineLocked(msg.routineLocked);
+            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'deck:teleported' && msg.teleport) {
+            setRoutineLocked(true);
             handleIncomingTeleport(msg.teleport);
           } else if (msg.type === 'deck:shatter_now') {
             if (msg.shatterRequestedAt && handledShatterTsRef.current !== msg.shatterRequestedAt) {
@@ -380,6 +365,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
               startShatter();
             }
           } else if (msg.type === 'deck:reset') {
+            setRoutineLocked(true);
             handledEventIdRef.current = null;
             handledShatterTsRef.current = null;
             if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
@@ -416,6 +402,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         if (!res.ok) return;
         const data = (await res.json()) as {
           serverNow?: number;
+          routineLocked?: boolean;
           shatterDelaySec?: number;
           brightLightFlash?: boolean;
           spectatorVibration?: DeckVibrationMode;
@@ -425,6 +412,10 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         };
         if (joinedAtRef.current === 0 && typeof data.serverNow === 'number') {
           joinedAtRef.current = data.serverNow;
+        }
+        if (typeof data.routineLocked === 'boolean') {
+          setRoutineLocked(data.routineLocked);
+          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
         }
         if (typeof data.shatterDelaySec === 'number') setShatterDelaySec(data.shatterDelaySec);
         if (typeof data.brightLightFlash === 'boolean') setBrightLightFlash(data.brightLightFlash);
@@ -442,6 +433,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
           setAfterVanish(data.afterVanishAction);
         }
         if (data.teleport && handledEventIdRef.current !== data.teleport.eventId) {
+          setRoutineLocked(true);
           handleIncomingTeleport(data.teleport);
         }
         if (
@@ -468,7 +460,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
       stopDragonAudio();
       ws?.close();
     };
-  }, [handleIncomingTeleport, startShatter, stopDragonAudio]);
+  }, [handleIncomingTeleport, simulated, startShatter, stopDragonAudio]);
 
   const handleShatterComplete = useCallback(() => {
     setStage('vanished');
@@ -476,9 +468,7 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
       fetch('/api/deck/vanished', { method: 'POST' }).catch(() => {});
       if (afterVanish === 'google_replace') {
         vanishExitTimerRef.current = setTimeout(() => {
-          if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-            document.exitFullscreen().catch(() => {});
-          }
+          exitEdgeFullscreen();
           window.location.replace('https://www.google.com');
         }, 900);
       }

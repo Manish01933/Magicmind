@@ -39,6 +39,12 @@ import {
   getBrowserVisualTokens,
 } from './ChromeSharedUI.tsx';
 import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useRoutineScreenLock,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -88,7 +94,12 @@ export function FavoritesBrowserMagician({
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [justPushed, setJustPushed] = useState(false);
-  const [publicOrigin, setPublicOrigin] = useState<string>(() => window.location.origin);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => {
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
+      ? 'https://m01.in'
+      : window.location.origin;
+  });
   const [openrouterActive, setOpenrouterActive] = useState(false);
   const [aiModel, setAiModel] = useState<string | null>(null);
 
@@ -107,6 +118,7 @@ export function FavoritesBrowserMagician({
       singlePhoneForce: false,
     },
     spectatorCount: 0,
+    routineLocked: true,
     lastTrigger: null,
     history: [],
   });
@@ -119,28 +131,27 @@ export function FavoritesBrowserMagician({
   const wsRef = useRef<WebSocket | null>(null);
   const targetSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Strict Bar + Nav Lock state (starts locked; unlocks ONLY after 5-second continuous hold)
+  // Strict Bar + Nav + WakeLock (starts locked; unlocks ONLY after 3-tap or 5-second continuous hold)
   const [controlsUnlocked, setControlsUnlocked] = useState(false);
   const controlsUnlockedRef = useRef(false);
   controlsUnlockedRef.current = controlsUnlocked;
   const unlockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unlockStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
 
-  const enterLockedFullscreen = useCallback(() => {
-    if (typeof document === 'undefined' || document.fullscreenElement) return;
-    const el = document.documentElement;
-    if (typeof el.requestFullscreen === 'function') {
-      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-        el.requestFullscreen().catch(() => {});
-      });
-    }
-  }, []);
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !controlsUnlocked && !showSimulator,
+    historyKey: 'webLocked',
+  });
 
-  const exitFullscreen = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-      document.exitFullscreen().catch(() => {});
+  const syncRemoteLock = useCallback((locked: boolean) => {
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'sync:set_lock', locked }));
     }
+    fetch('/api/sync/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked }),
+    }).catch(() => {});
   }, []);
 
   const clearUnlockHold = useCallback(() => {
@@ -150,6 +161,25 @@ export function FavoritesBrowserMagician({
       unlockHoldTimerRef.current = null;
     }
   }, []);
+
+  const unlockRoutine = useCallback(() => {
+    clearUnlockHold();
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([22, 35, 22]);
+    }
+    setControlsUnlocked(true);
+    exitEdgeFullscreen();
+    syncRemoteLock(false);
+  }, [clearUnlockHold, syncRemoteLock]);
+
+  const relockRoutine = useCallback(() => {
+    setControlsUnlocked(false);
+    setMenuOpen(false);
+    requestEdgeFullscreen();
+    syncRemoteLock(true);
+  }, [syncRemoteLock]);
+
+  const { registerTap: registerUnlockTripleTap } = useTripleTapDetector(unlockRoutine);
 
   useEffect(() => {
     let active = true;
@@ -171,20 +201,11 @@ export function FavoritesBrowserMagician({
 
   useEffect(() => {
     document.title = 'Google';
-
-    // Trap Android back button / edge back-swipe while bar & nav are locked
-    window.history.pushState({ webLocked: true }, '', window.location.pathname);
-    const onPopState = () => {
-      if (!controlsUnlockedRef.current) {
-        window.history.pushState({ webLocked: true }, '', window.location.pathname);
-      }
-    };
-    window.addEventListener('popstate', onPopState);
+    syncRemoteLock(true);
     return () => {
-      window.removeEventListener('popstate', onPopState);
       clearUnlockHold();
     };
-  }, [clearUnlockHold]);
+  }, [clearUnlockHold, syncRemoteLock]);
 
   useEffect(() => {
     const onWinPointerMove = (ev: PointerEvent) => {
@@ -210,7 +231,7 @@ export function FavoritesBrowserMagician({
     };
   }, [clearUnlockHold]);
 
-  // Resolve public domain (e.g. https://www.19cart.shop) and AI status
+  // Resolve public domain (e.g. https://m01.in) and AI status
   useEffect(() => {
     let active = true;
     fetch('/api/config/public-url', { cache: 'no-store' })
@@ -441,7 +462,7 @@ export function FavoritesBrowserMagician({
         const localUrl = data.localTargetUrl || data.trigger?.targetUrl;
         if (openOnMyPhone && localUrl && /^https:\/\//i.test(localUrl)) {
           // Exit fullscreen cleanly, then open real Google/Amazon/YouTube result so Back returns cleanly
-          exitFullscreen();
+          exitEdgeFullscreen();
           window.location.href = localUrl;
           return;
         }
@@ -524,24 +545,23 @@ export function FavoritesBrowserMagician({
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-web-unlocked-bar="true"]')) return;
 
-    if (!controlsUnlockedRef.current && !document.fullscreenElement) {
-      enterLockedFullscreen();
+    if (!controlsUnlockedRef.current) {
+      enforceLockGesture();
     }
 
     if (
       !controlsUnlockedRef.current &&
       e.isPrimary &&
-      !target?.closest('input, textarea, select, button, a, form')
+      (!target?.closest('input, textarea, select, button, a, form') ||
+        e.clientY < (window.innerHeight || 1) * 0.22)
     ) {
+      if (registerUnlockTripleTap(e.clientX, e.clientY)) {
+        return;
+      }
       clearUnlockHold();
       unlockStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
       unlockHoldTimerRef.current = setTimeout(() => {
-        clearUnlockHold();
-        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-          navigator.vibrate([22, 35, 22]);
-        }
-        setControlsUnlocked(true);
-        exitFullscreen();
+        unlockRoutine();
       }, 5000);
     }
   };
@@ -552,7 +572,7 @@ export function FavoritesBrowserMagician({
       onContextMenu={(e) => e.preventDefault()}
       className={`min-h-[100dvh] bg-white text-[#202124] flex flex-col select-none ${browserTokens.rootFontClass}`}
     >
-      {/* Unlocked Discreet Navigation Bar (ONLY visible after 5-second continuous hold) */}
+      {/* Unlocked Discreet Navigation Bar (ONLY visible after 3-tap or 5-second continuous hold) */}
       {controlsUnlocked && (
         <div
           data-web-unlocked-bar="true"
@@ -563,7 +583,8 @@ export function FavoritesBrowserMagician({
           <button
             type="button"
             onClick={() => {
-              exitFullscreen();
+              exitEdgeFullscreen();
+              syncRemoteLock(false);
               onBackToLauncher?.();
             }}
             className="min-h-[40px] px-3 rounded-full bg-slate-100 active:bg-slate-200 text-slate-800 text-xs font-medium inline-flex items-center gap-1.5"
@@ -575,11 +596,7 @@ export function FavoritesBrowserMagician({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                setControlsUnlocked(false);
-                setMenuOpen(false);
-                enterLockedFullscreen();
-              }}
+              onClick={relockRoutine}
               className="min-h-[40px] px-3 rounded-full bg-slate-900 text-white text-xs font-medium inline-flex items-center gap-1.5"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -747,7 +764,8 @@ export function FavoritesBrowserMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    exitFullscreen();
+                    exitEdgeFullscreen();
+                    syncRemoteLock(false);
                     onBackToLauncher();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1"
@@ -761,7 +779,7 @@ export function FavoritesBrowserMagician({
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
-                    enterLockedFullscreen();
+                    requestEdgeFullscreen();
                     onSwitchToCalc();
                   }}
                   className="min-h-[44px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center"
@@ -771,11 +789,7 @@ export function FavoritesBrowserMagician({
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setControlsUnlocked(false);
-                  enterLockedFullscreen();
-                }}
+                onClick={relockRoutine}
                 className="min-h-[44px] px-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
               >
                 Lock Fullscreen

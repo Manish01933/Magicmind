@@ -98,6 +98,7 @@ export interface DeckTeleportPayload {
 export interface DeckHubPublicState {
   config: DeckConfig;
   spectatorCount: number;
+  routineLocked: boolean;
   phase: DeckPhase;
   lastTeleport: DeckTeleportPayload | null;
   shatterRequestedAt: number | null;
@@ -131,6 +132,7 @@ export class DeckTeleportHub {
     afterVanishAction: 'black_locked',
   };
 
+  private routineLocked = true;
   private phase: DeckPhase = 'idle';
   private lastTeleport: DeckTeleportPayload | null = null;
   private shatterRequestedAt: number | null = null;
@@ -144,6 +146,7 @@ export class DeckTeleportHub {
         fourCards: this.config.fourCards.map((c) => ({ ...c })),
       },
       spectatorCount: this.spectators.size,
+      routineLocked: this.routineLocked,
       phase: this.phase,
       lastTeleport: this.lastTeleport ? { ...this.lastTeleport } : null,
       shatterRequestedAt: this.shatterRequestedAt,
@@ -167,6 +170,7 @@ export class DeckTeleportHub {
       type: 'deck:ready',
       spectatorId: entry.id,
       joinedAt: entry.joinedAt,
+      routineLocked: this.routineLocked,
       shatterDelaySec: this.config.shatterDelaySec,
       brightLightFlash: this.config.brightLightFlash,
       spectatorVibration: this.config.spectatorVibration,
@@ -288,6 +292,7 @@ export class DeckTeleportHub {
       triggeredAt: Date.now(),
     };
 
+    this.routineLocked = true;
     this.phase = 'teleported';
     this.lastTeleport = payload;
     this.shatterRequestedAt = null;
@@ -334,12 +339,22 @@ export class DeckTeleportHub {
     return this.getPublicState();
   }
 
+  setRoutineLocked(locked: boolean): DeckHubPublicState {
+    this.routineLocked = Boolean(locked);
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, { type: 'deck:lock_state', routineLocked: this.routineLocked });
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
   resetRoutine(): DeckHubPublicState {
+    this.routineLocked = true;
     this.phase = 'idle';
     this.lastTeleport = null;
     this.shatterRequestedAt = null;
     for (const [ws] of this.spectators.entries()) {
-      this.send(ws, { type: 'deck:reset' });
+      this.send(ws, { type: 'deck:reset', routineLocked: true });
     }
     this.broadcastMagicians();
     return this.getPublicState();
@@ -347,6 +362,7 @@ export class DeckTeleportHub {
 
   pollForSpectator(sinceTs: number): {
     serverNow: number;
+    routineLocked: boolean;
     shatterDelaySec: number;
     brightLightFlash: boolean;
     spectatorVibration: DeckVibrationMode;
@@ -357,6 +373,7 @@ export class DeckTeleportHub {
     const now = Date.now();
     const base = {
       serverNow: now,
+      routineLocked: this.routineLocked,
       shatterDelaySec: this.config.shatterDelaySec,
       brightLightFlash: this.config.brightLightFlash,
       spectatorVibration: this.config.spectatorVibration,

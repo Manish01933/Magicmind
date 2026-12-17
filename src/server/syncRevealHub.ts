@@ -82,6 +82,7 @@ export interface SyncHubPublicState {
   browserTheme: BrowserTheme;
   numberForce: NumberForceConfig;
   spectatorCount: number;
+  routineLocked: boolean;
   lastTrigger: SyncTriggerRecord | null;
   history: SyncTriggerRecord[];
 }
@@ -226,6 +227,7 @@ export class SyncRevealHub {
   };
   private magicianSockets = new Set<WebSocket>();
   private spectators = new Map<WebSocket, SpectatorEntry>();
+  private routineLocked = true;
   private lastTrigger: SyncTriggerRecord | null = null;
   private history: SyncTriggerRecord[] = [];
 
@@ -239,6 +241,7 @@ export class SyncRevealHub {
       browserTheme: this.browserTheme,
       numberForce: { ...this.numberForce },
       spectatorCount: this.spectators.size,
+      routineLocked: this.routineLocked,
       lastTrigger: this.lastTrigger ? { ...this.lastTrigger } : null,
       history: this.history.slice(0, 20),
     };
@@ -261,6 +264,7 @@ export class SyncRevealHub {
       type: 'sync:ready',
       spectatorId: entry.id,
       armed: this.armed,
+      routineLocked: this.routineLocked,
       spectatorLook: this.spectatorLook,
       browserTheme: this.browserTheme,
       joinedAt: entry.joinedAt,
@@ -343,9 +347,22 @@ export class SyncRevealHub {
     return this.getPublicState();
   }
 
+  setRoutineLocked(locked: boolean): SyncHubPublicState {
+    this.routineLocked = Boolean(locked);
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, { type: 'sync:lock_state', routineLocked: this.routineLocked });
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
   clearHistory(): SyncHubPublicState {
     this.lastTrigger = null;
     this.history = [];
+    this.routineLocked = true;
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, { type: 'sync:lock_state', routineLocked: true });
+    }
     this.broadcastMagicians();
     return this.getPublicState();
   }
@@ -355,12 +372,18 @@ export class SyncRevealHub {
    */
   pollForSpectator(sinceTs: number): {
     armed: boolean;
+    routineLocked: boolean;
     spectatorLook: SpectatorLookMode;
     browserTheme: BrowserTheme;
     redirect?: SyncTriggerRecord;
   } {
     if (!this.armed) {
-      return { armed: false, spectatorLook: this.spectatorLook, browserTheme: this.browserTheme };
+      return {
+        armed: false,
+        routineLocked: this.routineLocked,
+        spectatorLook: this.spectatorLook,
+        browserTheme: this.browserTheme,
+      };
     }
     const now = Date.now();
     if (
@@ -370,12 +393,18 @@ export class SyncRevealHub {
     ) {
       return {
         armed: true,
+        routineLocked: this.routineLocked,
         spectatorLook: this.spectatorLook,
         browserTheme: this.browserTheme,
         redirect: this.lastTrigger,
       };
     }
-    return { armed: true, spectatorLook: this.spectatorLook, browserTheme: this.browserTheme };
+    return {
+      armed: true,
+      routineLocked: this.routineLocked,
+      spectatorLook: this.spectatorLook,
+      browserTheme: this.browserTheme,
+    };
   }
 
   async triggerPrediction(params: {
@@ -390,6 +419,7 @@ export class SyncRevealHub {
     const region = params.amazonRegion || this.amazonRegion;
     this.mode = targetMode;
     this.armed = true;
+    this.routineLocked = true;
 
     const forcedTarget = this.numberForce.targetNumber.trim();
     const forceActive = this.numberForce.enabled && forcedTarget.length > 0;
