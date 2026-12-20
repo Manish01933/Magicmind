@@ -375,18 +375,22 @@ export class SyncRevealHub {
     routineLocked: boolean;
     spectatorLook: SpectatorLookMode;
     browserTheme: BrowserTheme;
+    serverNow: number;
     redirect?: SyncTriggerRecord;
   } {
+    const now = Date.now();
     if (!this.armed) {
       return {
         armed: false,
         routineLocked: this.routineLocked,
         spectatorLook: this.spectatorLook,
         browserTheme: this.browserTheme,
+        serverNow: now,
       };
     }
-    const now = Date.now();
     if (
+      Number.isFinite(sinceTs) &&
+      sinceTs > 0 &&
       this.lastTrigger &&
       this.lastTrigger.triggeredAt >= sinceTs &&
       now - this.lastTrigger.triggeredAt <= 120_000
@@ -396,6 +400,7 @@ export class SyncRevealHub {
         routineLocked: this.routineLocked,
         spectatorLook: this.spectatorLook,
         browserTheme: this.browserTheme,
+        serverNow: now,
         redirect: this.lastTrigger,
       };
     }
@@ -404,6 +409,7 @@ export class SyncRevealHub {
       routineLocked: this.routineLocked,
       spectatorLook: this.spectatorLook,
       browserTheme: this.browserTheme,
+      serverNow: now,
     };
   }
 

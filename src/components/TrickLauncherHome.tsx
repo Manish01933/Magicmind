@@ -21,8 +21,10 @@ import {
   type DeckConfig,
   type DeckHubPublicState,
 } from '../server/deckTeleportHub.ts';
+import type { SyncHubPublicState } from '../server/syncRevealHub.ts';
 import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
+import { WebForceSettings } from './WebForceSettings.tsx';
 
 interface TrickLauncherHomeProps {
   onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo') => void;
@@ -83,12 +85,49 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [comboSpectators, setComboSpectators] = useState(0);
   const [calcConfig, setCalcConfig] = useState<CalcConfig>(DEFAULT_CALC_CONFIG);
   const [deckConfig, setDeckConfig] = useState<DeckConfig>(DEFAULT_DECK_CONFIG);
+  const [webConfig, setWebConfig] = useState<SyncHubPublicState>({
+    armed: true,
+    aiSmartFix: true,
+    mode: 'google',
+    amazonRegion: 'amazon.in',
+    spectatorLook: 'favorites',
+    browserTheme: 'auto',
+    numberForce: {
+      enabled: false,
+      targetNumber: '1408',
+      forceTiming: 'on_submit',
+      autoDisarm: true,
+      singlePhoneForce: false,
+    },
+    spectatorCount: 0,
+    routineLocked: true,
+    lastTrigger: null,
+    history: [],
+  });
+  const [webGoogleImages, setWebGoogleImages] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('fav_google_images') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [webOpenOnMyPhone, setWebOpenOnMyPhone] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem('fav_open_local');
+      return raw === 'false' ? false : true;
+    } catch {
+      return true;
+    }
+  });
+  const [webSettingsOpen, setWebSettingsOpen] = useState(false);
   const [calcSettingsOpen, setCalcSettingsOpen] = useState(false);
   const [deckSettingsOpen, setDeckSettingsOpen] = useState(false);
   const [comboSettingsOpen, setComboSettingsOpen] = useState(false);
   const [comboSettingsTab, setComboSettingsTab] = useState<'calc' | 'card'>('calc');
   const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | 'combo' | null>(null);
 
+  const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingWebPatchRef = useRef<Record<string, unknown> | null>(null);
   const calcSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingCalcPatchRef = useRef<Partial<CalcConfig> | null>(null);
   const deckSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -119,9 +158,11 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     const fetchStates = (includeConfig: boolean) => {
       fetch('/api/sync/state', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { spectatorCount?: number } | null) => {
-          if (active && typeof d?.spectatorCount === 'number') {
-            setWebSpectators(d.spectatorCount);
+        .then((d: SyncHubPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.spectatorCount === 'number') setWebSpectators(d.spectatorCount);
+          if (includeConfig && d.numberForce) {
+            setWebConfig(d);
           }
         })
         .catch(() => {});
@@ -163,10 +204,66 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     return () => {
       active = false;
       clearInterval(timer);
+      if (webSyncTimerRef.current) clearTimeout(webSyncTimerRef.current);
       if (calcSyncTimerRef.current) clearTimeout(calcSyncTimerRef.current);
       if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
     };
   }, []);
+
+  const flushPendingWebConfig = useCallback(async () => {
+    if (webSyncTimerRef.current) {
+      clearTimeout(webSyncTimerRef.current);
+      webSyncTimerRef.current = null;
+    }
+    const patch = pendingWebPatchRef.current;
+    if (!patch) return;
+    pendingWebPatchRef.current = null;
+    try {
+      const res = await fetch('/api/sync/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        keepalive: true,
+      });
+      if (res.ok) {
+        const d = (await res.json()) as SyncHubPublicState;
+        if (d && Array.isArray(d.history)) setWebConfig(d);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateWebConfig = useCallback(
+    (patch: Parameters<typeof WebForceSettings>[0]['onUpdateConfig'] extends (p: infer P) => void ? P : never) => {
+      setWebConfig((prev) => ({
+        ...prev,
+        armed: patch.armed ?? prev.armed,
+        aiSmartFix: patch.aiSmartFix ?? prev.aiSmartFix,
+        amazonRegion: patch.amazonRegion ?? prev.amazonRegion,
+        spectatorLook: patch.spectatorLook ?? prev.spectatorLook,
+        browserTheme: patch.browserTheme ?? prev.browserTheme,
+        numberForce: patch.numberForce
+          ? { ...prev.numberForce, ...patch.numberForce }
+          : prev.numberForce,
+      }));
+      const prevPending = pendingWebPatchRef.current ?? {};
+      const prevNf =
+        prevPending.numberForce && typeof prevPending.numberForce === 'object'
+          ? (prevPending.numberForce as Record<string, unknown>)
+          : {};
+      pendingWebPatchRef.current = {
+        ...prevPending,
+        ...patch,
+        ...(patch.numberForce ? { numberForce: { ...prevNf, ...patch.numberForce } } : {}),
+      };
+      if (webSyncTimerRef.current) clearTimeout(webSyncTimerRef.current);
+      webSyncTimerRef.current = setTimeout(() => {
+        void flushPendingWebConfig();
+      }, 120);
+    },
+    [flushPendingWebConfig]
+  );
 
   const flushPendingCalcConfig = useCallback(async () => {
     if (calcSyncTimerRef.current) {
@@ -260,7 +357,9 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const launchWebFullscreen = () => {
     requestEdgeFullscreen();
     lockHubSession('sync');
-    onSelectTrick('web');
+    void flushPendingWebConfig().finally(() => {
+      onSelectTrick('web');
+    });
   };
 
   const launchCalculatorFullscreen = () => {
@@ -329,18 +428,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
         <main className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
           {/* Trick 1: Web Prediction */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={launchWebFullscreen}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                launchWebFullscreen();
-              }
-            }}
-            className="group bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left hover:border-slate-300 transition-all active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
-          >
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="w-12 h-12 rounded-2xl bg-[#EEF4FF] text-[#1A73E8] flex items-center justify-center">
@@ -354,8 +442,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">Web Prediction</h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Opens fullscreen with bars &amp; nav locked. Hold any blank space for 5s to unlock
-                  Back &amp; Settings.
+                  Opens fullscreen with bars &amp; nav locked. Hold any blank space or &lsquo;&#8942;&rsquo; for 5s
+                  to unlock Back &amp; Settings.
                 </p>
               </div>
             </div>
@@ -382,9 +470,24 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 </button>
               </div>
 
-              <div className="w-full min-h-[46px] px-4 rounded-xl bg-slate-900 group-hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between transition-colors">
-                <span>Open Web Prediction</span>
-                <ArrowRight className="w-4 h-4" />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWebSettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchWebFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between transition-colors"
+                >
+                  <span>Open Web Prediction</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
               </div>
             </div>
           </div>
@@ -604,6 +707,82 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           </div>
         </main>
       </div>
+
+      {/* Web Prediction Settings Sheet right on m01.in */}
+      {webSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setWebSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Web Prediction Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure browser style, search destination &amp; Number Force for /s
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWebSettingsOpen(false)}
+                aria-label="Close web settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <WebForceSettings
+              hubState={webConfig}
+              googleUsesImages={webGoogleImages}
+              openOnMyPhone={webOpenOnMyPhone}
+              onToggleGoogleImages={(val) => {
+                setWebGoogleImages(val);
+                try {
+                  window.localStorage.setItem('fav_google_images', val ? 'true' : 'false');
+                } catch {
+                  // ignore
+                }
+              }}
+              onToggleOpenOnMyPhone={(val) => {
+                setWebOpenOnMyPhone(val);
+                try {
+                  window.localStorage.setItem('fav_open_local', val ? 'true' : 'false');
+                } catch {
+                  // ignore
+                }
+              }}
+              onUpdateConfig={updateWebConfig}
+            />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setWebSettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWebSettingsOpen(false);
+                  launchWebFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Web Prediction</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Calculator Force Settings Sheet right on m01.in */}
       {calcSettingsOpen && (

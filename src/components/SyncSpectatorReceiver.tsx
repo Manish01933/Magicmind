@@ -82,13 +82,23 @@ export function SyncSpectatorReceiver({
   );
   const effectiveBrowserTheme: ResolvedBrowserTheme =
     browserThemeMode === 'auto' ? detectedBrowserTheme : browserThemeMode;
+  const isFramed =
+    typeof window !== 'undefined' &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
   const [simulatedTrigger, setSimulatedTrigger] = useState<SyncTriggerPayload | null>(null);
   const [routineLocked, setRoutineLocked] = useState(true);
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !simulated && routineLocked,
+    locked: !simulated && !isFramed && routineLocked,
     historyKey: 'webSpectatorLocked',
   });
-  const joinedAtRef = useRef<number>(Date.now());
+  const joinedAtRef = useRef<number | null>(null);
   const redirectedRef = useRef<boolean>(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onSimulatedRef = useRef(onSimulatedRedirect);
@@ -146,7 +156,7 @@ export function SyncSpectatorReceiver({
 
     const executeRedirect = (trigger: SyncTriggerPayload) => {
       if (!trigger?.targetUrl || !/^https:\/\//i.test(trigger.targetUrl)) return;
-      if (simulated) {
+      if (simulated || isFramed) {
         setSimulatedTrigger(trigger);
         onSimulatedRef.current?.(trigger);
         return;
@@ -157,8 +167,52 @@ export function SyncSpectatorReceiver({
       window.location.replace(trigger.targetUrl);
     };
 
+    const pollNow = async () => {
+      if (cancelled || redirectedRef.current) return;
+      try {
+        const sinceParam =
+          typeof joinedAtRef.current === 'number' ? `?since=${joinedAtRef.current}` : '';
+        const res = await fetch(`/api/sync/poll${sinceParam}`, { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          armed?: boolean;
+          routineLocked?: boolean;
+          spectatorLook?: SpectatorLookMode;
+          browserTheme?: BrowserTheme;
+          serverNow?: number;
+          redirect?: SyncTriggerPayload;
+        };
+        if (joinedAtRef.current === null) {
+          joinedAtRef.current = typeof data.serverNow === 'number' ? data.serverNow : Date.now();
+        }
+        if (typeof data.routineLocked === 'boolean') {
+          setRoutineLocked(data.routineLocked);
+          if (!data.routineLocked && !simulated && !isFramed) exitEdgeFullscreen();
+        }
+        if (data.spectatorLook === 'favorites' || data.spectatorLook === 'chrome_google') {
+          setLookMode(data.spectatorLook);
+        }
+        if (isValidBrowserTheme(data.browserTheme)) {
+          setBrowserThemeMode(data.browserTheme);
+        }
+        if (data.armed === false && !simulated && !isFramed) {
+          exitEdgeFullscreen();
+          window.location.replace('https://www.google.com');
+          return;
+        }
+        if (data.redirect) {
+          executeRedirect(data.redirect);
+        }
+      } catch {
+        // retry next tick
+      }
+    };
+
     const connectWs = () => {
       if (cancelled) return;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
       ws = new WebSocket(buildWsUrl());
 
       ws.onopen = () => {
@@ -181,12 +235,15 @@ export function SyncSpectatorReceiver({
             trigger?: SyncTriggerPayload;
           };
           if (msg.type === 'sync:ready') {
-            if (typeof msg.joinedAt === 'number') {
+            // Preserve the earliest server baseline so reconnects never skip missed triggers
+            if (joinedAtRef.current === null && typeof msg.joinedAt === 'number') {
               joinedAtRef.current = msg.joinedAt;
+            } else if (joinedAtRef.current !== null) {
+              void pollNow();
             }
             if (typeof msg.routineLocked === 'boolean') {
               setRoutineLocked(msg.routineLocked);
-              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+              if (!msg.routineLocked && !simulated && !isFramed) exitEdgeFullscreen();
             }
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
@@ -194,13 +251,13 @@ export function SyncSpectatorReceiver({
             if (isValidBrowserTheme(msg.browserTheme)) {
               setBrowserThemeMode(msg.browserTheme);
             }
-            if (msg.armed === false && !simulated) {
+            if (msg.armed === false && !simulated && !isFramed) {
               exitEdgeFullscreen();
               window.location.replace('https://www.google.com');
             }
           } else if (msg.type === 'sync:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
-            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+            if (!msg.routineLocked && !simulated && !isFramed) exitEdgeFullscreen();
           } else if (msg.type === 'sync:look') {
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
@@ -227,53 +284,59 @@ export function SyncSpectatorReceiver({
     };
 
     connectWs();
+    void pollNow();
 
     // Backup poll for phones that briefly sleep while face-down
-    pollTimer = setInterval(async () => {
-      if (cancelled || redirectedRef.current) return;
-      try {
-        const res = await fetch(`/api/sync/poll?since=${joinedAtRef.current}`, { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          armed?: boolean;
-          routineLocked?: boolean;
-          spectatorLook?: SpectatorLookMode;
-          browserTheme?: BrowserTheme;
-          redirect?: SyncTriggerPayload;
-        };
-        if (typeof data.routineLocked === 'boolean') {
-          setRoutineLocked(data.routineLocked);
-          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
-        }
-        if (data.spectatorLook === 'favorites' || data.spectatorLook === 'chrome_google') {
-          setLookMode(data.spectatorLook);
-        }
-        if (isValidBrowserTheme(data.browserTheme)) {
-          setBrowserThemeMode(data.browserTheme);
-        }
-        if (data.armed === false && !simulated) {
-          exitEdgeFullscreen();
-          window.location.replace('https://www.google.com');
-          return;
-        }
-        if (data.redirect) {
-          executeRedirect(data.redirect);
-        }
-      } catch {
-        // retry next tick
+    pollTimer = setInterval(() => {
+      void pollNow();
+    }, 1500);
+
+    const onWake = () => {
+      if (cancelled) return;
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void pollNow();
+        connectWs();
       }
-    }, 1800);
+    };
+
+    const onPageShow = (ev: PageTransitionEvent) => {
+      if (cancelled) return;
+      if (ev.persisted) {
+        redirectedRef.current = false;
+      }
+      void pollNow();
+      connectWs();
+    };
+
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', onWake);
+    window.addEventListener('online', onWake);
+    window.addEventListener('pageshow', onPageShow);
 
     return () => {
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (pollTimer) clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('online', onWake);
+      window.removeEventListener('pageshow', onPageShow);
       ws?.close();
     };
-  }, [simulated]);
+  }, [simulated, isFramed]);
 
   const navigateCleanly = (url: string) => {
-    if (simulated) return;
+    if (simulated || isFramed) {
+      setSimulatedTrigger({
+        id: `local_${Date.now()}`,
+        mode: selectedSite,
+        query: searchInput.trim() || 'Google',
+        targetUrl: url,
+        resolvedTitle: searchInput.trim() || 'Google',
+        triggeredAt: Date.now(),
+      });
+      return;
+    }
     exitEdgeFullscreen();
     window.location.replace(url);
   };
@@ -296,7 +359,7 @@ export function SyncSpectatorReceiver({
     }
   };
 
-  if (simulated && simulatedTrigger) {
+  if ((simulated || isFramed) && simulatedTrigger) {
     return (
       <div className="min-h-[260px] bg-white text-slate-900 rounded-2xl border border-slate-200 p-4 flex flex-col justify-between space-y-4">
         <div className="space-y-1.5">
@@ -357,8 +420,8 @@ export function SyncSpectatorReceiver({
     const quickShortcuts = FAVORITE_SITES.slice(0, 4);
     return (
       <div
-        onPointerDown={() => {
-          if (!simulated && routineLocked) enforceLockGesture();
+        onPointerDown={(e) => {
+          if (!simulated && !isFramed && routineLocked) enforceLockGesture(e.target);
         }}
         onContextMenu={(e) => e.preventDefault()}
         className={`${
@@ -400,7 +463,7 @@ export function SyncSpectatorReceiver({
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                className="flex-1 text-base text-[#202124] bg-transparent focus:outline-none min-w-0"
+                className="flex-1 text-base text-[#202124] bg-transparent focus:outline-none min-w-0 select-text"
               />
               <Mic className={`w-4 h-4 ${browserTokens.micColorClass} shrink-0`} />
             </div>
@@ -433,8 +496,8 @@ export function SyncSpectatorReceiver({
   // Default: Google + Search Google or type a URL + 9 Shortcuts (Device-matched browser UI)
   return (
     <div
-      onPointerDown={() => {
-        if (!simulated && routineLocked) enforceLockGesture();
+      onPointerDown={(e) => {
+        if (!simulated && !isFramed && routineLocked) enforceLockGesture(e.target);
       }}
       onContextMenu={(e) => e.preventDefault()}
       className={`${
@@ -474,7 +537,7 @@ export function SyncSpectatorReceiver({
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="flex-1 bg-transparent text-[16px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0"
+              className="flex-1 bg-transparent text-[16px] text-[#202124] placeholder:text-[#9AA0A6] focus:outline-none min-w-0 select-text"
             />
             {searchInput.length > 0 ? (
               <button

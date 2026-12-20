@@ -94,6 +94,16 @@ export function FavoritesBrowserMagician({
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [justPushed, setJustPushed] = useState(false);
+  const [framedResultUrl, setFramedResultUrl] = useState<string | null>(null);
+  const isFramed =
+    typeof window !== 'undefined' &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
     const h = window.location.hostname;
     return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
@@ -139,7 +149,7 @@ export function FavoritesBrowserMagician({
   const unlockStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
 
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !controlsUnlocked && !showSimulator,
+    locked: !controlsUnlocked && !showSimulator && !isFramed,
     historyKey: 'webLocked',
   });
 
@@ -291,6 +301,13 @@ export function FavoritesBrowserMagician({
 
     const connect = () => {
       if (cancelled) return;
+      const existing = wsRef.current;
+      if (
+        existing &&
+        (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
       const ws = new WebSocket(buildWsUrl());
       wsRef.current = ws;
 
@@ -328,9 +345,26 @@ export function FavoritesBrowserMagician({
 
     connect();
 
+    const onPageShow = () => {
+      if (cancelled) return;
+      setSubmitting(false);
+      void fetchInitial();
+      connect();
+    };
+    const onVisibilityWake = () => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        void fetchInitial();
+        connect();
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisibilityWake);
+
     return () => {
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityWake);
       wsRef.current?.close();
     };
   }, []);
@@ -433,6 +467,7 @@ export function FavoritesBrowserMagician({
 
     const targetMode = resolveModeForSite(siteId);
     setSubmitting(true);
+    setFramedResultUrl(null);
 
     try {
       const res = await fetch('/api/sync/trigger', {
@@ -443,6 +478,7 @@ export function FavoritesBrowserMagician({
           query: clean,
           amazonRegion: hubState.amazonRegion,
         }),
+        signal: AbortSignal.timeout(8000),
       });
 
       if (res.ok) {
@@ -461,6 +497,15 @@ export function FavoritesBrowserMagician({
 
         const localUrl = data.localTargetUrl || data.trigger?.targetUrl;
         if (openOnMyPhone && localUrl && /^https:\/\//i.test(localUrl)) {
+          if (isFramed) {
+            // Never navigate inside an iframe (Google/Amazon/YouTube block framing with X-Frame-Options)
+            setFramedResultUrl(localUrl);
+            setQuery('');
+            setJustPushed(true);
+            setTimeout(() => setJustPushed(false), 2200);
+            inputRef.current?.blur();
+            return;
+          }
           // Exit fullscreen cleanly, then open real Google/Amazon/YouTube result so Back returns cleanly
           exitEdgeFullscreen();
           window.location.href = localUrl;
@@ -472,6 +517,32 @@ export function FavoritesBrowserMagician({
         setJustPushed(true);
         setTimeout(() => setJustPushed(false), 1800);
         inputRef.current?.blur();
+      } else if (wsRef.current && wsRef.current.readyState === 1) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'sync:trigger',
+            mode: targetMode,
+            query: clean,
+            amazonRegion: hubState.amazonRegion,
+          })
+        );
+        setQuery('');
+        setJustPushed(true);
+        setTimeout(() => setJustPushed(false), 1800);
+      }
+    } catch {
+      if (wsRef.current && wsRef.current.readyState === 1) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'sync:trigger',
+            mode: targetMode,
+            query: clean,
+            amazonRegion: hubState.amazonRegion,
+          })
+        );
+        setQuery('');
+        setJustPushed(true);
+        setTimeout(() => setJustPushed(false), 1800);
       }
     } finally {
       setSubmitting(false);
@@ -546,14 +617,15 @@ export function FavoritesBrowserMagician({
     if (target?.closest('[data-web-unlocked-bar="true"]')) return;
 
     if (!controlsUnlockedRef.current) {
-      enforceLockGesture();
+      enforceLockGesture(target);
     }
 
     if (
       !controlsUnlockedRef.current &&
       e.isPrimary &&
       (!target?.closest('input, textarea, select, button, a, form') ||
-        e.clientY < (window.innerHeight || 1) * 0.22)
+        Boolean(target?.closest('[data-unlock-hold-target="true"]')) ||
+        e.clientY < (window.innerHeight || 1) * 0.25)
     ) {
       if (registerUnlockTripleTap(e.clientX, e.clientY)) {
         return;
@@ -675,6 +747,7 @@ export function FavoritesBrowserMagician({
           {/* Discreet 3-Vertical-Dots Browser Menu — Strictly Locked until 5s Hold unlocks controls */}
           <button
             type="button"
+            data-unlock-hold-target="true"
             onClick={(e) => {
               e.stopPropagation();
               if (!controlsUnlocked) return;
@@ -693,6 +766,21 @@ export function FavoritesBrowserMagician({
             )}
           </button>
         </div>
+
+        {isFramed && framedResultUrl && (
+          <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-700">
+            <span className="truncate">Sent to spectator (/s). Preview blocked inside frame:</span>
+            <a
+              href={framedResultUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-600 font-semibold hover:underline inline-flex items-center gap-1 shrink-0"
+            >
+              <span>Open</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        )}
 
         {/* 4-Column Favorites Brand Grid */}
         <main className="px-3 sm:px-6 pt-7 pb-12">

@@ -216,7 +216,8 @@ self.addEventListener('activate', (event) => {
   });
 
   app.get('/api/sync/poll', rateLimit(240, 60_000), (req, res) => {
-    const since = Number(req.query.since) || Date.now();
+    const rawSince = Number(req.query.since);
+    const since = Number.isFinite(rawSince) && rawSince > 0 ? rawSince : 0;
     const result = syncHub.pollForSpectator(since);
     if (result.redirect) {
       syncHub.markDeliveredByPoll(result.redirect.id);

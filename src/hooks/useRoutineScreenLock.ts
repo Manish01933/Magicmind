@@ -80,11 +80,17 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
     }
   }, []);
 
-  const enforceLockGesture = useCallback(() => {
-    if (!lockedRef.current) return;
-    requestEdgeFullscreen();
-    void acquireWakeLock();
-  }, [acquireWakeLock]);
+  const enforceLockGesture = useCallback(
+    (target?: EventTarget | null) => {
+      if (!lockedRef.current) return;
+      const el = target instanceof Element ? target : null;
+      if (!el || !el.closest('input, textarea, select')) {
+        requestEdgeFullscreen();
+      }
+      void acquireWakeLock();
+    },
+    [acquireWakeLock]
+  );
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
@@ -122,9 +128,12 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
     };
 
     // If user accidentally taps or drags near system edge and exits fullscreen, keep WakeLock active
-    const onPointerDownCapture = () => {
+    const onPointerDownCapture = (ev: PointerEvent) => {
       if (lockedRef.current) {
-        requestEdgeFullscreen();
+        const el = ev.target instanceof Element ? ev.target : null;
+        if (!el || !el.closest('input, textarea, select')) {
+          requestEdgeFullscreen();
+        }
         void acquireWakeLock();
       }
     };
