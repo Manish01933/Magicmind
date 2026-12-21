@@ -8,7 +8,8 @@ export type DualityPlayerSkin = 'gallery' | 'clean';
 export type DualityPredictionMode = 'text' | 'drawing' | 'both';
 export type DualityVibrationLevel = 'strong' | 'subtle' | 'off';
 export type DualityThrowDirection = 'left' | 'right' | 'up' | 'down';
-export type DualitySpectatorMode = 'calculator' | 'transmitter';
+export type DualitySpectatorMode = 'calculator' | 'notes' | 'transmitter';
+export type DualityOpenerMode = 'calculator' | 'notes' | 'gallery';
 export type DualityCalcTheme = 'auto' | 'ios' | 'android' | 'samsung' | 'xiaomi' | 'oneplus';
 export type DualityAfterVanish = 'google_replace' | 'blank';
 export type DualityPhase = 'idle' | 'teleported' | 'vanished';
@@ -79,6 +80,7 @@ export interface DualityConfig {
   showFakeGallery: boolean;
   galleryFolderName: string;
   startOnCalculator: boolean;
+  openerMode: DualityOpenerMode;
   mirrorCalcToSpectator: boolean;
   hiddenPresetIds: string[];
   keyframes: DualityKeyframe[];
@@ -164,6 +166,7 @@ export const DUALITY_MARKER_CONFIG: DualityConfig = {
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
   startOnCalculator: true,
+  openerMode: 'calculator',
   mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [],
@@ -203,6 +206,7 @@ export const DUALITY_STUDIO_CONFIG: DualityConfig = {
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
   startOnCalculator: true,
+  openerMode: 'calculator',
   mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [],
@@ -242,6 +246,7 @@ export const DUALITY_STATIC_CONFIG: DualityConfig = {
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
   startOnCalculator: true,
+  openerMode: 'calculator',
   mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [
@@ -397,6 +402,7 @@ export const DUALITY_BOARD_CONFIG: DualityConfig = {
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
   startOnCalculator: true,
+  openerMode: 'calculator',
   mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [
@@ -664,7 +670,8 @@ export class DualityHub {
     const validAspects: DualityAspectMode[] = ['portrait', 'landscape'];
     const validSkins: DualityPlayerSkin[] = ['gallery', 'clean'];
     const validVibs: DualityVibrationLevel[] = ['strong', 'subtle', 'off'];
-    const validSpecModes: DualitySpectatorMode[] = ['calculator', 'transmitter'];
+    const validSpecModes: DualitySpectatorMode[] = ['calculator', 'notes', 'transmitter'];
+    const validOpenerModes: DualityOpenerMode[] = ['calculator', 'notes', 'gallery'];
     const validCalcThemes: DualityCalcTheme[] = [
       'auto',
       'ios',
@@ -818,6 +825,11 @@ export class DualityHub {
         typeof patch.startOnCalculator === 'boolean'
           ? patch.startOnCalculator
           : this.config.startOnCalculator,
+      openerMode:
+        typeof patch.openerMode === 'string' &&
+        validOpenerModes.includes(patch.openerMode as DualityOpenerMode)
+          ? (patch.openerMode as DualityOpenerMode)
+          : this.config.openerMode,
       mirrorCalcToSpectator:
         typeof patch.mirrorCalcToSpectator === 'boolean'
           ? patch.mirrorCalcToSpectator

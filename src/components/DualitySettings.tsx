@@ -30,6 +30,7 @@ import {
   type DualityConfig,
   type DualityFontStyle,
   type DualityKeyframe,
+  type DualityOpenerMode,
   type DualityPlayerSkin,
   type DualityPredictionMode,
   type DualityRevealAnimation,
@@ -1146,20 +1147,67 @@ export function DualitySettings({
               className="w-4 h-4 accent-slate-900"
             />
           </label>
-          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
-            <span className="text-xs text-slate-700">
-              Start on Calculator (2× tap display → Album)
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-medium text-slate-500">
+              Input Disguise (Both Phones)
             </span>
-            <input
-              type="checkbox"
-              checked={config.startOnCalculator !== false}
-              onChange={(e) => onUpdateConfig({ startOnCalculator: e.target.checked })}
-              className="w-4 h-4 accent-slate-900"
-            />
-          </label>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+              {(
+                [
+                  { value: 'calculator' as DualityOpenerMode, label: 'Calculator' },
+                  { value: 'notes' as DualityOpenerMode, label: 'Notes (Words)' },
+                  { value: 'gallery' as DualityOpenerMode, label: 'Album Only' },
+                ] as const
+              ).map((opt) => {
+                const activeMode: DualityOpenerMode =
+                  config.openerMode || (config.startOnCalculator === false ? 'gallery' : 'calculator');
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      if (opt.value === 'notes') {
+                        onUpdateConfig({
+                          openerMode: 'notes',
+                          startOnCalculator: true,
+                          spectatorMode: 'notes',
+                          mirrorCalcToSpectator: true,
+                        });
+                      } else if (opt.value === 'calculator') {
+                        onUpdateConfig({
+                          openerMode: 'calculator',
+                          startOnCalculator: true,
+                          spectatorMode: 'calculator',
+                          mirrorCalcToSpectator: true,
+                        });
+                      } else {
+                        onUpdateConfig({
+                          openerMode: 'gallery',
+                          startOnCalculator: false,
+                          showFakeGallery: true,
+                        });
+                      }
+                    }}
+                    className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors ${
+                      activeMode === opt.value
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500 leading-snug">
+              Use <span className="font-semibold text-slate-700">Notes (Words)</span> for names,
+              cities, countries, or any text — double-tap the blank note area or header to open the
+              fake Album.
+            </p>
+          </div>
           <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
             <span className="text-xs text-slate-700">
-              Mirror Number To Face-Down /t Calculator
+              Mirror Input To Face-Down /t Screen
             </span>
             <input
               type="checkbox"
@@ -1282,11 +1330,12 @@ export function DualitySettings({
         </p>
 
         {/* Spectator link mode */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+        <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
           {(
             [
-              { value: 'calculator', label: 'Calculator (Disguise)' },
-              { value: 'transmitter', label: 'Classic Transmitter' },
+              { value: 'calculator', label: 'Calculator' },
+              { value: 'notes', label: 'Notes' },
+              { value: 'transmitter', label: 'Transmitter' },
             ] as Array<{ value: DualitySpectatorMode; label: string }>
           ).map((m) => (
             <button
@@ -1304,10 +1353,10 @@ export function DualitySettings({
           ))}
         </div>
 
-        {/* Phone Calculator Theme */}
-        {(config.spectatorMode || 'calculator') === 'calculator' && (
+        {/* Phone Theme */}
+        {(config.spectatorMode || 'calculator') !== 'transmitter' && (
           <div className="space-y-1.5">
-            <span className="text-[11px] text-slate-500">Spectator Calculator Style</span>
+            <span className="text-[11px] text-slate-500">Phone Theme (Calculator / Notes)</span>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [

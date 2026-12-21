@@ -33,6 +33,7 @@ import {
   detectDeviceCalcThemeSync,
   type CalcKey,
 } from './CalculatorFace.tsx';
+import { DualityNotesFace } from './DualityNotesFace.tsx';
 import {
   DualitySpectatorVideo,
   type DualitySpectatorVideoHandle,
@@ -112,6 +113,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   const [calcAcc, setCalcAcc] = useState<number | null>(null);
   const [calcOp, setCalcOp] = useState<'DIV' | 'MUL' | 'SUB' | 'ADD' | null>(null);
   const [calcFresh, setCalcFresh] = useState(true);
+  const [noteText, setNoteText] = useState('');
 
   // Classic Transmitter state
   const [stealth, setStealth] = useState(true);
@@ -150,7 +152,9 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       ? detectedTheme
       : (config.calculatorTheme as ResolvedCalcTheme);
 
-  const isCalculatorMode = config.spectatorMode !== 'transmitter';
+  const isNotesMode = config.spectatorMode === 'notes';
+  const isCalculatorMode = config.spectatorMode !== 'transmitter' && !isNotesMode;
+  const isDisguiseMode = isCalculatorMode || isNotesMode;
 
   // Refine Android model (Samsung / Xiaomi / OnePlus) via UA Client Hints
   useEffect(() => {
@@ -187,7 +191,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
     const prevBg = document.body.style.backgroundColor;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     const prevTheme = themeMeta?.getAttribute('content') || '#FFFFFF';
-    document.title = isCalculatorMode ? 'Calculator' : 'Transmitter';
+    document.title = isNotesMode ? 'Notes' : isCalculatorMode ? 'Calculator' : 'Transmitter';
     document.body.style.backgroundColor = '#000000';
     themeMeta?.setAttribute('content', '#000000');
     return () => {
@@ -195,7 +199,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevTheme);
     };
-  }, [isCalculatorMode, simulated]);
+  }, [isCalculatorMode, isNotesMode, simulated]);
 
   const triggerHaptic = useCallback(
     (pattern: number | number[]) => {
@@ -213,18 +217,18 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   );
 
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !simulated && isCalculatorMode && routineLocked,
+    locked: !simulated && isDisguiseMode && routineLocked,
     historyKey: 'dualitySpectatorLocked',
   });
 
   const primeSession = useCallback(() => {
-    if (simulated || !isCalculatorMode) return;
+    if (simulated || !isDisguiseMode) return;
     if (!hapticsPrimedRef.current) {
       hapticsPrimedRef.current = true;
       triggerHaptic(1);
     }
     enforceLockGesture();
-  }, [enforceLockGesture, isCalculatorMode, simulated, triggerHaptic]);
+  }, [enforceLockGesture, isDisguiseMode, simulated, triggerHaptic]);
 
   const startShatter = useCallback(() => {
     if (shatterDelayTimerRef.current) {
@@ -328,7 +332,8 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
 
   const maybeMirrorToCalculator = useCallback(
     (nextText: string, mode: DualityPredictionMode | undefined, originId?: string) => {
-      if (configRef.current.spectatorMode === 'transmitter') return;
+      const specMode = configRef.current.spectatorMode || 'calculator';
+      if (specMode === 'transmitter') return;
       if (configRef.current.mirrorCalcToSpectator === false) return;
       if (stageRef.current !== 'standby') return;
 
@@ -338,6 +343,12 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       if (isFromSelf) return;
 
       const trimmed = nextText.trim();
+      if (specMode === 'notes') {
+        if (mode && mode !== 'text' && mode !== 'both') return;
+        setNoteText(trimmed);
+        return;
+      }
+
       if (!trimmed) {
         setCalcDisplay('0');
         setCalcExpr('');
@@ -881,6 +892,42 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
             onEnded={handleVideoEnded}
           />
         </div>
+      </div>
+    );
+  }
+
+  // Authentic Disguise Notes mode (names, cities, countries, words, or numbers)
+  if (isNotesMode) {
+    return (
+      <div className={containerClass}>
+        {!simulated && activeVideoSrc && (
+          <video
+            src={activeVideoSrc}
+            preload="auto"
+            muted
+            playsInline
+            aria-hidden="true"
+            className="fixed top-0 left-0 w-px h-px opacity-0 pointer-events-none"
+          />
+        )}
+        <DualityNotesFace
+          theme={effectiveCalcTheme}
+          text={noteText}
+          onInteract={primeSession}
+          onChangeText={(next) => {
+            setNoteText(next);
+            const clean = next.replace(/[\r\n\t]+/g, ' ').trim();
+            if (!clean) return;
+            sendPrediction({
+              text: clean,
+              subtext: '',
+              mode: 'text',
+              recordHistory: false,
+              silent: true,
+            });
+          }}
+          compact={simulated}
+        />
       </div>
     );
   }
