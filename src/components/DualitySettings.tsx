@@ -5,7 +5,13 @@ import {
   Copy,
   Crosshair,
   ExternalLink,
+  Eye,
+  EyeOff,
   Film,
+  Pause,
+  Pin,
+  PinOff,
+  Play,
   Plus,
   QrCode,
   RotateCcw,
@@ -90,6 +96,10 @@ export function DualitySettings({
   const [scrubSec, setScrubSec] = useState<number>(
     Math.min(config.videoDurationSec || 10, Math.max(0, config.revealStartSec + 1.2))
   );
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewRealMode, setPreviewRealMode] = useState(false);
+  const [previewPinned, setPreviewPinned] = useState(false);
+  const [sampleText, setSampleText] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -162,30 +172,52 @@ export function DualitySettings({
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewSectionRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const configRef = useRef(config);
+  configRef.current = config;
+  const scrubSecRef = useRef(scrubSec);
+  scrubSecRef.current = scrubSec;
+  const realModeRef = useRef(previewRealMode);
+  realModeRef.current = previewRealMode;
+  const effectivePreviewText = sampleText.trim() || previewText || '742';
+  const previewPredRef = useRef({
+    text: effectivePreviewText,
+    subtext: previewSubtext,
+    mode: previewMode,
+    strokes: previewStrokes,
+  });
+  previewPredRef.current = {
+    text: effectivePreviewText,
+    subtext: previewSubtext,
+    mode: previewMode,
+    strokes: previewStrokes,
+  };
 
   const activeCustomSrc =
     config.useCustomVideo && (customVideoUrl || config.customVideoUrl)
       ? customVideoUrl || config.customVideoUrl
       : null;
+  const activeCustomSrcRef = useRef(activeCustomSrc);
+  activeCustomSrcRef.current = activeCustomSrc;
 
-  // Render live calibration preview frame whenever slider/drag/scrub/config changes
-  useEffect(() => {
-    const canvas = previewCanvasRef.current;
-    if (!canvas) return;
-    const isLandscape = config.aspectMode === 'landscape';
-    const w = isLandscape ? 640 : 360;
-    const h = isLandscape ? 360 : 640;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const drawPreviewFrame = useMemo(
+    () => (tSec: number) => {
+      const canvas = previewCanvasRef.current;
+      if (!canvas) return;
+      const cfg = configRef.current;
+      const isLandscape = cfg.aspectMode === 'landscape';
+      const w = isLandscape ? 640 : 360;
+      const h = isLandscape ? 360 : 640;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const video = previewVideoRef.current;
-    const drawAll = () => {
-      if (activeCustomSrc && video && video.readyState >= 2) {
+      const video = previewVideoRef.current;
+      if (activeCustomSrcRef.current && video && video.readyState >= 2) {
         const vw = video.videoWidth || w;
         const vh = video.videoHeight || h;
         const vAspect = vw / vh;
@@ -203,27 +235,106 @@ export function DualitySettings({
         }
         ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
       } else {
-        renderDemoSceneFrame(ctx, w, h, scrubSec, config.videoDurationSec || 10);
+        renderDemoSceneFrame(ctx, w, h, tSec, cfg.videoDurationSec || 10);
       }
 
+      const pred = previewPredRef.current;
+      const real = realModeRef.current;
       renderPredictionOverlay(ctx, w, h, {
-        config,
-        timeSec: scrubSec,
-        predictionText: previewText || '742',
-        predictionSubtext: previewSubtext,
-        predictionMode: previewMode,
-        drawingStrokes: previewStrokes,
-        forceVisible: true,
-        forceComplete: true,
-        showGuideBox: true,
+        config: cfg,
+        timeSec: tSec,
+        predictionText: pred.text,
+        predictionSubtext: pred.subtext,
+        predictionMode: pred.mode,
+        drawingStrokes: pred.strokes,
+        forceVisible: !real,
+        forceComplete: !real,
+        showGuideBox: !real,
       });
+    },
+    []
+  );
+
+  // Render live calibration preview frame whenever slider/drag/scrub/config/mode changes while paused
+  useEffect(() => {
+    drawPreviewFrame(scrubSec);
+  }, [
+    config,
+    scrubSec,
+    effectivePreviewText,
+    previewSubtext,
+    previewMode,
+    previewStrokes,
+    activeCustomSrc,
+    previewRealMode,
+    drawPreviewFrame,
+  ]);
+
+  // Smooth real-time playback loop when clicking Preview / Play inside Settings
+  useEffect(() => {
+    if (!previewPlaying) {
+      previewVideoRef.current?.pause();
+      return;
+    }
+
+    const video = previewVideoRef.current;
+    if (activeCustomSrc && video) {
+      try {
+        if (video.currentTime >= Math.max(0.5, (video.duration || configRef.current.videoDurationSec || 10) - 0.15)) {
+          video.currentTime = 0;
+        }
+        void video.play().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastUiTs = 0;
+
+    const tick = (now: number) => {
+      const cfg = configRef.current;
+      const totalDur =
+        activeCustomSrcRef.current && video && Number.isFinite(video.duration) && video.duration > 0
+          ? video.duration
+          : cfg.videoDurationSec || 10;
+
+      let nextSec = scrubSecRef.current;
+      if (activeCustomSrcRef.current && video && video.readyState >= 2) {
+        if (video.ended) {
+          video.currentTime = 0;
+          void video.play().catch(() => {});
+          nextSec = 0;
+        } else {
+          nextSec = video.currentTime || 0;
+        }
+      } else {
+        const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+        nextSec += dt;
+        if (nextSec >= totalDur) nextSec = 0;
+      }
+      lastTs = now;
+      scrubSecRef.current = nextSec;
+      drawPreviewFrame(nextSec);
+
+      if (now - lastUiTs > 80) {
+        lastUiTs = now;
+        setScrubSec(nextSec);
+      }
+      rafId = requestAnimationFrame(tick);
     };
 
-    drawAll();
-  }, [config, scrubSec, previewText, previewSubtext, previewMode, previewStrokes, activeCustomSrc]);
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      video?.pause();
+    };
+  }, [previewPlaying, activeCustomSrc, drawPreviewFrame]);
 
-  // Keep hidden preview video element synced to scrub slider
+  // Keep hidden preview video element synced to scrub slider while paused
   useEffect(() => {
+    if (previewPlaying) return;
     const video = previewVideoRef.current;
     if (!activeCustomSrc || !video) return;
     try {
@@ -233,7 +344,28 @@ export function DualitySettings({
     } catch {
       // ignore seek errors before metadata
     }
-  }, [scrubSec, activeCustomSrc]);
+  }, [scrubSec, activeCustomSrc, previewPlaying]);
+
+  const startLivePreview = (seekToReveal = true) => {
+    setPreviewRealMode(true);
+    setPreviewPinned(true);
+    if (seekToReveal) {
+      const start = Math.max(0, Number(((configRef.current.revealStartSec || 0) - 0.3).toFixed(2)));
+      scrubSecRef.current = start;
+      setScrubSec(start);
+      if (previewVideoRef.current) {
+        try {
+          previewVideoRef.current.currentTime = start;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    setPreviewPlaying(true);
+    if (!previewPinned) {
+      previewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const updateDragPosition = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -514,16 +646,25 @@ export function DualitySettings({
         </div>
       </section>
 
-      {/* 2. Interactive Calibration Preview (drag to place text on paper/card!) */}
-      <section className="space-y-3 pt-4 border-t border-slate-100">
+      {/* 2. Interactive Calibration & Live Preview (drag, play, or pin while tweaking sliders) */}
+      <section
+        ref={previewSectionRef}
+        className={`space-y-3 pt-4 border-t border-slate-100 ${
+          previewPinned
+            ? 'sticky -top-5 sm:-top-6 -mx-5 sm:-mx-6 px-5 sm:px-6 pb-3 bg-white/95 backdrop-blur-md z-20 border-b border-slate-200 shadow-sm'
+            : ''
+        }`}
+      >
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h3 className="text-xs font-semibold text-slate-900">
-              2. Drag To Position On Paper / Card
+              2. Position &amp; Live Preview
             </h3>
-            <p className="text-[11px] text-slate-500">
-              Scrub to where your blank paper shows, then drag the blue box onto it.
-            </p>
+            {!previewPinned && (
+              <p className="text-[11px] text-slate-500">
+                Drag the box to align, or tap Play / Real View to check how it looks in motion.
+              </p>
+            )}
           </div>
           <span className="text-[11px] font-mono-tabular text-slate-600 shrink-0">
             {scrubSec.toFixed(1)}s / {(config.videoDurationSec || 10).toFixed(1)}s
@@ -535,23 +676,29 @@ export function DualitySettings({
             ref={previewVideoRef}
             src={activeCustomSrc}
             muted
+            loop
             playsInline
             preload="auto"
             className="fixed top-0 left-0 w-px h-px opacity-0 pointer-events-none"
-            onSeeked={() => setScrubSec((s) => s + 0.0001)}
+            onSeeked={() => {
+              if (!previewPlaying) drawPreviewFrame(scrubSecRef.current);
+            }}
             onLoadedMetadata={(e) => {
               const d = e.currentTarget.duration;
               if (Number.isFinite(d) && d > 0 && Math.abs(d - config.videoDurationSec) > 0.3) {
                 onUpdateConfig({ videoDurationSec: Number(d.toFixed(2)) });
               }
+              drawPreviewFrame(scrubSecRef.current);
             }}
           />
         )}
 
-        <div className="rounded-2xl overflow-hidden bg-black flex items-center justify-center">
+        <div className="rounded-2xl overflow-hidden bg-black flex items-center justify-center relative">
           <canvas
             ref={previewCanvasRef}
             onPointerDown={(e) => {
+              if (previewPlaying) setPreviewPlaying(false);
+              if (previewRealMode) setPreviewRealMode(false);
               e.currentTarget.setPointerCapture(e.pointerId);
               setDragging(true);
               updateDragPosition(e);
@@ -563,10 +710,81 @@ export function DualitySettings({
             onPointerUp={() => setDragging(false)}
             onPointerCancel={() => setDragging(false)}
             className={`w-full touch-none cursor-grab active:cursor-grabbing ${
-              config.aspectMode === 'landscape'
+              previewPinned
+                ? 'max-h-[195px] object-contain'
+                : config.aspectMode === 'landscape'
                 ? 'max-h-[260px] object-contain'
                 : 'max-w-[260px] max-h-[380px] object-contain'
             }`}
+          />
+          {previewRealMode && (
+            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px] font-semibold tracking-wide pointer-events-none">
+              Real View
+            </span>
+          )}
+        </div>
+
+        {/* Live Preview Toolbar */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPreviewPlaying((p) => !p)}
+            className="min-h-[36px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            {previewPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{previewPlaying ? 'Pause' : 'Play'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              scrubSecRef.current = 0;
+              setScrubSec(0);
+              if (previewVideoRef.current) {
+                try {
+                  previewVideoRef.current.currentTime = 0;
+                } catch {
+                  // ignore
+                }
+              }
+              drawPreviewFrame(0);
+            }}
+            aria-label="Restart preview"
+            title="Restart preview"
+            className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 inline-flex items-center justify-center shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreviewRealMode((r) => !r)}
+            className={`min-h-[36px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+              previewRealMode
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {previewRealMode ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            <span>{previewRealMode ? 'Real View' : 'Edit Box'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreviewPinned((p) => !p)}
+            className={`min-h-[36px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+              previewPinned
+                ? 'bg-blue-50 border-blue-200 text-blue-700'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {previewPinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+            <span>{previewPinned ? 'Unpin' : 'Pin'}</span>
+          </button>
+          <input
+            type="text"
+            value={sampleText}
+            onChange={(e) => setSampleText(e.target.value)}
+            placeholder={`Test (${previewText || '742'})`}
+            aria-label="Test prediction text"
+            className="flex-1 min-w-[82px] max-w-[130px] min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs font-mono-tabular focus:outline-none focus:border-slate-500"
           />
         </div>
 
@@ -576,13 +794,18 @@ export function DualitySettings({
           max={Math.max(1, config.videoDurationSec || 10)}
           step={0.05}
           value={Math.min(scrubSec, config.videoDurationSec || 10)}
-          onChange={(e) => setScrubSec(Number(e.target.value))}
+          onChange={(e) => {
+            if (previewPlaying) setPreviewPlaying(false);
+            const next = Number(e.target.value);
+            scrubSecRef.current = next;
+            setScrubSec(next);
+          }}
           className="w-full accent-slate-900"
           aria-label="Preview timeline frame"
         />
 
         {/* Keyframe motion tracking (if hand/paper moves during video) */}
-        <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex items-center justify-between gap-2 pt-0.5">
           <div className="flex items-center gap-1.5 text-xs text-slate-600">
             <Crosshair className="w-3.5 h-3.5" />
             <span>Motion Tracking ({config.keyframes.length} pts)</span>
@@ -611,7 +834,17 @@ export function DualitySettings({
 
       {/* 3. Reveal Timing & Animation */}
       <section className="space-y-3 pt-4 border-t border-slate-100">
-        <h3 className="text-xs font-semibold text-slate-900">3. Reveal Timing &amp; Animation</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-slate-900">3. Reveal Timing &amp; Animation</h3>
+          <button
+            type="button"
+            onClick={() => startLivePreview(true)}
+            className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1"
+          >
+            <Play className="w-3 h-3" />
+            <span>Preview</span>
+          </button>
+        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <label className="space-y-1">
@@ -682,7 +915,17 @@ export function DualitySettings({
 
       {/* 4. Paper-Match Ink Styling */}
       <section className="space-y-3 pt-4 border-t border-slate-100">
-        <h3 className="text-xs font-semibold text-slate-900">4. Match Paper &amp; Ink</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-slate-900">4. Match Paper &amp; Ink</h3>
+          <button
+            type="button"
+            onClick={() => startLivePreview(false)}
+            className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1"
+          >
+            <Eye className="w-3 h-3" />
+            <span>Preview</span>
+          </button>
+        </div>
 
         <label className="block space-y-1">
           <span className="text-[11px] text-slate-500">Header Line Above Number (optional)</span>
