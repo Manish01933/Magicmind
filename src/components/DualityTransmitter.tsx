@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_DUALITY_CONFIG,
+  DUALITY_MARKER_VIDEO_URL,
   type DualityCalcTheme,
   type DualityConfig,
   type DualityHistoryItem,
@@ -295,7 +296,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       if (Array.isArray(tp.drawingStrokes)) setLiveStrokes(tp.drawingStrokes);
 
       if (tp.useCustomVideo) {
-        setActiveVideoSrc(tp.videoUrl || '/assets/duality_static.mp4');
+        setActiveVideoSrc(tp.videoUrl || DUALITY_MARKER_VIDEO_URL);
       } else {
         setActiveVideoSrc(null);
       }
@@ -323,7 +324,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         setConfig(d.config);
         if (d.config.inkColor) setInkColor(d.config.inkColor);
         if (d.config.useCustomVideo) {
-          setActiveVideoSrc(d.config.customVideoUrl || '/assets/duality_static.mp4');
+          setActiveVideoSrc(d.config.customVideoUrl || DUALITY_MARKER_VIDEO_URL);
         } else {
           setActiveVideoSrc(null);
         }

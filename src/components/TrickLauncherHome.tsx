@@ -970,7 +970,11 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
                   {dualityConfig.useCustomVideo
-                    ? dualityConfig.customVideoUrl === '/assets/duality_board.mp4'
+                    ? dualityConfig.customVideoUrl === '/assets/aistudio/gemini_generated_video__4__555c3454.mp4'
+                      ? 'Studio Marker'
+                      : dualityConfig.customVideoUrl === '/assets/aistudio/gemini_generated_video__3__637b9062.mp4'
+                      ? 'Studio Board'
+                      : dualityConfig.customVideoUrl === '/assets/duality_board.mp4'
                       ? 'Your Video'
                       : 'Custom Video'
                     : 'Demo Card'}{' '}

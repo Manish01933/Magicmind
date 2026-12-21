@@ -202,7 +202,9 @@ export const DualitySpectatorVideo = forwardRef<
       if (useNativeVideo && video) {
         attachRvfc(video);
         const vTime = video.currentTime || 0;
-        if (typeof forcedMediaTime === 'number' && Number.isFinite(forcedMediaTime)) {
+        if (video.ended) {
+          tSec = totalDur;
+        } else if (typeof forcedMediaTime === 'number' && Number.isFinite(forcedMediaTime)) {
           tSec = forcedMediaTime;
         } else {
           tSec =
@@ -247,19 +249,28 @@ export const DualitySpectatorVideo = forwardRef<
         skipBlendMode: useNativeVideo,
       });
 
-      // Keep marker ink cleanly behind performer's moving hand on fixed shelf clip
+      const isMarkerClip =
+        cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__4__555c3454.mp4';
+      const isStudioClip =
+        cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__3__637b9062.mp4';
+      const isStaticClip = cfg.customVideoUrl === '/assets/duality_static.mp4';
+      const isBoardOccluded = isMarkerClip || isStudioClip;
+
+      // Keep marker ink cleanly behind performer's moving body/arm/hand/elbow & marker barrel
       if (
         useNativeVideo &&
         video &&
         video.readyState >= 2 &&
-        cfg.customVideoUrl === '/assets/duality_static.mp4' &&
-        tSec >= cfg.revealStartSec &&
-        tSec <= 5.28
+        ((isMarkerClip && tSec >= 0 && tSec <= 10.05) ||
+          (isStudioClip && tSec >= 0 && tSec <= 5.18) ||
+          (isStaticClip && tSec >= cfg.revealStartSec && tSec <= 5.28))
       ) {
         try {
           const tf = resolveOverlayTransform(cfg, tSec);
-          const cw = Math.round(cfg.overlayWidth * targetW * 1.14);
-          const ch = Math.round(cw * 1.04);
+          const cw = Math.round(
+            cfg.overlayWidth * targetW * (isMarkerClip ? 1.28 : isStudioClip ? 1.12 : 1.14)
+          );
+          const ch = Math.round(cw * (isMarkerClip ? 1.03 : 1.04));
           const x0 = Math.max(0, Math.round(tf.x * targetW - cw / 2));
           const y0 = Math.max(0, Math.round(tf.y * targetH - ch / 2));
           const rw = Math.min(targetW - x0, cw);
@@ -278,6 +289,12 @@ export const DualitySpectatorVideo = forwardRef<
               mctx.drawImage(video, x0 * sx, y0 * sy, rw * sx, rh * sy, 0, 0, rw, rh);
               const imgData = mctx.getImageData(0, 0, rw, rh);
               const d = imgData.data;
+              const satFull = isBoardOccluded ? 24 : 28;
+              const lumFull = isBoardOccluded ? 182 : 132;
+              const bFull = isBoardOccluded ? 170 : 114;
+              const satEdge = isBoardOccluded ? 34 : 42;
+              const lumEdge = isBoardOccluded ? 158 : 112;
+              const bEdge = isBoardOccluded ? 145 : 96;
               for (let i = 0; i < d.length; i += 4) {
                 const r = d[i];
                 const g = d[i + 1];
@@ -287,11 +304,11 @@ export const DualitySpectatorVideo = forwardRef<
                 const sat = max - min;
                 const lum = r * 0.299 + g * 0.587 + b * 0.114;
                 let a = 0;
-                if (sat <= 26 && lum >= 138 && b >= 120) {
+                if (sat <= satFull && lum >= lumFull && b >= bFull) {
                   a = 255;
-                } else if (sat <= 40 && lum >= 118 && b >= 102) {
-                  const sFactor = 1 - Math.max(0, (sat - 26) / 14);
-                  const lFactor = Math.min(1, (lum - 118) / 20);
+                } else if (sat <= satEdge && lum >= lumEdge && b >= bEdge) {
+                  const sFactor = 1 - Math.max(0, (sat - satFull) / (satEdge - satFull));
+                  const lFactor = Math.min(1, (lum - lumEdge) / (lumFull - lumEdge));
                   a = Math.round(255 * sFactor * lFactor);
                 }
                 d[i] = 255;
@@ -299,14 +316,37 @@ export const DualitySpectatorVideo = forwardRef<
                 d[i + 2] = 255;
                 d[i + 3] = a;
               }
+              if (isMarkerClip && tSec <= 6.45) {
+                const leftBoardLocal = Math.max(0, Math.round(70 - x0));
+                for (let ry = 0; ry < rh; ry++) {
+                  const rowBase = ry * rw * 4;
+                  let blocked = false;
+                  let darkRun = 0;
+                  for (let rx = leftBoardLocal; rx < rw; rx++) {
+                    const ai = rowBase + rx * 4 + 3;
+                    if (!blocked) {
+                      if (d[ai] < 120) {
+                        darkRun += 1;
+                        if (darkRun >= 4) blocked = true;
+                      } else {
+                        darkRun = 0;
+                      }
+                    } else {
+                      d[ai] = 0;
+                    }
+                  }
+                }
+              }
               mctx.putImageData(imgData, 0, 0);
               ctx.save();
               ctx.globalCompositeOperation = 'destination-in';
-              ctx.fillStyle = '#fff';
-              ctx.fillRect(0, 0, targetW, y0);
-              ctx.fillRect(0, y0 + rh, targetW, targetH - (y0 + rh));
-              ctx.fillRect(0, y0, x0, rh);
-              ctx.fillRect(x0 + rw, y0, targetW - (x0 + rw), rh);
+              if (!isBoardOccluded) {
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, targetW, y0);
+                ctx.fillRect(0, y0 + rh, targetW, targetH - (y0 + rh));
+                ctx.fillRect(0, y0, x0, rh);
+                ctx.fillRect(x0 + rw, y0, targetW - (x0 + rw), rh);
+              }
               ctx.drawImage(matteCanvas, x0, y0);
               ctx.restore();
             }
@@ -323,8 +363,9 @@ export const DualitySpectatorVideo = forwardRef<
         hasNativeVideoRef.current &&
         video &&
         isPlayingRef.current &&
+        !video.ended &&
         rvfcActive &&
-        ts - lastRvfcWallTs < 120;
+        ts - lastRvfcWallTs < 220;
       if (!rvfcDriving) {
         drawFrame(ts);
       }
@@ -385,6 +426,7 @@ export const DualitySpectatorVideo = forwardRef<
           playsInline
           autoPlay={autoPlay}
           preload="auto"
+          style={{ transform: 'translateZ(0)' }}
           className={mediaClass}
           onEnded={() => {
             isPlayingRef.current = false;
@@ -400,6 +442,7 @@ export const DualitySpectatorVideo = forwardRef<
         style={
           hasNativeVideo
             ? {
+                transform: 'translateZ(0)',
                 mixBlendMode:
                   config.blendMode === 'multiply'
                     ? 'multiply'

@@ -53,8 +53,13 @@ import type { SyncRevealMode, SyncRevealPayload } from './src/types/magic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const envPort = Number(process.env.PORT);
+const nginxPort = Number(process.env.NGINX_PORT);
+const PORT =
+  !IS_PROD && envPort && nginxPort && envPort === nginxPort
+    ? Number(process.env.DEFAULT_APP_PORT) || 3000
+    : envPort || Number(process.env.DEFAULT_APP_PORT) || 3000;
 
 // Lightweight sliding-window rate limiter per IP
 interface RateBucket {

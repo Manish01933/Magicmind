@@ -538,7 +538,9 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       if (useNativeVideo && video) {
         attachRvfc(video);
         const vTime = video.currentTime || 0;
-        if (typeof forcedMediaTime === 'number' && Number.isFinite(forcedMediaTime)) {
+        if (video.ended) {
+          tSec = totalDur;
+        } else if (typeof forcedMediaTime === 'number' && Number.isFinite(forcedMediaTime)) {
           tSec = forcedMediaTime;
         } else {
           tSec =
@@ -587,20 +589,29 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
         skipBlendMode: useNativeVideo,
       });
 
-      // Lightweight hand/finger occlusion matte ONLY during the 1.1s window (4.18s–5.28s) when the performer's hand
-      // moves across the fixed shelf cardboard — masks out skin, bracelet & shirt so marker ink stays 100% BEHIND the hand!
+      const isMarkerClip =
+        cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__4__555c3454.mp4';
+      const isStudioClip =
+        cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__3__637b9062.mp4';
+      const isStaticClip = cfg.customVideoUrl === '/assets/duality_static.mp4';
+      const isBoardOccluded = isMarkerClip || isStudioClip;
+
+      // Lightweight occlusion matte while the performer stands/steps/crosses arms near the fixed white board
+      // so handwritten marker ink stays 100% BEHIND his body, arm, hand, elbow, watch, bracelet & marker barrel!
       if (
         useNativeVideo &&
         video &&
         video.readyState >= 2 &&
-        cfg.customVideoUrl === '/assets/duality_static.mp4' &&
-        tSec >= cfg.revealStartSec &&
-        tSec <= 5.28
+        ((isMarkerClip && tSec >= 0 && tSec <= 10.05) ||
+          (isStudioClip && tSec >= 0 && tSec <= 5.18) ||
+          (isStaticClip && tSec >= cfg.revealStartSec && tSec <= 5.28))
       ) {
         try {
           const tf = resolveOverlayTransform(cfg, tSec);
-          const cw = Math.round(cfg.overlayWidth * targetW * 1.14);
-          const ch = Math.round(cw * 1.04);
+          const cw = Math.round(
+            cfg.overlayWidth * targetW * (isMarkerClip ? 1.28 : isStudioClip ? 1.12 : 1.14)
+          );
+          const ch = Math.round(cw * (isMarkerClip ? 1.03 : 1.04));
           const x0 = Math.max(0, Math.round(tf.x * targetW - cw / 2));
           const y0 = Math.max(0, Math.round(tf.y * targetH - ch / 2));
           const rw = Math.min(targetW - x0, cw);
@@ -619,6 +630,12 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
               mctx.drawImage(video, x0 * scaleX, y0 * scaleY, rw * scaleX, rh * scaleY, 0, 0, rw, rh);
               const imgData = mctx.getImageData(0, 0, rw, rh);
               const d = imgData.data;
+              const satFull = isBoardOccluded ? 24 : 28;
+              const lumFull = isBoardOccluded ? 182 : 132;
+              const bFull = isBoardOccluded ? 170 : 114;
+              const satEdge = isBoardOccluded ? 34 : 42;
+              const lumEdge = isBoardOccluded ? 158 : 112;
+              const bEdge = isBoardOccluded ? 145 : 96;
               for (let i = 0; i < d.length; i += 4) {
                 const r = d[i];
                 const g = d[i + 1];
@@ -628,11 +645,11 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
                 const sat = max - min;
                 const lum = r * 0.299 + g * 0.587 + b * 0.114;
                 let a = 0;
-                if (sat <= 26 && lum >= 138 && b >= 120) {
+                if (sat <= satFull && lum >= lumFull && b >= bFull) {
                   a = 255;
-                } else if (sat <= 40 && lum >= 118 && b >= 102) {
-                  const sFactor = 1 - Math.max(0, (sat - 26) / 14);
-                  const lFactor = Math.min(1, (lum - 118) / 20);
+                } else if (sat <= satEdge && lum >= lumEdge && b >= bEdge) {
+                  const sFactor = 1 - Math.max(0, (sat - satFull) / (satEdge - satFull));
+                  const lFactor = Math.min(1, (lum - lumEdge) / (lumFull - lumEdge));
                   a = Math.round(255 * sFactor * lFactor);
                 }
                 d[i] = 255;
@@ -640,15 +657,40 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
                 d[i + 2] = 255;
                 d[i + 3] = a;
               }
+              // During 0..6.45s in Studio Marker clip, stop each row at the performer's dark shirt/arm edge
+              // so the white marker barrel held in front of his shirt never receives ink!
+              if (isMarkerClip && tSec <= 6.45) {
+                const leftBoardLocal = Math.max(0, Math.round(70 - x0));
+                for (let ry = 0; ry < rh; ry++) {
+                  const rowBase = ry * rw * 4;
+                  let blocked = false;
+                  let darkRun = 0;
+                  for (let rx = leftBoardLocal; rx < rw; rx++) {
+                    const ai = rowBase + rx * 4 + 3;
+                    if (!blocked) {
+                      if (d[ai] < 120) {
+                        darkRun += 1;
+                        if (darkRun >= 4) blocked = true;
+                      } else {
+                        darkRun = 0;
+                      }
+                    } else {
+                      d[ai] = 0;
+                    }
+                  }
+                }
+              }
               mctx.putImageData(imgData, 0, 0);
               ctx.save();
               ctx.globalCompositeOperation = 'destination-in';
-              // Keep non-overlapping regions untouched outside cardboard matte by masking only the cardboard rect
-              ctx.fillStyle = '#fff';
-              ctx.fillRect(0, 0, targetW, y0);
-              ctx.fillRect(0, y0 + rh, targetW, targetH - (y0 + rh));
-              ctx.fillRect(0, y0, x0, rh);
-              ctx.fillRect(x0 + rw, y0, targetW - (x0 + rw), rh);
+              if (!isBoardOccluded) {
+                // Keep non-overlapping regions untouched outside cardboard matte
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, targetW, y0);
+                ctx.fillRect(0, y0 + rh, targetW, targetH - (y0 + rh));
+                ctx.fillRect(0, y0, x0, rh);
+                ctx.fillRect(x0 + rw, y0, targetW - (x0 + rw), rh);
+              }
               ctx.drawImage(matteCanvas, x0, y0);
               ctx.restore();
             }
@@ -677,8 +719,9 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
         customVideoActiveRef.current &&
         video &&
         isPlayingRef.current &&
+        !video.ended &&
         rvfcActive &&
-        ts - lastRvfcWallTs < 120;
+        ts - lastRvfcWallTs < 220;
       if (!rvfcDrivingPlayback) {
         drawFrame(ts);
       }
@@ -1213,6 +1256,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
             muted={false}
             loop={config.loopVideo}
             preload="auto"
+            style={{ transform: 'translateZ(0)' }}
             className={
               config.aspectMode === 'landscape'
                 ? 'w-full h-full object-contain bg-black'
@@ -1243,6 +1287,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
           style={
             activeVideoSrc
               ? {
+                  transform: 'translateZ(0)',
                   mixBlendMode:
                     config.blendMode === 'multiply'
                       ? 'multiply'

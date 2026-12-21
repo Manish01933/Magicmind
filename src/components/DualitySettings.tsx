@@ -16,8 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
-  DUALITY_BOARD_CONFIG,
-  DUALITY_STATIC_CONFIG,
+  DUALITY_VIDEO_PRESETS,
   type DualityAfterVanish,
   type DualityAspectMode,
   type DualityBlendMode,
@@ -99,6 +98,16 @@ export function DualitySettings({
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [showSpecPreview, setShowSpecPreview] = useState(false);
+  const [localHiddenIds, setLocalHiddenIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem('m01_duality_hidden_presets');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
     if (typeof window === 'undefined') return 'https://m01.in';
     const h = window.location.hostname;
@@ -309,72 +318,143 @@ export function DualitySettings({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateConfig({
-                ...DUALITY_STATIC_CONFIG,
-                keyframes: DUALITY_STATIC_CONFIG.keyframes.map((k) => ({ ...k })),
-              })
+        {(() => {
+          const hiddenIds = new Set([...(config.hiddenPresetIds || []), ...localHiddenIds]);
+          const visiblePresets = DUALITY_VIDEO_PRESETS.filter((p) => !hiddenIds.has(p.id));
+          const presetUrls = new Set(DUALITY_VIDEO_PRESETS.map((p) => p.config.customVideoUrl));
+          const isUploadedCustomActive =
+            config.useCustomVideo && Boolean(config.customVideoUrl) && !presetUrls.has(config.customVideoUrl);
+
+          const handleDeletePreset = (presetId: string, presetUrl: string) => {
+            const nextHidden = Array.from(new Set([...hiddenIds, presetId]));
+            setLocalHiddenIds(nextHidden);
+            try {
+              window.localStorage.setItem('m01_duality_hidden_presets', JSON.stringify(nextHidden));
+            } catch {
+              // ignore
             }
-            className={`min-h-[44px] px-2 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-              config.useCustomVideo && config.customVideoUrl === '/assets/duality_static.mp4'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Film className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Shelf Video</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateConfig({
-                ...DUALITY_BOARD_CONFIG,
-                keyframes: DUALITY_BOARD_CONFIG.keyframes.map((k) => ({ ...k })),
-              })
+            const remaining = DUALITY_VIDEO_PRESETS.filter((p) => !nextHidden.includes(p.id));
+            if (config.useCustomVideo && config.customVideoUrl === presetUrl) {
+              if (remaining.length > 0) {
+                const nextCfg = remaining[0].config;
+                onUpdateConfig({
+                  ...nextCfg,
+                  hiddenPresetIds: nextHidden,
+                  keyframes: nextCfg.keyframes.map((k) => ({ ...k })),
+                });
+              } else {
+                onUpdateConfig({ useCustomVideo: false, hiddenPresetIds: nextHidden });
+              }
+            } else {
+              onUpdateConfig({ hiddenPresetIds: nextHidden });
             }
-            className={`min-h-[44px] px-2 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-              config.useCustomVideo && config.customVideoUrl === '/assets/duality_board.mp4'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Film className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Hand-Held</span>
-          </button>
+          };
 
-          <button
-            type="button"
-            onClick={() => onUpdateConfig({ useCustomVideo: false })}
-            className={`min-h-[44px] px-2 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-              !config.useCustomVideo
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Film className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Demo Card</span>
-          </button>
+          const handleRestorePresets = () => {
+            setLocalHiddenIds([]);
+            try {
+              window.localStorage.removeItem('m01_duality_hidden_presets');
+            } catch {
+              // ignore
+            }
+            onUpdateConfig({ hiddenPresetIds: [] });
+          };
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
-            className={`min-h-[44px] px-2 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-              config.useCustomVideo &&
-              config.customVideoUrl !== '/assets/duality_static.mp4' &&
-              config.customVideoUrl !== '/assets/duality_board.mp4'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Upload className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{uploading ? 'Saving...' : 'Upload New'}</span>
-          </button>
-        </div>
+          return (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {visiblePresets.map((preset) => {
+                  const isActive =
+                    config.useCustomVideo && config.customVideoUrl === preset.config.customVideoUrl;
+                  return (
+                    <div
+                      key={preset.id}
+                      className={`min-h-[44px] rounded-xl border flex items-center justify-between gap-1 overflow-hidden transition-colors ${
+                        isActive
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateConfig({
+                            ...preset.config,
+                            hiddenPresetIds: config.hiddenPresetIds || [],
+                            keyframes: preset.config.keyframes.map((k) => ({ ...k })),
+                          })
+                        }
+                        className="flex-1 min-h-[44px] px-3 text-left text-xs font-semibold inline-flex items-center gap-2 min-w-0"
+                      >
+                        <Film className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{preset.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeletePreset(preset.id, preset.config.customVideoUrl);
+                        }}
+                        aria-label={`Delete ${preset.label}`}
+                        title={`Delete ${preset.label}`}
+                        className={`min-w-[40px] min-h-[44px] inline-flex items-center justify-center transition-colors ${
+                          isActive
+                            ? 'text-white/65 hover:text-red-300 hover:bg-white/10'
+                            : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => onUpdateConfig({ useCustomVideo: false })}
+                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    !config.useCustomVideo
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <Film className="w-3.5 h-3.5 shrink-0" />
+                  <span>Demo Card</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
+                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    isUploadedCustomActive
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span>{uploading ? 'Saving...' : 'Upload New'}</span>
+                </button>
+              </div>
+
+              {hiddenIds.size > 0 && (
+                <div className="flex items-center justify-between pt-0.5">
+                  <span className="text-[11px] text-slate-400">
+                    {hiddenIds.size} saved {hiddenIds.size === 1 ? 'clip' : 'clips'} deleted
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRestorePresets}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Restore deleted
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         <input
           ref={fileInputRef}

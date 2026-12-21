@@ -355,8 +355,10 @@ export function renderPredictionOverlay(
   const elapsed = Math.max(0, timeSec - config.revealStartSec);
   const drawDur = Math.max(0.25, config.drawDurationSec);
   const rawProgress = opts.forceComplete ? 1 : Math.min(1, elapsed / drawDur);
+  const extendsToVideoEnd =
+    config.revealEndSec >= (config.videoDurationSec || 0) - 0.1;
   const fadeOut =
-    !opts.forceVisible && timeSec > config.revealEndSec - 0.14
+    !opts.forceVisible && !extendsToVideoEnd && timeSec > config.revealEndSec - 0.14
       ? Math.max(0, (config.revealEndSec - timeSec) / 0.14)
       : 1;
 
