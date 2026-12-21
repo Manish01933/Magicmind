@@ -8,6 +8,10 @@ import { MagicDeckMagician } from './components/MagicDeckMagician.tsx';
 import { MagicDeckSpectator } from './components/MagicDeckSpectator.tsx';
 import { MagicComboMagician } from './components/MagicComboMagician.tsx';
 import { MagicComboSpectator } from './components/MagicComboSpectator.tsx';
+import { HypermnesiaContactsApp } from './components/HypermnesiaContactsApp.tsx';
+import { HypermnesiaPeekScreen } from './components/HypermnesiaPeekScreen.tsx';
+import { DualityVideoPlayer } from './components/DualityVideoPlayer.tsx';
+import { DualityTransmitter } from './components/DualityTransmitter.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -19,7 +23,11 @@ type AppRoute =
   | 'deck_magician'
   | 'deck_spectator'
   | 'combo_magician'
-  | 'combo_spectator';
+  | 'combo_spectator'
+  | 'hm_contacts'
+  | 'hm_peek'
+  | 'duality_player'
+  | 'duality_tx';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -27,10 +35,14 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/c') return 'calc_spectator';
   if (clean === '/d') return 'deck_spectator';
   if (clean === '/x') return 'combo_spectator';
+  if (clean === '/p') return 'hm_peek';
+  if (clean === '/t') return 'duality_tx';
   if (clean === '/web') return 'web_magician';
   if (clean === '/calc') return 'calc_magician';
   if (clean === '/deck') return 'deck_magician';
   if (clean === '/combo') return 'combo_magician';
+  if (clean === '/contacts') return 'hm_contacts';
+  if (clean === '/video') return 'duality_player';
   return 'launcher';
 }
 
@@ -66,6 +78,10 @@ function MagicSuiteRouter() {
     return <MagicComboSpectator />;
   }
 
+  if (route === 'hm_peek') {
+    return <HypermnesiaPeekScreen />;
+  }
+
   if (route === 'web_magician') {
     return (
       <FavoritesBrowserMagician
@@ -98,6 +114,18 @@ function MagicSuiteRouter() {
     return <MagicComboMagician onBackToLauncher={() => navigate('/')} />;
   }
 
+  if (route === 'hm_contacts') {
+    return <HypermnesiaContactsApp onBackToLauncher={() => navigate('/')} />;
+  }
+
+  if (route === 'duality_tx') {
+    return <DualityTransmitter />;
+  }
+
+  if (route === 'duality_player') {
+    return <DualityVideoPlayer onBackToLauncher={() => navigate('/')} />;
+  }
+
   return (
     <TrickLauncherHome
       onSelectTrick={(trick) =>
@@ -108,7 +136,11 @@ function MagicSuiteRouter() {
             ? '/calc'
             : trick === 'deck'
             ? '/deck'
-            : '/combo'
+            : trick === 'combo'
+            ? '/combo'
+            : trick === 'contacts'
+            ? '/contacts'
+            : '/video'
         )
       }
     />

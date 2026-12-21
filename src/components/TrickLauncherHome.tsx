@@ -4,10 +4,12 @@ import {
   Calculator,
   Check,
   Copy,
+  Film,
   Globe,
   Layers,
   Settings,
   Spade,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -22,12 +24,25 @@ import {
   type DeckHubPublicState,
 } from '../server/deckTeleportHub.ts';
 import type { SyncHubPublicState } from '../server/syncRevealHub.ts';
+import type {
+  HypermnesiaConfig,
+  HypermnesiaContact,
+  HypermnesiaPublicState,
+} from '../server/hypermnesiaHub.ts';
+import {
+  DEFAULT_DUALITY_CONFIG,
+  type DualityConfig,
+  type DualityPublicState,
+} from '../server/dualityHub.ts';
+import { loadCustomDualityVideo } from '../lib/dualityVideoStore.ts';
 import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
 import { WebForceSettings } from './WebForceSettings.tsx';
+import { HypermnesiaSettings } from './HypermnesiaSettings.tsx';
+import { DualitySettings } from './DualitySettings.tsx';
 
 interface TrickLauncherHomeProps {
-  onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo') => void;
+  onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo' | 'contacts' | 'video') => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -124,7 +139,27 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [deckSettingsOpen, setDeckSettingsOpen] = useState(false);
   const [comboSettingsOpen, setComboSettingsOpen] = useState(false);
   const [comboSettingsTab, setComboSettingsTab] = useState<'calc' | 'card'>('calc');
-  const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | 'combo' | null>(null);
+  const [hmSettingsOpen, setHmSettingsOpen] = useState(false);
+  const [hmPeekCount, setHmPeekCount] = useState(0);
+  const [hmContacts, setHmContacts] = useState<HypermnesiaContact[]>([]);
+  const [hmConfig, setHmConfig] = useState<HypermnesiaConfig>({
+    mode: 'hybrid',
+    theme: 'auto',
+    forceContactId: 'c12',
+    forceTriggerTap: 2,
+    peekVibration: 'strong',
+    autoScrollTopOnSearch: true,
+  });
+  const [dualitySettingsOpen, setDualitySettingsOpen] = useState(false);
+  const [dualityTxCount, setDualityTxCount] = useState(0);
+  const [dualityPredText, setDualityPredText] = useState('742');
+  const [dualityConfig, setDualityConfig] = useState<DualityConfig>({
+    ...DEFAULT_DUALITY_CONFIG,
+    keyframes: DEFAULT_DUALITY_CONFIG.keyframes.map((k) => ({ ...k })),
+  });
+  const [dualityCustomBlobUrl, setDualityCustomBlobUrl] = useState<string | null>(null);
+  const [dualityCustomName, setDualityCustomName] = useState('');
+  const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | null>(null);
 
   const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWebPatchRef = useRef<Record<string, unknown> | null>(null);
@@ -132,6 +167,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const pendingCalcPatchRef = useRef<Partial<CalcConfig> | null>(null);
   const deckSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDeckPatchRef = useRef<Partial<DeckConfig> | null>(null);
+  const dualitySyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDualityPatchRef = useRef<Partial<DualityConfig> | null>(null);
 
   useEffect(() => {
     document.title = 'Select Routine';
@@ -197,6 +234,30 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           }
         })
         .catch(() => {});
+
+      fetch('/api/hm/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: HypermnesiaPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.peekCount === 'number') setHmPeekCount(d.peekCount);
+          if (includeConfig) {
+            if (d.config) setHmConfig(d.config);
+            if (Array.isArray(d.contacts)) setHmContacts(d.contacts);
+          }
+        })
+        .catch(() => {});
+
+      fetch('/api/duality/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: DualityPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.transmitterCount === 'number') setDualityTxCount(d.transmitterCount);
+          if (typeof d.predictionText === 'string') setDualityPredText(d.predictionText);
+          if (includeConfig && d.config) {
+            setDualityConfig(d.config);
+          }
+        })
+        .catch(() => {});
     };
 
     fetchStates(true);
@@ -207,8 +268,33 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
       if (webSyncTimerRef.current) clearTimeout(webSyncTimerRef.current);
       if (calcSyncTimerRef.current) clearTimeout(calcSyncTimerRef.current);
       if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
+      if (dualitySyncTimerRef.current) clearTimeout(dualitySyncTimerRef.current);
     };
   }, []);
+
+  const reloadDualityCustomVideo = useCallback(async () => {
+    const rec = await loadCustomDualityVideo();
+    if (rec) {
+      const nextUrl = URL.createObjectURL(rec.blob);
+      setDualityCustomBlobUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return nextUrl;
+      });
+      setDualityCustomName(rec.meta.name);
+    } else {
+      setDualityCustomBlobUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setDualityCustomName('');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (dualitySettingsOpen) {
+      void reloadDualityCustomVideo();
+    }
+  }, [dualitySettingsOpen, reloadDualityCustomVideo]);
 
   const flushPendingWebConfig = useCallback(async () => {
     if (webSyncTimerRef.current) {
@@ -386,6 +472,80 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     });
   };
 
+  const launchContactsFullscreen = () => {
+    requestEdgeFullscreen();
+    fetch('/api/hm/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: true }),
+    }).catch(() => {});
+    onSelectTrick('contacts');
+  };
+
+  const updateHmConfig = useCallback((patch: Partial<HypermnesiaConfig>) => {
+    setHmConfig((prev) => ({ ...prev, ...patch }));
+    fetch('/api/hm/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: HypermnesiaPublicState | null) => {
+        if (!d) return;
+        if (d.config) setHmConfig(d.config);
+        if (Array.isArray(d.contacts)) setHmContacts(d.contacts);
+      })
+      .catch(() => {});
+  }, []);
+
+  const flushPendingDualityConfig = useCallback(async () => {
+    if (dualitySyncTimerRef.current) {
+      clearTimeout(dualitySyncTimerRef.current);
+      dualitySyncTimerRef.current = null;
+    }
+    const patch = pendingDualityPatchRef.current;
+    if (!patch) return;
+    pendingDualityPatchRef.current = null;
+    try {
+      const res = await fetch('/api/duality/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        keepalive: true,
+      });
+      if (res.ok) {
+        const d = (await res.json()) as DualityPublicState;
+        if (d?.config) setDualityConfig(d.config);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateDualityConfig = useCallback(
+    (patch: Partial<DualityConfig>) => {
+      setDualityConfig((prev) => ({ ...prev, ...patch }));
+      pendingDualityPatchRef.current = { ...(pendingDualityPatchRef.current ?? {}), ...patch };
+      if (dualitySyncTimerRef.current) clearTimeout(dualitySyncTimerRef.current);
+      dualitySyncTimerRef.current = setTimeout(() => {
+        void flushPendingDualityConfig();
+      }, 120);
+    },
+    [flushPendingDualityConfig]
+  );
+
+  const launchVideoFullscreen = () => {
+    requestEdgeFullscreen();
+    fetch('/api/duality/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: true }),
+    }).catch(() => {});
+    void flushPendingDualityConfig().finally(() => {
+      onSelectTrick('video');
+    });
+  };
+
   const baseHost = useMemo(
     () => publicOrigin.replace(/\/+$/, '').replace(/^https?:\/\//i, ''),
     [publicOrigin]
@@ -395,12 +555,15 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const calcLink = `${publicOrigin.replace(/\/+$/, '')}/c`;
   const deckLink = `${publicOrigin.replace(/\/+$/, '')}/d`;
   const comboLink = `${publicOrigin.replace(/\/+$/, '')}/x`;
+  const hmPeekLink = `${publicOrigin.replace(/\/+$/, '')}/p`;
+  const dualityTxLink = `${publicOrigin.replace(/\/+$/, '')}/t`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
   const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
+  const hmForceContact = hmContacts.find((c) => c.id === hmConfig.forceContactId) ?? null;
 
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'web' | 'calc' | 'deck' | 'combo',
+    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality',
     url: string
   ) => {
     e.stopPropagation();
@@ -705,6 +868,164 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               </div>
             </div>
           </div>
+
+          {/* Trick 5: Hypermnesia (Contacts Memory Reveal) (/contacts <-> /p) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
+                  <Users className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {hmPeekCount > 0 ? `${hmPeekCount} peek live` : '05'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">Hypermnesia (Contacts)</h2>
+                <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
+                  Looks like a genuine Contacts app with 60+ entries. Spectator browses freely
+                  while live details sync to your Peek screen (/p) — or enable Scroll Force so
+                  every tap lands on your chosen target contact.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  {hmConfig.mode === 'free_peek'
+                    ? 'Free Peek'
+                    : hmConfig.mode === 'scroll_force'
+                    ? 'Scroll Force'
+                    : 'Hybrid (Peek + Force)'}{' '}
+                  · {hmContacts.length || 60} contacts
+                  {hmForceContact ? (
+                    <>
+                      {' '}
+                      · Force:{' '}
+                      <span className="font-semibold text-slate-800">{hmForceContact.name}</span>
+                    </>
+                  ) : null}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Magician Peek Link (2nd Phone / Watch)</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/p
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'hm', hmPeekLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'hm' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'hm' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setHmSettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchContactsFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Contacts</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Trick 6: Video Prediction (Duality Style) (/video <-> /t) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center">
+                  <Film className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {dualityTxCount > 0 ? `${dualityTxCount} tx live` : '06'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">Video Prediction</h2>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Embed any freely thought number, word, or live drawing directly inside your
+                  playing video. Hold bottom-right (2s) for solo input, or top bar (5s) to unlock.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  {dualityConfig.useCustomVideo
+                    ? dualityConfig.customVideoUrl === '/assets/duality_board.mp4'
+                      ? 'Your Video'
+                      : 'Custom Video'
+                    : 'Demo Card'}{' '}
+                  ·{' '}
+                  {dualityConfig.aspectMode === 'landscape' ? 'Stage' : 'Portrait'} · Live:{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {dualityPredText || '—'}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Transmitter Link (2nd Phone / Watch)</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/t
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'duality', dualityTxLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'duality' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'duality' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDualitySettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchVideoFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Video</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
         </main>
       </div>
 
@@ -973,6 +1294,134 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 <span>Save &amp; Open Combo</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hypermnesia (Contacts) Settings Sheet right on m01.in */}
+      {hmSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setHmSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Hypermnesia Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure Free Peek (/p), Scroll Force contact &amp; VCF import
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHmSettingsOpen(false)}
+                aria-label="Close hypermnesia settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <HypermnesiaSettings
+              config={hmConfig}
+              contacts={hmContacts}
+              onUpdateConfig={updateHmConfig}
+              onContactsChanged={(next) => {
+                setHmConfig(next.config);
+                setHmContacts(next.contacts);
+              }}
+              onResetSession={() => {
+                fetch('/api/hm/reset', { method: 'POST' }).catch(() => {});
+              }}
+            />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHmSettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHmSettingsOpen(false);
+                  launchContactsFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Contacts</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Prediction (Duality) Settings & Calibration Sheet */}
+      {dualitySettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setDualitySettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Video Prediction Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Upload your video, drag prediction position onto your paper, and pair /t transmitter
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDualitySettingsOpen(false)}
+                aria-label="Close video settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <DualitySettings
+              config={dualityConfig}
+              previewText={dualityPredText}
+              customVideoUrl={dualityConfig.customVideoUrl || dualityCustomBlobUrl || null}
+              customVideoName={dualityConfig.customVideoName || dualityCustomName}
+              onUpdateConfig={updateDualityConfig}
+              onCustomVideoChanged={reloadDualityCustomVideo}
+            />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDualitySettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDualitySettingsOpen(false);
+                  launchVideoFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Video</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

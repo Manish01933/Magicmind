@@ -29,6 +29,8 @@ import {
   type DeckThrowDirection,
 } from './src/server/deckTeleportHub.ts';
 import { ComboTeleportHub } from './src/server/comboTeleportHub.ts';
+import { HypermnesiaHub, type HypermnesiaConfig } from './src/server/hypermnesiaHub.ts';
+import { DualityHub, type DualityConfig, type DualityPlaybackCommand, type DualityPredictionMode, type DualityStroke } from './src/server/dualityHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -83,6 +85,8 @@ async function startServer() {
   const calcHub = new CalcTeleportHub();
   const deckHub = new DeckTeleportHub();
   const comboHub = new ComboTeleportHub(calcHub, deckHub);
+  const hmHub = new HypermnesiaHub();
+  const dualityHub = new DualityHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -148,15 +152,21 @@ self.addEventListener('activate', (event) => {
       p === '/calc' ||
       p === '/deck' ||
       p === '/combo' ||
+      p === '/contacts' ||
+      p === '/video' ||
       p === '/s' ||
       p === '/m' ||
       p === '/c' ||
       p === '/d' ||
       p === '/x' ||
+      p === '/p' ||
+      p === '/t' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
-      p.startsWith('/api/combo')
+      p.startsWith('/api/combo') ||
+      p.startsWith('/api/hm') ||
+      p.startsWith('/api/duality')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -412,6 +422,102 @@ self.addEventListener('activate', (event) => {
   app.get('/api/combo/poll', rateLimit(240, 60_000), (req, res) => {
     const since = Number(req.query.since) || Date.now();
     return res.json(comboHub.pollForSpectator(since));
+  });
+
+  // ---------------------------------------------------------------------------
+  // HYPERMNESIA CONTACTS MEMORY REVEAL APIs (/contacts <-> /p)
+  // ---------------------------------------------------------------------------
+  app.get('/api/hm/state', (_req, res) => {
+    return res.json(hmHub.getPublicState());
+  });
+
+  app.get('/api/hm/peek', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(hmHub.getPeekState());
+  });
+
+  app.post('/api/hm/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as Partial<HypermnesiaConfig>;
+    return res.json(hmHub.updateConfig(body));
+  });
+
+  app.post('/api/hm/contacts/import', rateLimit(60, 60_000), (req, res) => {
+    const list = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
+    return res.json(hmHub.replaceContacts(list));
+  });
+
+  app.post('/api/hm/contacts/upsert', rateLimit(120, 60_000), (req, res) => {
+    return res.json(hmHub.addOrUpdateContact(req.body?.contact));
+  });
+
+  app.delete('/api/hm/contacts/:id', rateLimit(120, 60_000), (req, res) => {
+    return res.json(hmHub.deleteContact(req.params.id));
+  });
+
+  app.post('/api/hm/contacts/reset', rateLimit(60, 60_000), (_req, res) => {
+    return res.json(hmHub.resetDefaultContacts());
+  });
+
+  app.post('/api/hm/select', rateLimit(180, 60_000), (req, res) => {
+    const body = req.body || {};
+    const tappedContactId = String(body.tappedContactId || '');
+    const searchQuery = typeof body.searchQuery === 'string' ? body.searchQuery : undefined;
+    const overrideForce = typeof body.overrideForce === 'boolean' ? body.overrideForce : false;
+    return res.json(hmHub.recordContactSelection({ tappedContactId, searchQuery, overrideForce }));
+  });
+
+  app.post('/api/hm/search', rateLimit(240, 60_000), (req, res) => {
+    hmHub.updateLiveSearch(String(req.body?.query || ''));
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/hm/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(hmHub.setRoutineLocked(locked));
+  });
+
+  app.post('/api/hm/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(hmHub.resetSession());
+  });
+
+  // ---------------------------------------------------------------------------
+  // DUALITY VIDEO PREDICTION APIs (/video <-> /t)
+  // ---------------------------------------------------------------------------
+  app.get('/api/duality/state', (_req, res) => {
+    return res.json(dualityHub.getPublicState());
+  });
+
+  app.post('/api/duality/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as Partial<DualityConfig>;
+    return res.json(dualityHub.updateConfig(body));
+  });
+
+  app.post('/api/duality/predict', rateLimit(180, 60_000), (req, res) => {
+    const body = req.body || {};
+    return res.json(
+      dualityHub.pushPrediction({
+        text: typeof body.text === 'string' ? body.text : undefined,
+        subtext: typeof body.subtext === 'string' ? body.subtext : undefined,
+        mode: typeof body.mode === 'string' ? (body.mode as DualityPredictionMode) : undefined,
+        strokes: Array.isArray(body.strokes) ? (body.strokes as DualityStroke[]) : undefined,
+        recordHistory: typeof body.recordHistory === 'boolean' ? body.recordHistory : true,
+      })
+    );
+  });
+
+  app.post('/api/duality/playback', rateLimit(180, 60_000), (req, res) => {
+    const body = req.body || {};
+    const action = String(body.action || 'play') as DualityPlaybackCommand['action'];
+    const timeSec = typeof body.timeSec === 'number' ? body.timeSec : undefined;
+    return res.json(dualityHub.issuePlaybackCommand(action, timeSec));
+  });
+
+  app.post('/api/duality/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(dualityHub.setRoutineLocked(locked));
+  });
+
+  app.post('/api/duality/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(dualityHub.resetSession());
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1255,6 +1361,90 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Hypermnesia Contacts Memory Reveal WebSocket channel (/contacts <-> /p)
+      if (type === 'hm:join') {
+        const hRole = String(msg.role || '');
+        if (hRole === 'peek') {
+          hmHub.registerPeek(ws);
+        } else {
+          hmHub.registerPerformer(ws);
+        }
+        return;
+      }
+
+      if (type === 'hm:search') {
+        hmHub.updateLiveSearch(String(msg.query || ''));
+        return;
+      }
+
+      if (type === 'hm:select') {
+        hmHub.recordContactSelection({
+          tappedContactId: String(msg.tappedContactId || ''),
+          searchQuery: typeof msg.searchQuery === 'string' ? msg.searchQuery : undefined,
+          overrideForce: typeof msg.overrideForce === 'boolean' ? msg.overrideForce : false,
+        });
+        return;
+      }
+
+      if (type === 'hm:config' && msg.config && typeof msg.config === 'object') {
+        hmHub.updateConfig(msg.config as Partial<HypermnesiaConfig>);
+        return;
+      }
+
+      if (type === 'hm:set_lock') {
+        hmHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
+        return;
+      }
+
+      if (type === 'hm:reset') {
+        hmHub.resetSession();
+        return;
+      }
+
+      // Duality Video Prediction WebSocket channel (/video <-> /t)
+      if (type === 'duality:join') {
+        const dRole = String(msg.role || '');
+        if (dRole === 'transmitter') {
+          dualityHub.registerTransmitter(ws);
+        } else {
+          dualityHub.registerPlayer(ws);
+        }
+        return;
+      }
+
+      if (type === 'duality:config' && msg.config && typeof msg.config === 'object') {
+        dualityHub.updateConfig(msg.config as Partial<DualityConfig>);
+        return;
+      }
+
+      if (type === 'duality:predict') {
+        dualityHub.pushPrediction({
+          text: typeof msg.text === 'string' ? msg.text : undefined,
+          subtext: typeof msg.subtext === 'string' ? msg.subtext : undefined,
+          mode: typeof msg.mode === 'string' ? (msg.mode as DualityPredictionMode) : undefined,
+          strokes: Array.isArray(msg.strokes) ? (msg.strokes as DualityStroke[]) : undefined,
+          recordHistory: typeof msg.recordHistory === 'boolean' ? msg.recordHistory : true,
+        });
+        return;
+      }
+
+      if (type === 'duality:playback') {
+        const action = String(msg.action || 'play') as DualityPlaybackCommand['action'];
+        const timeSec = typeof msg.timeSec === 'number' ? msg.timeSec : undefined;
+        dualityHub.issuePlaybackCommand(action, timeSec);
+        return;
+      }
+
+      if (type === 'duality:set_lock') {
+        dualityHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
+        return;
+      }
+
+      if (type === 'duality:reset') {
+        dualityHub.resetSession();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -1280,6 +1470,8 @@ self.addEventListener('activate', (event) => {
       calcHub.unregister(ws);
       deckHub.unregister(ws);
       comboHub.unregister(ws);
+      hmHub.unregister(ws);
+      dualityHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }
