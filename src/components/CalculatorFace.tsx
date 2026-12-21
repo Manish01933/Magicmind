@@ -279,22 +279,40 @@ export function CalculatorFace({
   compact = false,
 }: CalculatorFaceProps) {
   const lastDisplayTapRef = useRef<{ ts: number; x: number; y: number } | null>(null);
+  const lastDoubleTriggerRef = useRef<number>(0);
+
+  const fireDisplayDoubleTap = (e: React.SyntheticEvent) => {
+    if (!onDisplayDoubleTap) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-calc-unlocked-bar="true"], button')) return;
+    const now = Date.now();
+    if (now - lastDoubleTriggerRef.current < 600) return;
+    lastDoubleTriggerRef.current = now;
+    lastDisplayTapRef.current = null;
+    e.stopPropagation();
+    onDisplayDoubleTap();
+  };
+
   const handleDisplayPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!onDisplayDoubleTap || !e.isPrimary) return;
+    if (!onDisplayDoubleTap || e.isPrimary === false) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-calc-unlocked-bar="true"], button')) return;
     const now = Date.now();
     const prev = lastDisplayTapRef.current;
     if (
       prev &&
-      now - prev.ts >= 55 &&
-      now - prev.ts <= 420 &&
-      Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 36
+      now - prev.ts >= 40 &&
+      now - prev.ts <= 550 &&
+      Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 72
     ) {
-      lastDisplayTapRef.current = null;
-      e.stopPropagation();
-      onDisplayDoubleTap();
+      fireDisplayDoubleTap(e);
       return;
     }
     lastDisplayTapRef.current = { ts: now, x: e.clientX, y: e.clientY };
+  };
+
+  const handleDisplayDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    fireDisplayDoubleTap(e);
   };
 
   const resolvedTheme = resolveCalcTheme(theme);
@@ -383,23 +401,24 @@ export function CalculatorFace({
           compact ? 'h-full' : 'min-h-[100dvh]'
         } ${skin.bg} flex flex-col justify-between select-none touch-none`}
       >
-        {/* Display Panel */}
+        {/* Display Panel (full upper area handles secret double-tap when enabled) */}
         <div
           className={`${skin.displayBg} ${skin.displayRadius} ${skin.dividerColor ?? ''} px-5 ${
             compact ? 'pt-3 pb-4' : 'pt-4 pb-6'
-          } flex flex-col justify-between flex-1 min-h-[160px]`}
+          } flex flex-col justify-between flex-1 min-h-[160px] ${
+            onDisplayDoubleTap ? 'cursor-pointer' : ''
+          }`}
+          onPointerUp={handleDisplayPointerUp}
+          onDoubleClick={handleDisplayDoubleClick}
         >
           {unlockedTopBar}
 
-          <div
-            className={`text-right space-y-1.5 mt-auto ${onDisplayDoubleTap ? 'cursor-pointer' : 'pointer-events-none'}`}
-            onPointerUp={handleDisplayPointerUp}
-          >
-            <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums pointer-events-none`}>
+          <div className="text-right space-y-1.5 mt-auto pointer-events-none">
+            <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
               {expression}
             </p>
             <p
-              className={`${displaySizeClass} font-light tracking-tight leading-none ${skin.numColor} tabular-nums break-all pointer-events-none`}
+              className={`${displaySizeClass} font-light tracking-tight leading-none ${skin.numColor} tabular-nums break-all`}
             >
               {formatted}
             </p>
@@ -479,10 +498,13 @@ export function CalculatorFace({
       <div className="max-w-md w-full mx-auto flex flex-col flex-1 justify-between px-4 pb-6 pb-safe pt-3">
         {unlockedTopBar}
 
-        {/* Display Area (also handles secret double-tap when enabled) */}
+        {/* Display Area (full upper area handles secret double-tap when enabled) */}
         <div
-          className={`flex-1 flex flex-col justify-end text-right px-2 ${compact ? 'pb-3' : 'pb-5'} space-y-1 ${onDisplayDoubleTap ? 'cursor-pointer' : 'pointer-events-none'}`}
+          className={`flex-1 min-h-[160px] flex flex-col justify-end text-right px-2 ${compact ? 'pb-3' : 'pb-5'} space-y-1 ${
+            onDisplayDoubleTap ? 'cursor-pointer' : 'pointer-events-none'
+          }`}
           onPointerUp={handleDisplayPointerUp}
+          onDoubleClick={handleDisplayDoubleClick}
         >
           <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums pointer-events-none">
             {expression}

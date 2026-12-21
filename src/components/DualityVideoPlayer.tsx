@@ -1443,10 +1443,10 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
           className="fixed inset-0 z-40 bg-black"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Secret top strip for 5s hold / triple-tap to reveal magician Settings bar */}
+          {/* Secret narrow top-edge strip for 5s hold / triple-tap to reveal magician Settings bar */}
           {!controlsUnlocked && (
             <div
-              className="absolute top-0 left-0 right-0 h-14 z-50"
+              className="absolute top-0 left-0 right-0 h-9 z-50"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 startUnlockHold();
