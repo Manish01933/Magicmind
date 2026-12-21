@@ -37,6 +37,7 @@ import {
   useTripleTapDetector,
 } from '../hooks/useRoutineScreenLock.ts';
 import { DualitySettings } from './DualitySettings.tsx';
+import { DualityFakeGallery } from './DualityFakeGallery.tsx';
 
 interface DualityVideoPlayerProps {
   onBackToLauncher: () => void;
@@ -72,6 +73,8 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const [recordingClip, setRecordingClip] = useState(false);
   const [recordNotice, setRecordNotice] = useState<string | null>(null);
   const [hubPhase, setHubPhase] = useState<DualityPhase>('idle');
+  const [galleryActive, setGalleryActive] = useState(true);
+  const [galleryOpenFolder, setGalleryOpenFolder] = useState(false);
 
   // Long-press float & throw teleport physics state
   const [isFloating, setIsFloating] = useState(false);
@@ -189,7 +192,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const { registerTap } = useTripleTapDetector(revealControls);
 
   useEffect(() => {
-    document.title = 'Video';
+    document.title = 'Photos';
   }, []);
 
   // Load saved custom video from IndexedDB on mount
@@ -1082,6 +1085,9 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     );
   }
 
+  const showFakeGalleryNow =
+    galleryActive && config.showFakeGallery !== false && !isVanishedLocal;
+
   const tiltDeg = isFloating ? Math.max(-14, Math.min(14, dragOffset.x * 0.06)) : 0;
   const activeStageTransform = launchTransform
     ? launchTransform
@@ -1095,11 +1101,40 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       style={{ touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
       onContextMenu={(e) => e.preventDefault()}
       onClick={(e) => {
-        if (!controlsUnlocked && !isFloating) {
+        if (!controlsUnlocked && !isFloating && !showFakeGalleryNow) {
           registerTap(e.clientX, e.clientY);
         }
       }}
     >
+      {/* Fake Mobile Photo Gallery Disguise (shows Albums -> "Prediction Box" folder first) */}
+      {showFakeGalleryNow && (
+        <div className="fixed inset-0 z-30">
+          <DualityFakeGallery
+            folderName={config.galleryFolderName || 'Prediction Box'}
+            activeVideoUrl={activeVideoSrc}
+            videoDurationSec={durationSec || config.videoDurationSec || 8}
+            initialFolderOpen={galleryOpenFolder}
+            controlsUnlocked={controlsUnlocked}
+            spectatorCount={txCount}
+            onUnlockRequest={revealControls}
+            onOpenPredictionVideo={() => {
+              document.title = 'Video';
+              setGalleryActive(false);
+              simTimeRef.current = 0;
+              setCurrentTimeSec(0);
+              setTimeout(() => {
+                executePlaybackCommand('play');
+              }, 80);
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onBackToLauncher={() => {
+              exitEdgeFullscreen();
+              onBackToLauncher();
+            }}
+          />
+        </div>
+      )}
+
       {/* Floating / Fullscreen Video Stage */}
       <div
         ref={stageContainerRef}
@@ -1193,7 +1228,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       </div>
 
       {/* Invisible 5-second hold zone across the top edge to unlock Back & Settings */}
-      {!controlsUnlocked && (
+      {!controlsUnlocked && !showFakeGalleryNow && (
         <div
           className="absolute top-0 left-0 right-0 h-16 z-20"
           onPointerDown={(e) => {
@@ -1207,7 +1242,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       )}
 
       {/* Invisible 2-second hold corner (bottom-right) for solo covert quick prediction entry */}
-      {!controlsUnlocked && !quickInputOpen && (
+      {!controlsUnlocked && !quickInputOpen && !showFakeGalleryNow && (
         <div
           className="absolute bottom-0 right-0 w-24 h-24 z-20"
           onPointerDown={(e) => {
@@ -1221,7 +1256,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       )}
 
       {/* Quiet playback scrubber (Gallery mode only, auto-fades during active play unless paused/unlocked) */}
-      {(controlsUnlocked || (config.playerSkin === 'gallery' && !isPlaying)) && (
+      {!showFakeGalleryNow && (controlsUnlocked || (config.playerSkin === 'gallery' && !isPlaying)) && (
         <div
           className="absolute bottom-0 left-0 right-0 z-20 px-4 pb-5 pt-10 bg-gradient-to-t from-black/80 via-black/35 to-transparent"
           onClick={(e) => e.stopPropagation()}
@@ -1246,7 +1281,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       )}
 
       {/* Discreet Unlocked Performer Bar (shown only after 5s hold or triple-tap) */}
-      {controlsUnlocked && (
+      {controlsUnlocked && !showFakeGalleryNow && (
         <div
           className="absolute top-0 left-0 right-0 z-30 px-3 py-2.5 bg-black/80 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-2"
           onClick={(e) => e.stopPropagation()}
@@ -1255,13 +1290,23 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
             <button
               type="button"
               onClick={() => {
-                exitEdgeFullscreen();
-                onBackToLauncher();
+                if (config.showFakeGallery !== false) {
+                  const v = hiddenVideoRef.current;
+                  if (v) v.pause();
+                  isPlayingRef.current = false;
+                  setIsPlaying(false);
+                  document.title = 'Photos';
+                  setGalleryOpenFolder(true);
+                  setGalleryActive(true);
+                } else {
+                  exitEdgeFullscreen();
+                  onBackToLauncher();
+                }
               }}
               className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
+              <span>{config.showFakeGallery !== false ? (config.galleryFolderName || 'Prediction Box') : 'Back'}</span>
             </button>
             <button
               type="button"

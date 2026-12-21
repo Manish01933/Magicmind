@@ -76,6 +76,8 @@ export interface DualityConfig {
   calculatorTheme: DualityCalcTheme;
   afterVanishAction: DualityAfterVanish;
   shatterAfterVideoEndSec: number;
+  showFakeGallery: boolean;
+  galleryFolderName: string;
   keyframes: DualityKeyframe[];
 }
 
@@ -144,6 +146,8 @@ export const DUALITY_STATIC_CONFIG: DualityConfig = {
   calculatorTheme: 'auto',
   afterVanishAction: 'google_replace',
   shatterAfterVideoEndSec: 0.7,
+  showFakeGallery: true,
+  galleryFolderName: 'Prediction Box',
   keyframes: [
 { timeSec: 4.217, x: 0.4121, y: 0.5005, rotationDeg: 0.25, scale: 1, scaleX: 1 },
     { timeSec: 4.25, x: 0.4082, y: 0.5001, rotationDeg: 0.25, scale: 1, scaleX: 1 },
@@ -288,6 +292,8 @@ export const DUALITY_BOARD_CONFIG: DualityConfig = {
   calculatorTheme: 'auto',
   afterVanishAction: 'google_replace',
   shatterAfterVideoEndSec: 0.7,
+  showFakeGallery: true,
+  galleryFolderName: 'Prediction Box',
   keyframes: [
     { timeSec: 2.5, x: 0.905, y: 0.4852, rotationDeg: -25.85, scale: 0.716, scaleX: 0.68 },
     { timeSec: 2.567, x: 0.905, y: 0.4922, rotationDeg: -30.84, scale: 0.78, scaleX: 0.68 },
@@ -680,6 +686,14 @@ export class DualityHub {
         typeof patch.shatterAfterVideoEndSec === 'number'
           ? Number(clamp(patch.shatterAfterVideoEndSec, 0.2, 6).toFixed(1))
           : this.config.shatterAfterVideoEndSec,
+      showFakeGallery:
+        typeof patch.showFakeGallery === 'boolean'
+          ? patch.showFakeGallery
+          : this.config.showFakeGallery,
+      galleryFolderName:
+        typeof patch.galleryFolderName === 'string' && patch.galleryFolderName.trim()
+          ? patch.galleryFolderName.trim().slice(0, 32)
+          : this.config.galleryFolderName,
       keyframes:
         patch.keyframes !== undefined
           ? sanitizeKeyframes(patch.keyframes, nextDuration)

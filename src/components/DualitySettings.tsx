@@ -823,6 +823,30 @@ export function DualitySettings({
               className="w-4 h-4 accent-slate-900"
             />
           </label>
+          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span className="text-xs text-slate-700">
+              Open Fake Mobile Gallery First (Album Disguise)
+            </span>
+            <input
+              type="checkbox"
+              checked={config.showFakeGallery !== false}
+              onChange={(e) => onUpdateConfig({ showFakeGallery: e.target.checked })}
+              className="w-4 h-4 accent-slate-900"
+            />
+          </label>
+          {config.showFakeGallery !== false && (
+            <label className="block space-y-1 pt-1">
+              <span className="text-[11px] text-slate-500">Gallery Folder Name</span>
+              <input
+                type="text"
+                maxLength={32}
+                value={config.galleryFolderName ?? 'Prediction Box'}
+                onChange={(e) => onUpdateConfig({ galleryFolderName: e.target.value })}
+                placeholder="Prediction Box"
+                className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-slate-500"
+              />
+            </label>
+          )}
         </div>
       </section>
 
