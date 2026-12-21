@@ -87,6 +87,8 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const lastPlaybackSeqRef = useRef<number>(0);
+  const lastPredSeqRef = useRef<number>(0);
+  const lastNotifiedPredRef = useRef<string>('');
 
   // Playback timing refs for smooth 60fps canvas loop without React re-render overhead
   const isPlayingRef = useRef(false);
@@ -285,10 +287,17 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
           setDurationSec(state.config.videoDurationSec || 10);
         }
       }
-      if (typeof state.predictionText === 'string') setPredictionText(state.predictionText);
-      if (typeof state.predictionSubtext === 'string') setPredictionSubtext(state.predictionSubtext);
-      if (state.predictionMode) setPredictionMode(state.predictionMode);
-      if (Array.isArray(state.drawingStrokes)) setDrawingStrokes(state.drawingStrokes);
+      const incomingSeq = typeof state.predictionSeq === 'number' ? state.predictionSeq : 0;
+      if (incomingSeq >= lastPredSeqRef.current) {
+        lastPredSeqRef.current = incomingSeq;
+        if (typeof state.predictionText === 'string') {
+          setPredictionText(state.predictionText);
+          lastNotifiedPredRef.current = state.predictionText;
+        }
+        if (typeof state.predictionSubtext === 'string') setPredictionSubtext(state.predictionSubtext);
+        if (state.predictionMode) setPredictionMode(state.predictionMode);
+        if (Array.isArray(state.drawingStrokes)) setDrawingStrokes(state.drawingStrokes);
+      }
       if (typeof state.transmitterCount === 'number') setTxCount(state.transmitterCount);
       if (state.phase) setHubPhase(state.phase);
       if (
@@ -304,6 +313,17 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     },
     [executePlaybackCommand]
   );
+
+  const fetchFreshPredictionState = useCallback(async () => {
+    try {
+      const r = await fetch('/api/duality/state', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d = (await r.json()) as DualityPublicState;
+      applyPublicState(d);
+    } catch {
+      // ignore transient network glitches
+    }
+  }, [applyPublicState]);
 
   // Initial fetch + WebSocket real-time subscription + polling fallback
   useEffect(() => {
@@ -340,24 +360,42 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
           if (msg.type === 'duality:state' && msg.state) {
             applyPublicState(msg.state as DualityPublicState);
           } else if (msg.type === 'duality:prediction') {
-            if (typeof msg.predictionText === 'string') setPredictionText(msg.predictionText);
-            if (typeof msg.predictionSubtext === 'string') setPredictionSubtext(msg.predictionSubtext);
-            if (typeof msg.predictionMode === 'string') {
-              setPredictionMode(msg.predictionMode as DualityPredictionMode);
-            }
-            if (Array.isArray(msg.drawingStrokes)) {
-              setDrawingStrokes(msg.drawingStrokes as DualityStroke[]);
-            }
-            // Subtle haptic cue when a fresh prediction arrives live mid-video!
-            try {
-              if (
-                configRef.current.transmitterVibration !== 'off' &&
-                typeof navigator.vibrate === 'function'
-              ) {
-                navigator.vibrate(configRef.current.transmitterVibration === 'strong' ? 35 : 14);
+            const incomingSeq =
+              typeof msg.predictionSeq === 'number' ? msg.predictionSeq : lastPredSeqRef.current;
+            if (incomingSeq >= lastPredSeqRef.current) {
+              lastPredSeqRef.current = incomingSeq;
+              const nextText =
+                typeof msg.predictionText === 'string' ? msg.predictionText : undefined;
+              const changed =
+                nextText !== undefined && nextText !== lastNotifiedPredRef.current;
+              if (nextText !== undefined) {
+                lastNotifiedPredRef.current = nextText;
+                setPredictionText(nextText);
               }
-            } catch {
-              // ignore
+              if (typeof msg.predictionSubtext === 'string') {
+                setPredictionSubtext(msg.predictionSubtext);
+              }
+              if (typeof msg.predictionMode === 'string') {
+                setPredictionMode(msg.predictionMode as DualityPredictionMode);
+              }
+              if (Array.isArray(msg.drawingStrokes)) {
+                setDrawingStrokes(msg.drawingStrokes as DualityStroke[]);
+              }
+              // Subtle haptic cue once when a new prediction text arrives live!
+              if (changed) {
+                try {
+                  if (
+                    configRef.current.transmitterVibration !== 'off' &&
+                    typeof navigator.vibrate === 'function'
+                  ) {
+                    navigator.vibrate(
+                      configRef.current.transmitterVibration === 'strong' ? 35 : 14
+                    );
+                  }
+                } catch {
+                  // ignore
+                }
+              }
             }
           } else if (msg.type === 'duality:playback' && msg.command) {
             const cmd = msg.command as DualityPlaybackCommand;
@@ -383,20 +421,32 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
 
     connectWs();
 
-    // Gentle poll fallback for flaky mobile networks
+    // Unconditional lightweight poll while tab is visible so mobile proxy WS drops never hide a new number
     const pollTimer = setInterval(() => {
-      if (wsRef.current?.readyState === WebSocket.OPEN) return;
+      if (!active || document.visibilityState === 'hidden') return;
       fetch('/api/duality/state', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: DualityPublicState | null) => {
           if (active && d) applyPublicState(d);
         })
         .catch(() => {});
-    }, 1500);
+    }, 1200);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchFreshPredictionState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    window.addEventListener('pageshow', onVisibilityOrFocus);
 
     return () => {
       active = false;
       clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.removeEventListener('pageshow', onVisibilityOrFocus);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (wsRef.current) {
         try {
@@ -407,7 +457,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       }
       if (configSyncTimerRef.current) clearTimeout(configSyncTimerRef.current);
     };
-  }, [applyPublicState, executePlaybackCommand]);
+  }, [applyPublicState, executePlaybackCommand, fetchFreshPredictionState]);
 
   // Config updater (debounced sync to server)
   const updateConfig = useCallback((patch: Partial<DualityConfig>) => {
@@ -702,6 +752,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      keepalive: true,
     }).catch(() => {});
 
     setTimeout(() => {
@@ -723,7 +774,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'duality:shatter' }));
     }
-    fetch('/api/duality/shatter', { method: 'POST' }).catch(() => {});
+    fetch('/api/duality/shatter', { method: 'POST', keepalive: true }).catch(() => {});
   }, []);
 
   const triggerRemoteReset = useCallback(() => {
@@ -750,7 +801,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'duality:reset' }));
     }
-    fetch('/api/duality/reset', { method: 'POST' }).catch(() => {});
+    fetch('/api/duality/reset', { method: 'POST', keepalive: true }).catch(() => {});
   }, []);
 
   const finishVideoDrag = useCallback(
@@ -1119,6 +1170,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
             onUnlockRequest={revealControls}
             onOpenPredictionVideo={() => {
               document.title = 'Video';
+              void fetchFreshPredictionState();
               setGalleryActive(false);
               simTimeRef.current = 0;
               setCurrentTimeSec(0);

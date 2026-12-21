@@ -127,6 +127,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   const spectatorVideoRef = useRef<DualitySpectatorVideoHandle | null>(null);
   const handledEventIdRef = useRef<string | null>(null);
   const handledShatterTsRef = useRef<number | null>(null);
+  const lastPredSeqRef = useRef<number>(0);
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shatterDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vanishExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -331,10 +332,14 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         setRoutineLocked(d.routineLocked);
         if (!d.routineLocked && !simulated) exitEdgeFullscreen();
       }
-      if (typeof d.predictionText === 'string') setLiveText(d.predictionText);
-      if (typeof d.predictionSubtext === 'string') setLiveSubtext(d.predictionSubtext);
-      if (d.predictionMode) setLiveMode(d.predictionMode);
-      if (Array.isArray(d.drawingStrokes)) setLiveStrokes(d.drawingStrokes);
+      const incomingSeq = typeof d.predictionSeq === 'number' ? d.predictionSeq : 0;
+      if (incomingSeq >= lastPredSeqRef.current) {
+        lastPredSeqRef.current = incomingSeq;
+        if (typeof d.predictionText === 'string') setLiveText(d.predictionText);
+        if (typeof d.predictionSubtext === 'string') setLiveSubtext(d.predictionSubtext);
+        if (d.predictionMode) setLiveMode(d.predictionMode);
+        if (Array.isArray(d.drawingStrokes)) setLiveStrokes(d.drawingStrokes);
+      }
       if (typeof d.playerCount === 'number') setPlayerCount(d.playerCount);
       if (Array.isArray(d.history)) setHistory(d.history);
 
@@ -348,17 +353,40 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
     [simulated]
   );
 
-  // WebSocket + resilient polling fallback
+  // WebSocket + resilient polling fallback (never trusts WS alone on mobile proxies)
   useEffect(() => {
     let active = true;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    fetch('/api/duality/state', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: DualityPublicState | null) => {
-        if (active && d) applyState(d);
-      })
-      .catch(() => {});
+    const syncFromHttp = () => {
+      if (!active) return;
+      fetch('/api/duality/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: DualityPublicState | null) => {
+          if (!active || !d) return;
+          applyState(d);
+          if (
+            d.lastTeleport &&
+            handledEventIdRef.current !== d.lastTeleport.eventId &&
+            d.phase === 'teleported'
+          ) {
+            if (Math.abs(Date.now() - d.lastTeleport.issuedAt) < 45_000) {
+              handleIncomingTeleport(d.lastTeleport);
+            }
+          }
+          if (
+            d.shatterRequestedAt &&
+            handledShatterTsRef.current !== d.shatterRequestedAt &&
+            handledEventIdRef.current
+          ) {
+            handledShatterTsRef.current = d.shatterRequestedAt;
+            startShatter();
+          }
+        })
+        .catch(() => {});
+    };
+
+    syncFromHttp();
 
     const connect = () => {
       if (!active) return;
@@ -376,13 +404,18 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
           if (msg.type === 'duality:state' && msg.state) {
             applyState(msg.state as DualityPublicState);
           } else if (msg.type === 'duality:prediction') {
-            if (typeof msg.predictionText === 'string') setLiveText(msg.predictionText);
-            if (typeof msg.predictionSubtext === 'string') setLiveSubtext(msg.predictionSubtext);
-            if (typeof msg.predictionMode === 'string') {
-              setLiveMode(msg.predictionMode as DualityPredictionMode);
-            }
-            if (Array.isArray(msg.drawingStrokes)) {
-              setLiveStrokes(msg.drawingStrokes as DualityStroke[]);
+            const incomingSeq =
+              typeof msg.predictionSeq === 'number' ? msg.predictionSeq : lastPredSeqRef.current;
+            if (incomingSeq >= lastPredSeqRef.current) {
+              lastPredSeqRef.current = incomingSeq;
+              if (typeof msg.predictionText === 'string') setLiveText(msg.predictionText);
+              if (typeof msg.predictionSubtext === 'string') setLiveSubtext(msg.predictionSubtext);
+              if (typeof msg.predictionMode === 'string') {
+                setLiveMode(msg.predictionMode as DualityPredictionMode);
+              }
+              if (Array.isArray(msg.drawingStrokes)) {
+                setLiveStrokes(msg.drawingStrokes as DualityStroke[]);
+              }
             }
             if (Array.isArray(msg.history)) setHistory(msg.history as DualityHistoryItem[]);
           } else if (msg.type === 'duality:teleported' && msg.teleport) {
@@ -412,32 +445,25 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
     connect();
 
     const pollTimer = setInterval(() => {
-      if (!active || wsRef.current?.readyState === WebSocket.OPEN) return;
-      fetch('/api/duality/state', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: DualityPublicState | null) => {
-          if (!active || !d) return;
-          if (d.lastTeleport && handledEventIdRef.current !== d.lastTeleport.eventId && d.phase === 'teleported') {
-            // Only accept fresh teleports within 20s on reconnect
-            if (Date.now() - d.lastTeleport.issuedAt < 20_000) {
-              handleIncomingTeleport(d.lastTeleport);
-            }
-          }
-          if (
-            d.shatterRequestedAt &&
-            handledShatterTsRef.current !== d.shatterRequestedAt &&
-            handledEventIdRef.current
-          ) {
-            handledShatterTsRef.current = d.shatterRequestedAt;
-            startShatter();
-          }
-        })
-        .catch(() => {});
-    }, 1500);
+      if (!active || document.visibilityState === 'hidden') return;
+      syncFromHttp();
+    }, 1200);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncFromHttp();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    window.addEventListener('pageshow', onVisibilityOrFocus);
 
     return () => {
       active = false;
       clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.removeEventListener('pageshow', onVisibilityOrFocus);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
       if (shatterDelayTimerRef.current) clearTimeout(shatterDelayTimerRef.current);
@@ -468,15 +494,29 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         strokes: payload.strokes,
         recordHistory: payload.recordHistory ?? false,
       };
+      // Send over BOTH WebSocket (instant) AND HTTP keepalive (immune to half-open mobile sockets)
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'duality:predict', ...msgBody }));
-      } else {
-        fetch('/api/duality/predict', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(msgBody),
-        }).catch(() => {});
+        try {
+          ws.send(JSON.stringify({ type: 'duality:predict', ...msgBody }));
+        } catch {
+          // HTTP fallback below guarantees delivery
+        }
       }
+      fetch('/api/duality/predict', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(msgBody),
+        keepalive: true,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: DualityPublicState | null) => {
+          if (d && typeof d.predictionSeq === 'number' && d.predictionSeq >= lastPredSeqRef.current) {
+            lastPredSeqRef.current = d.predictionSeq;
+            if (typeof d.predictionText === 'string') setLiveText(d.predictionText);
+          }
+        })
+        .catch(() => {});
+
       if (typeof payload.text === 'string') setLiveText(payload.text);
       setLiveMode(payload.mode);
       if (!payload.silent) {
@@ -490,9 +530,10 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
 
   // Silent routing from spectator's disguise calculator into the magician's saved video (zero history!)
   const routeCalcNumberToVideo = useCallback(
-    (val: string) => {
+    (val: string, allowZero = false) => {
       const clean = String(val || '').trim();
-      if (!clean || clean === '0' || clean === 'Error' || clean === '-') return;
+      if (!clean || clean === 'Error' || clean === '-') return;
+      if (!allowZero && clean === '0') return;
       sendPrediction({
         text: clean,
         subtext: '',
@@ -507,9 +548,8 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   const scheduleAutoRoute = useCallback(
     (val: string) => {
       if (autoRouteTimerRef.current) clearTimeout(autoRouteTimerRef.current);
-      autoRouteTimerRef.current = setTimeout(() => {
-        routeCalcNumberToVideo(val);
-      }, 480);
+      // Route immediately so handing the phone back or locking right after typing never drops digits
+      routeCalcNumberToVideo(val, false);
     },
     [routeCalcNumberToVideo]
   );
@@ -591,12 +631,12 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         setCalcAcc(out);
         setCalcOp(null);
         setCalcFresh(true);
-        routeCalcNumberToVideo(formattedOut);
+        routeCalcNumberToVideo(formattedOut, true);
       } else {
         const cleanVal = calcDisplay.replace(/\.$/, '');
         setCalcExpr(`${cleanVal} =`);
         setCalcFresh(true);
-        routeCalcNumberToVideo(cleanVal);
+        routeCalcNumberToVideo(cleanVal, true);
       }
       return;
     }

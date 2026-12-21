@@ -498,7 +498,7 @@ self.addEventListener('activate', (event) => {
     return res.json(dualityHub.updateConfig(body));
   });
 
-  app.post('/api/duality/predict', rateLimit(180, 60_000), (req, res) => {
+  app.post('/api/duality/predict', rateLimit(600, 60_000), (req, res) => {
     const body = req.body || {};
     return res.json(
       dualityHub.pushPrediction({
