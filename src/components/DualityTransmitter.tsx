@@ -129,6 +129,14 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   const handledEventIdRef = useRef<string | null>(null);
   const handledShatterTsRef = useRef<number | null>(null);
   const lastPredSeqRef = useRef<number>(0);
+  const hasJoinedStateRef = useRef<boolean>(false);
+  const myClientIdRef = useRef<string>(
+    `tx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  );
+  const lastSelfSentTextRef = useRef<string>('');
+  const lastSelfSentAtRef = useRef<number>(0);
+  const stageRef = useRef<SpectatorStage>('standby');
+  stageRef.current = stage;
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shatterDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vanishExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -318,6 +326,38 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
     [triggerHaptic]
   );
 
+  const maybeMirrorToCalculator = useCallback(
+    (nextText: string, mode: DualityPredictionMode | undefined, originId?: string) => {
+      if (configRef.current.spectatorMode === 'transmitter') return;
+      if (configRef.current.mirrorCalcToSpectator === false) return;
+      if (stageRef.current !== 'standby') return;
+
+      const isFromSelf = originId
+        ? originId === myClientIdRef.current
+        : nextText === lastSelfSentTextRef.current && Date.now() - lastSelfSentAtRef.current < 1500;
+      if (isFromSelf) return;
+
+      const trimmed = nextText.trim();
+      if (!trimmed) {
+        setCalcDisplay('0');
+        setCalcExpr('');
+        setCalcAcc(null);
+        setCalcOp(null);
+        setCalcFresh(true);
+        return;
+      }
+      if (mode && mode !== 'text') return;
+      if (!/^-?\d{1,12}(\.\d+)?$/.test(trimmed)) return;
+
+      setCalcDisplay(trimmed);
+      setCalcExpr('');
+      setCalcAcc(parseFloat(trimmed));
+      setCalcOp(null);
+      setCalcFresh(true);
+    },
+    []
+  );
+
   const applyState = useCallback(
     (d: DualityPublicState) => {
       if (d.config) {
@@ -334,12 +374,18 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         if (!d.routineLocked && !simulated) exitEdgeFullscreen();
       }
       const incomingSeq = typeof d.predictionSeq === 'number' ? d.predictionSeq : 0;
+      const isInitialSnapshot = !hasJoinedStateRef.current;
+      hasJoinedStateRef.current = true;
+      const isNewerPred = incomingSeq > lastPredSeqRef.current;
       if (incomingSeq >= lastPredSeqRef.current) {
         lastPredSeqRef.current = incomingSeq;
         if (typeof d.predictionText === 'string') setLiveText(d.predictionText);
         if (typeof d.predictionSubtext === 'string') setLiveSubtext(d.predictionSubtext);
         if (d.predictionMode) setLiveMode(d.predictionMode);
         if (Array.isArray(d.drawingStrokes)) setLiveStrokes(d.drawingStrokes);
+        if (!isInitialSnapshot && isNewerPred && typeof d.predictionText === 'string') {
+          maybeMirrorToCalculator(d.predictionText, d.predictionMode, d.predictionOriginId);
+        }
       }
       if (typeof d.playerCount === 'number') setPlayerCount(d.playerCount);
       if (Array.isArray(d.history)) setHistory(d.history);
@@ -351,7 +397,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         setStage('standby');
       }
     },
-    [simulated]
+    [maybeMirrorToCalculator, simulated]
   );
 
   // WebSocket + resilient polling fallback (never trusts WS alone on mobile proxies)
@@ -408,6 +454,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
             const incomingSeq =
               typeof msg.predictionSeq === 'number' ? msg.predictionSeq : lastPredSeqRef.current;
             if (incomingSeq >= lastPredSeqRef.current) {
+              const isNewer = incomingSeq > lastPredSeqRef.current;
               lastPredSeqRef.current = incomingSeq;
               if (typeof msg.predictionText === 'string') setLiveText(msg.predictionText);
               if (typeof msg.predictionSubtext === 'string') setLiveSubtext(msg.predictionSubtext);
@@ -416,6 +463,15 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
               }
               if (Array.isArray(msg.drawingStrokes)) {
                 setLiveStrokes(msg.drawingStrokes as DualityStroke[]);
+              }
+              if (hasJoinedStateRef.current && isNewer && typeof msg.predictionText === 'string') {
+                maybeMirrorToCalculator(
+                  msg.predictionText,
+                  typeof msg.predictionMode === 'string'
+                    ? (msg.predictionMode as DualityPredictionMode)
+                    : undefined,
+                  typeof msg.predictionOriginId === 'string' ? msg.predictionOriginId : undefined
+                );
               }
             }
             if (Array.isArray(msg.history)) setHistory(msg.history as DualityHistoryItem[]);
@@ -476,7 +532,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         // ignore
       }
     };
-  }, [applyState, handleIncomingTeleport, startShatter]);
+  }, [applyState, handleIncomingTeleport, maybeMirrorToCalculator, startShatter]);
 
   const sendPrediction = useCallback(
     (payload: {
@@ -488,12 +544,17 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       silent?: boolean;
     }) => {
       const ws = wsRef.current;
+      if (typeof payload.text === 'string') {
+        lastSelfSentTextRef.current = payload.text.trim();
+        lastSelfSentAtRef.current = Date.now();
+      }
       const msgBody = {
         text: payload.text,
         subtext: payload.subtext,
         mode: payload.mode,
         strokes: payload.strokes,
         recordHistory: payload.recordHistory ?? false,
+        originId: myClientIdRef.current,
       };
       // Send over BOTH WebSocket (instant) AND HTTP keepalive (immune to half-open mobile sockets)
       if (ws && ws.readyState === WebSocket.OPEN) {

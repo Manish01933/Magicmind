@@ -28,6 +28,7 @@ interface DualityFakeGalleryProps {
   onUnlockRequest: () => void;
   onOpenPredictionVideo: () => void;
   onOpenSettings: () => void;
+  onBackToCalculator?: () => void;
   onBackToLauncher: () => void;
 }
 
@@ -113,6 +114,7 @@ export function DualityFakeGallery({
   onUnlockRequest,
   onOpenPredictionVideo,
   onOpenSettings,
+  onBackToCalculator,
   onBackToLauncher,
 }: DualityFakeGalleryProps) {
   const [view, setView] = useState<GalleryView>(
@@ -190,6 +192,15 @@ export function DualityFakeGallery({
             <span className="text-[11px] font-mono-tabular text-zinc-400">
               {spectatorCount > 0 ? `${spectatorCount} /t ready` : 'No /t'}
             </span>
+            {onBackToCalculator && (
+              <button
+                type="button"
+                onClick={onBackToCalculator}
+                className="min-h-[36px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
+              >
+                Calc
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenSettings}

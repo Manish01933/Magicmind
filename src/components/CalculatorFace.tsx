@@ -139,6 +139,8 @@ interface CalculatorFaceProps {
   onBackClick?: () => void;
   onMenuClick?: () => void;
   onLockClick?: () => void;
+  /** Optional secret double-tap on the upper calculator display readout (e.g. open Fake Gallery) */
+  onDisplayDoubleTap?: () => void;
   connectedDot?: boolean;
   compact?: boolean;
 }
@@ -272,9 +274,29 @@ export function CalculatorFace({
   onBackClick,
   onMenuClick,
   onLockClick,
+  onDisplayDoubleTap,
   connectedDot = false,
   compact = false,
 }: CalculatorFaceProps) {
+  const lastDisplayTapRef = useRef<{ ts: number; x: number; y: number } | null>(null);
+  const handleDisplayPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onDisplayDoubleTap || !e.isPrimary) return;
+    const now = Date.now();
+    const prev = lastDisplayTapRef.current;
+    if (
+      prev &&
+      now - prev.ts >= 55 &&
+      now - prev.ts <= 420 &&
+      Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 36
+    ) {
+      lastDisplayTapRef.current = null;
+      e.stopPropagation();
+      onDisplayDoubleTap();
+      return;
+    }
+    lastDisplayTapRef.current = { ts: now, x: e.clientX, y: e.clientY };
+  };
+
   const resolvedTheme = resolveCalcTheme(theme);
   const formatted = formatCalcDisplay(displayValue);
   const len = formatted.replace(/,/g, '').length;
@@ -369,12 +391,15 @@ export function CalculatorFace({
         >
           {unlockedTopBar}
 
-          <div className="text-right space-y-1.5 mt-auto pointer-events-none">
-            <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
+          <div
+            className={`text-right space-y-1.5 mt-auto ${onDisplayDoubleTap ? 'cursor-pointer' : 'pointer-events-none'}`}
+            onPointerUp={handleDisplayPointerUp}
+          >
+            <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums pointer-events-none`}>
               {expression}
             </p>
             <p
-              className={`${displaySizeClass} font-light tracking-tight leading-none ${skin.numColor} tabular-nums break-all`}
+              className={`${displaySizeClass} font-light tracking-tight leading-none ${skin.numColor} tabular-nums break-all pointer-events-none`}
             >
               {formatted}
             </p>
@@ -454,13 +479,16 @@ export function CalculatorFace({
       <div className="max-w-md w-full mx-auto flex flex-col flex-1 justify-between px-4 pb-6 pb-safe pt-3">
         {unlockedTopBar}
 
-        {/* Display Area */}
-        <div className={`text-right px-2 ${compact ? 'pb-3' : 'pb-5'} mt-auto space-y-1 pointer-events-none`}>
-          <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums">
+        {/* Display Area (also handles secret double-tap when enabled) */}
+        <div
+          className={`flex-1 flex flex-col justify-end text-right px-2 ${compact ? 'pb-3' : 'pb-5'} space-y-1 ${onDisplayDoubleTap ? 'cursor-pointer' : 'pointer-events-none'}`}
+          onPointerUp={handleDisplayPointerUp}
+        >
+          <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums pointer-events-none">
             {expression}
           </p>
           <p
-            className={`${displaySizeClass} font-light tracking-tight leading-none text-white tabular-nums break-all`}
+            className={`${displaySizeClass} font-light tracking-tight leading-none text-white tabular-nums break-all pointer-events-none`}
           >
             {formatted}
           </p>

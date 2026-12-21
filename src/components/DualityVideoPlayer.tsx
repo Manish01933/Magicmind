@@ -38,6 +38,31 @@ import {
 } from '../hooks/useRoutineScreenLock.ts';
 import { DualitySettings } from './DualitySettings.tsx';
 import { DualityFakeGallery } from './DualityFakeGallery.tsx';
+import {
+  CalculatorFace,
+  detectDeviceCalcThemeAsync,
+  detectDeviceCalcThemeSync,
+  type CalcKey,
+} from './CalculatorFace.tsx';
+import type { ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
+
+function opSymbol(op: 'DIV' | 'MUL' | 'SUB' | 'ADD'): string {
+  switch (op) {
+    case 'DIV':
+      return '÷';
+    case 'MUL':
+      return '×';
+    case 'SUB':
+      return '−';
+    case 'ADD':
+      return '+';
+  }
+}
+
+function formatNumClean(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  return String(Number(n.toPrecision(10)));
+}
 
 interface DualityVideoPlayerProps {
   onBackToLauncher: () => void;
@@ -75,6 +100,18 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const [hubPhase, setHubPhase] = useState<DualityPhase>('idle');
   const [galleryActive, setGalleryActive] = useState(true);
   const [galleryOpenFolder, setGalleryOpenFolder] = useState(false);
+  const [calcActive, setCalcActive] = useState(true);
+  const [detectedCalcTheme, setDetectedCalcTheme] = useState<ResolvedCalcTheme>(() =>
+    detectDeviceCalcThemeSync()
+  );
+  const [calcDisplay, setCalcDisplay] = useState('0');
+  const [calcExpr, setCalcExpr] = useState('');
+  const [calcAcc, setCalcAcc] = useState<number | null>(null);
+  const [calcOp, setCalcOp] = useState<'DIV' | 'MUL' | 'SUB' | 'ADD' | null>(null);
+  const [calcFresh, setCalcFresh] = useState(true);
+  const myClientIdRef = useRef<string>(
+    `mag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  );
 
   // Long-press float & throw teleport physics state
   const [isFloating, setIsFloating] = useState(false);
@@ -194,8 +231,19 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const { registerTap } = useTripleTapDetector(revealControls);
 
   useEffect(() => {
-    document.title = 'Photos';
+    let active = true;
+    void detectDeviceCalcThemeAsync().then((refined) => {
+      if (active) setDetectedCalcTheme(refined);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    document.title =
+      calcActive && config.startOnCalculator !== false ? 'Calculator' : 'Photos';
+  }, [calcActive, config.startOnCalculator]);
 
   // Load saved custom video from IndexedDB on mount
   const reloadCustomVideoFromStore = useCallback(async () => {
@@ -820,6 +868,179 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     fetch('/api/duality/shatter', { method: 'POST', keepalive: true }).catch(() => {});
   }, []);
 
+  const routeMagicianCalcNumber = useCallback(
+    (val: string, allowZero = false) => {
+      const clean = String(val || '').trim();
+      if (!clean || clean === 'Error' || clean === '-') return;
+      if (!allowZero && clean === '0') return;
+      setPredictionText(clean);
+      setPredictionSubtext('');
+      setPredictionMode('text');
+      lastNotifiedPredRef.current = clean;
+
+      const msgBody = {
+        text: clean,
+        subtext: '',
+        mode: 'text' as const,
+        recordHistory: false,
+        originId: myClientIdRef.current,
+      };
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'duality:predict', ...msgBody }));
+        } catch {
+          // HTTP keepalive below guarantees delivery
+        }
+      }
+      fetch('/api/duality/predict', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(msgBody),
+        keepalive: true,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: DualityPublicState | null) => {
+          if (d && typeof d.predictionSeq === 'number' && d.predictionSeq >= lastPredSeqRef.current) {
+            lastPredSeqRef.current = d.predictionSeq;
+            if (typeof d.predictionText === 'string') {
+              setPredictionText(d.predictionText);
+              lastNotifiedPredRef.current = d.predictionText;
+            }
+          }
+        })
+        .catch(() => {});
+    },
+    []
+  );
+
+  const handleMagicianCalcKey = useCallback(
+    (k: CalcKey) => {
+      if (k === 'AC') {
+        // Clearing screen never erases the number already synced to spectator's face-down phone & video
+        setCalcDisplay('0');
+        setCalcExpr('');
+        setCalcAcc(null);
+        setCalcOp(null);
+        setCalcFresh(true);
+        return;
+      }
+      if (k === 'BKSP') {
+        const next = calcDisplay.length <= 1 ? '0' : calcDisplay.slice(0, -1);
+        setCalcDisplay(next);
+        if (!calcOp && next !== '0') routeMagicianCalcNumber(next, false);
+        return;
+      }
+      if (k === 'NEG') {
+        const next =
+          calcDisplay === '0'
+            ? '0'
+            : calcDisplay.startsWith('-')
+            ? calcDisplay.slice(1)
+            : `-${calcDisplay}`;
+        setCalcDisplay(next);
+        if (!calcOp && next !== '0') routeMagicianCalcNumber(next, false);
+        return;
+      }
+      if (k === 'PCT') {
+        const n = parseFloat(calcDisplay);
+        if (Number.isFinite(n)) {
+          const next = formatNumClean(n / 100);
+          setCalcDisplay(next);
+          if (!calcOp) routeMagicianCalcNumber(next, false);
+        }
+        return;
+      }
+      if (k === 'DIV' || k === 'MUL' || k === 'SUB' || k === 'ADD') {
+        const curr = parseFloat(calcDisplay) || 0;
+        let nextTotal = curr;
+        if (calcAcc !== null && calcOp && !calcFresh) {
+          if (calcOp === 'ADD') nextTotal = calcAcc + curr;
+          else if (calcOp === 'SUB') nextTotal = calcAcc - curr;
+          else if (calcOp === 'MUL') nextTotal = calcAcc * curr;
+          else if (calcOp === 'DIV') nextTotal = curr === 0 ? 0 : calcAcc / curr;
+          setCalcDisplay(formatNumClean(nextTotal));
+        }
+        setCalcAcc(nextTotal);
+        setCalcOp(k);
+        setCalcFresh(true);
+        setCalcExpr(`${formatNumClean(nextTotal)} ${opSymbol(k)}`);
+        return;
+      }
+      if (k === 'EQ') {
+        const curr = parseFloat(calcDisplay) || 0;
+        if (calcAcc !== null && calcOp) {
+          let out = curr;
+          if (calcOp === 'ADD') out = calcAcc + curr;
+          else if (calcOp === 'SUB') out = calcAcc - curr;
+          else if (calcOp === 'MUL') out = calcAcc * curr;
+          else if (calcOp === 'DIV') out = curr === 0 ? 0 : calcAcc / curr;
+          const formattedOut = formatNumClean(out);
+          setCalcExpr(`${formatNumClean(calcAcc)} ${opSymbol(calcOp)} ${formatNumClean(curr)} =`);
+          setCalcDisplay(formattedOut);
+          setCalcAcc(out);
+          setCalcOp(null);
+          setCalcFresh(true);
+          routeMagicianCalcNumber(formattedOut, true);
+        } else {
+          const cleanVal = calcDisplay.replace(/\.$/, '');
+          setCalcExpr(`${cleanVal} =`);
+          setCalcFresh(true);
+          routeMagicianCalcNumber(cleanVal, true);
+        }
+        return;
+      }
+      if (k === 'DOT') {
+        if (calcFresh) {
+          setCalcDisplay('0.');
+          setCalcFresh(false);
+        } else if (!calcDisplay.includes('.')) {
+          setCalcDisplay(`${calcDisplay}.`);
+        }
+        return;
+      }
+      let nextDisplay: string = k;
+      if (calcFresh || calcDisplay === '0') {
+        nextDisplay = k;
+        setCalcFresh(false);
+      } else if (calcDisplay.length < 12) {
+        nextDisplay = `${calcDisplay}${k}`;
+      } else {
+        nextDisplay = calcDisplay;
+      }
+      setCalcDisplay(nextDisplay);
+      if (calcOp === null) {
+        routeMagicianCalcNumber(nextDisplay, false);
+      }
+    },
+    [calcAcc, calcDisplay, calcFresh, calcOp, routeMagicianCalcNumber]
+  );
+
+  const openGalleryFromCalculator = useCallback(() => {
+    try {
+      if (configRef.current.transmitterVibration !== 'off' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(15);
+      }
+    } catch {
+      // ignore
+    }
+    void fetchFreshPredictionState();
+    setCalcActive(false);
+    if (configRef.current.showFakeGallery !== false) {
+      document.title = 'Photos';
+      setGalleryOpenFolder(false);
+      setGalleryActive(true);
+    } else {
+      document.title = 'Video';
+      setGalleryActive(false);
+      simTimeRef.current = 0;
+      setCurrentTimeSec(0);
+      setTimeout(() => {
+        executePlaybackCommand('play');
+      }, 80);
+    }
+  }, [executePlaybackCommand, fetchFreshPredictionState]);
+
   const triggerRemoteReset = useCallback(() => {
     setIsVanishedLocal(false);
     isFloatingRef.current = false;
@@ -828,6 +1049,16 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     setDragOffset({ x: 0, y: 0 });
     setLaunchTransform(null);
     setHubPhase('idle');
+    setCalcDisplay('0');
+    setCalcExpr('');
+    setCalcAcc(null);
+    setCalcOp(null);
+    setCalcFresh(true);
+    if (configRef.current.startOnCalculator !== false) {
+      setCalcActive(true);
+      setGalleryActive(true);
+      setGalleryOpenFolder(false);
+    }
     simTimeRef.current = 0;
     setCurrentTimeSec(0);
     const v = hiddenVideoRef.current;
@@ -1179,8 +1410,14 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     );
   }
 
+  const showCalculatorNow =
+    calcActive && config.startOnCalculator !== false && !isVanishedLocal;
+
   const showFakeGalleryNow =
-    galleryActive && config.showFakeGallery !== false && !isVanishedLocal;
+    !showCalculatorNow &&
+    galleryActive &&
+    config.showFakeGallery !== false &&
+    !isVanishedLocal;
 
   const tiltDeg = isFloating ? Math.max(-14, Math.min(14, dragOffset.x * 0.06)) : 0;
   const activeStageTransform = launchTransform
@@ -1195,11 +1432,54 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       style={{ touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
       onContextMenu={(e) => e.preventDefault()}
       onClick={(e) => {
-        if (!controlsUnlocked && !isFloating && !showFakeGalleryNow) {
+        if (!controlsUnlocked && !isFloating && !showFakeGalleryNow && !showCalculatorNow) {
           registerTap(e.clientX, e.clientY);
         }
       }}
     >
+      {/* Magician Phone Opener: Realistic Calculator (double-tap display -> opens Fake Gallery "Prediction Box") */}
+      {showCalculatorNow && (
+        <div
+          className="fixed inset-0 z-40 bg-black"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Secret top strip for 5s hold / triple-tap to reveal magician Settings bar */}
+          {!controlsUnlocked && (
+            <div
+              className="absolute top-0 left-0 right-0 h-14 z-50"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                startUnlockHold();
+              }}
+              onPointerUp={cancelUnlockHold}
+              onPointerCancel={cancelUnlockHold}
+              onPointerLeave={cancelUnlockHold}
+              onClick={(e) => {
+                e.stopPropagation();
+                registerTap(e.clientX, e.clientY);
+              }}
+            />
+          )}
+          <CalculatorFace
+            theme={detectedCalcTheme}
+            displayValue={calcDisplay}
+            expression={calcExpr}
+            activeOperator={calcOp}
+            clearLabel={calcDisplay !== '0' ? 'C' : 'AC'}
+            onKeyPress={handleMagicianCalcKey}
+            onDisplayDoubleTap={openGalleryFromCalculator}
+            showUnlockedBar={controlsUnlocked}
+            onBackClick={() => {
+              exitEdgeFullscreen();
+              onBackToLauncher();
+            }}
+            onLockClick={hideControlsAndLock}
+            onMenuClick={() => setSettingsOpen(true)}
+            connectedDot={txCount > 0}
+          />
+        </div>
+      )}
+
       {/* Fake Mobile Photo Gallery Disguise (shows Albums -> "Prediction Box" folder first) */}
       {showFakeGalleryNow && (
         <div className="fixed inset-0 z-30">
@@ -1222,6 +1502,14 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
               }, 80);
             }}
             onOpenSettings={() => setSettingsOpen(true)}
+            onBackToCalculator={
+              config.startOnCalculator !== false
+                ? () => {
+                    document.title = 'Calculator';
+                    setCalcActive(true);
+                  }
+                : undefined
+            }
             onBackToLauncher={() => {
               exitEdgeFullscreen();
               onBackToLauncher();
@@ -1325,7 +1613,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       </div>
 
       {/* Invisible 5-second hold zone across the top edge to unlock Back & Settings */}
-      {!controlsUnlocked && !showFakeGalleryNow && (
+      {!controlsUnlocked && !showFakeGalleryNow && !showCalculatorNow && (
         <div
           className="absolute top-0 left-0 right-0 h-16 z-20"
           onPointerDown={(e) => {
@@ -1339,7 +1627,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       )}
 
       {/* Invisible 2-second hold corner (bottom-right) for solo covert quick prediction entry */}
-      {!controlsUnlocked && !quickInputOpen && !showFakeGalleryNow && (
+      {!controlsUnlocked && !quickInputOpen && !showFakeGalleryNow && !showCalculatorNow && (
         <div
           className="absolute bottom-0 right-0 w-24 h-24 z-20"
           onPointerDown={(e) => {
@@ -1353,7 +1641,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       )}
 
       {/* Quiet playback scrubber (Gallery mode only, auto-fades during active play unless paused/unlocked) */}
-      {!showFakeGalleryNow && (controlsUnlocked || (config.playerSkin === 'gallery' && !isPlaying)) && (
+      {!showFakeGalleryNow && !showCalculatorNow && (controlsUnlocked || (config.playerSkin === 'gallery' && !isPlaying)) && (
         <div
           className="absolute bottom-0 left-0 right-0 z-20 px-4 pb-5 pt-10 bg-gradient-to-t from-black/80 via-black/35 to-transparent"
           onClick={(e) => e.stopPropagation()}
@@ -1378,7 +1666,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       )}
 
       {/* Discreet Unlocked Performer Bar (shown only after 5s hold or triple-tap) */}
-      {controlsUnlocked && !showFakeGalleryNow && (
+      {controlsUnlocked && !showFakeGalleryNow && !showCalculatorNow && (
         <div
           className="absolute top-0 left-0 right-0 z-30 px-3 py-2.5 bg-black/80 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-2"
           onClick={(e) => e.stopPropagation()}

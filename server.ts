@@ -512,6 +512,7 @@ self.addEventListener('activate', (event) => {
         mode: typeof body.mode === 'string' ? (body.mode as DualityPredictionMode) : undefined,
         strokes: Array.isArray(body.strokes) ? (body.strokes as DualityStroke[]) : undefined,
         recordHistory: typeof body.recordHistory === 'boolean' ? body.recordHistory : true,
+        originId: typeof body.originId === 'string' ? body.originId : undefined,
       })
     );
   });
@@ -1457,6 +1458,7 @@ self.addEventListener('activate', (event) => {
           mode: typeof msg.mode === 'string' ? (msg.mode as DualityPredictionMode) : undefined,
           strokes: Array.isArray(msg.strokes) ? (msg.strokes as DualityStroke[]) : undefined,
           recordHistory: typeof msg.recordHistory === 'boolean' ? msg.recordHistory : true,
+          originId: typeof msg.originId === 'string' ? msg.originId : undefined,
         });
         return;
       }

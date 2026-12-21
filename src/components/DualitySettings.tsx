@@ -905,6 +905,28 @@ export function DualitySettings({
           </label>
           <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
             <span className="text-xs text-slate-700">
+              Start on Calculator (2× tap display → Album)
+            </span>
+            <input
+              type="checkbox"
+              checked={config.startOnCalculator !== false}
+              onChange={(e) => onUpdateConfig({ startOnCalculator: e.target.checked })}
+              className="w-4 h-4 accent-slate-900"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span className="text-xs text-slate-700">
+              Mirror Number To Face-Down /t Calculator
+            </span>
+            <input
+              type="checkbox"
+              checked={config.mirrorCalcToSpectator !== false}
+              onChange={(e) => onUpdateConfig({ mirrorCalcToSpectator: e.target.checked })}
+              className="w-4 h-4 accent-slate-900"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span className="text-xs text-slate-700">
               Open Fake Mobile Gallery First (Album Disguise)
             </span>
             <input
@@ -1006,11 +1028,14 @@ export function DualitySettings({
         )}
 
         <p className="text-[11px] text-slate-500 leading-relaxed">
-          Spectator opens <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span>{' '}
-          (looks like their phone calculator). Any number they enter routes silently into your saved
-          video. During playback, <span className="font-semibold text-slate-700">long-press &amp; throw</span>{' '}
-          the video toward their phone — it plays there, shatters into pieces, and exits to Google
-          with no history saved.
+          Keep <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span> open
+          face-down on the spectator&apos;s phone (matches their calculator). Hand them{' '}
+          <span className="font-semibold text-slate-700">your phone</span> to type any number — it
+          silently appears on their face-down calculator first. Take your phone back,{' '}
+          <span className="font-semibold text-slate-700">double-tap the calculator display</span>{' '}
+          to open your fake Album &amp; video, then{' '}
+          <span className="font-semibold text-slate-700">long-press &amp; throw</span> the video to
+          their phone where it plays, shatters into pieces, and exits to Google with zero history.
         </p>
 
         {/* Spectator link mode */}

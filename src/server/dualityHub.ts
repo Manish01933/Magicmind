@@ -78,6 +78,8 @@ export interface DualityConfig {
   shatterAfterVideoEndSec: number;
   showFakeGallery: boolean;
   galleryFolderName: string;
+  startOnCalculator: boolean;
+  mirrorCalcToSpectator: boolean;
   hiddenPresetIds: string[];
   keyframes: DualityKeyframe[];
 }
@@ -106,6 +108,7 @@ export interface DualityPublicState {
   drawingStrokes: DualityStroke[];
   predictionUpdatedAt: number;
   predictionSeq: number;
+  predictionOriginId: string;
   playbackCommand: DualityPlaybackCommand | null;
   phase: DualityPhase;
   lastTeleport: DualityTeleportPayload | null;
@@ -160,6 +163,8 @@ export const DUALITY_MARKER_CONFIG: DualityConfig = {
   shatterAfterVideoEndSec: 0.7,
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [],
 };
@@ -197,6 +202,8 @@ export const DUALITY_STUDIO_CONFIG: DualityConfig = {
   shatterAfterVideoEndSec: 0.7,
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [],
 };
@@ -234,6 +241,8 @@ export const DUALITY_STATIC_CONFIG: DualityConfig = {
   shatterAfterVideoEndSec: 0.7,
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [
     { timeSec: 4.027, x: 0.414, y: 0.5004, rotationDeg: 0.27, scale: 1, scaleX: 1 },
@@ -387,6 +396,8 @@ export const DUALITY_BOARD_CONFIG: DualityConfig = {
   shatterAfterVideoEndSec: 0.7,
   showFakeGallery: true,
   galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [
     { timeSec: 2.5, x: 0.905, y: 0.4852, rotationDeg: -25.85, scale: 0.716, scaleX: 0.68 },
@@ -594,6 +605,7 @@ export class DualityHub {
   private drawingStrokes: DualityStroke[] = [];
   private predictionUpdatedAt = Date.now();
   private predictionSeq = 1;
+  private predictionOriginId = '';
   private playbackCommand: DualityPlaybackCommand | null = null;
   private playbackSeq = 0;
   private phase: DualityPhase = 'idle';
@@ -633,6 +645,7 @@ export class DualityHub {
       drawingStrokes: this.drawingStrokes,
       predictionUpdatedAt: this.predictionUpdatedAt,
       predictionSeq: this.predictionSeq,
+      predictionOriginId: this.predictionOriginId,
       playbackCommand: this.playbackCommand ? { ...this.playbackCommand } : null,
       phase: this.phase,
       lastTeleport: this.lastTeleport ? { ...this.lastTeleport } : null,
@@ -801,6 +814,14 @@ export class DualityHub {
         typeof patch.galleryFolderName === 'string' && patch.galleryFolderName.trim()
           ? patch.galleryFolderName.trim().slice(0, 32)
           : this.config.galleryFolderName,
+      startOnCalculator:
+        typeof patch.startOnCalculator === 'boolean'
+          ? patch.startOnCalculator
+          : this.config.startOnCalculator,
+      mirrorCalcToSpectator:
+        typeof patch.mirrorCalcToSpectator === 'boolean'
+          ? patch.mirrorCalcToSpectator
+          : this.config.mirrorCalcToSpectator,
       hiddenPresetIds: Array.isArray(patch.hiddenPresetIds)
         ? patch.hiddenPresetIds.filter((id): id is string =>
             typeof id === 'string' && VALID_DUALITY_PRESET_IDS.includes(id as DualityPresetId)
@@ -823,6 +844,7 @@ export class DualityHub {
     mode?: DualityPredictionMode;
     strokes?: DualityStroke[];
     recordHistory?: boolean;
+    originId?: string;
   }): DualityPublicState {
     const validModes: DualityPredictionMode[] = ['text', 'drawing', 'both'];
     if (typeof input.text === 'string') {
@@ -838,6 +860,8 @@ export class DualityHub {
       this.predictionMode = input.mode;
     }
 
+    this.predictionOriginId =
+      typeof input.originId === 'string' ? input.originId.trim().slice(0, 64) : '';
     this.predictionSeq += 1;
     this.predictionUpdatedAt = Date.now();
 
@@ -862,6 +886,7 @@ export class DualityHub {
       predictionMode: this.predictionMode,
       drawingStrokes: this.drawingStrokes,
       predictionSeq: this.predictionSeq,
+      predictionOriginId: this.predictionOriginId,
       predictionUpdatedAt: this.predictionUpdatedAt,
       history: state.history,
     });
@@ -962,6 +987,7 @@ export class DualityHub {
     this.predictionSubtext = '';
     this.drawingStrokes = [];
     this.predictionMode = 'text';
+    this.predictionOriginId = '';
     this.predictionSeq += 1;
     this.predictionUpdatedAt = Date.now();
     this.phase = 'idle';
