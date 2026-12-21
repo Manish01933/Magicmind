@@ -1,22 +1,34 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
+  Check,
+  Copy,
   Crosshair,
+  ExternalLink,
   Film,
   Plus,
+  QrCode,
+  RotateCcw,
+  Send,
+  Smartphone,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
   DUALITY_BOARD_CONFIG,
   DUALITY_STATIC_CONFIG,
+  type DualityAfterVanish,
   type DualityAspectMode,
   type DualityBlendMode,
+  type DualityCalcTheme,
   type DualityConfig,
   type DualityFontStyle,
   type DualityKeyframe,
   type DualityPlayerSkin,
   type DualityPredictionMode,
   type DualityRevealAnimation,
+  type DualitySpectatorMode,
   type DualityStroke,
 } from '../server/dualityHub.ts';
 import {
@@ -28,6 +40,7 @@ import {
   probeVideoDuration,
   saveCustomDualityVideo,
 } from '../lib/dualityVideoStore.ts';
+import { DualityTransmitter } from './DualityTransmitter.tsx';
 
 interface DualitySettingsProps {
   config: DualityConfig;
@@ -37,7 +50,11 @@ interface DualitySettingsProps {
   previewStrokes?: DualityStroke[];
   customVideoUrl?: string | null;
   customVideoName?: string;
+  spectatorCount?: number;
   onUpdateConfig: (patch: Partial<DualityConfig>) => void;
+  onThrowNow?: () => void;
+  onShatterNow?: () => void;
+  onResetSession?: () => void;
   onCustomVideoChanged?: () => Promise<void> | void;
 }
 
@@ -64,7 +81,11 @@ export function DualitySettings({
   previewStrokes = [],
   customVideoUrl = null,
   customVideoName = '',
+  spectatorCount = 0,
   onUpdateConfig,
+  onThrowNow,
+  onShatterNow,
+  onResetSession,
   onCustomVideoChanged,
 }: DualitySettingsProps) {
   const [scrubSec, setScrubSec] = useState<number>(
@@ -74,6 +95,61 @@ export function DualitySettings({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [urlDraft, setUrlDraft] = useState(config.customVideoUrl || '');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [showSpecPreview, setShowSpecPreview] = useState(false);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'https://m01.in';
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
+      ? 'https://m01.in'
+      : window.location.origin;
+  });
+
+  const spectatorUrl = useMemo(() => `${publicOrigin.replace(/\/+$/, '')}/t`, [publicOrigin]);
+  const shortDisplayUrl = useMemo(
+    () => spectatorUrl.replace(/^https?:\/\//i, ''),
+    [spectatorUrl]
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/config/public-url', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { publicUrl?: string | null } | null) => {
+        if (!active || !data) return;
+        const h = window.location.hostname;
+        const isLocalOrPreview =
+          h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app');
+        if (data.publicUrl && isLocalOrPreview) {
+          setPublicOrigin(data.publicUrl.replace(/\/+$/, ''));
+        } else {
+          setPublicOrigin(window.location.origin);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showQr) return;
+    let active = true;
+    QRCode.toDataURL(spectatorUrl, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#111827', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [showQr, spectatorUrl]);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -747,6 +823,241 @@ export function DualitySettings({
               className="w-4 h-4 accent-slate-900"
             />
           </label>
+        </div>
+      </section>
+
+      {/* 6. Spectator Calculator Link & Throw Teleport (m01.in/t) */}
+      <section className="space-y-3 pt-4 border-t border-slate-100">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-slate-900">
+            6. Spectator Phone &amp; Teleport
+          </h3>
+          <span
+            className={`text-[11px] font-medium inline-flex items-center gap-1.5 ${
+              spectatorCount > 0 ? 'text-emerald-600' : 'text-slate-400'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                spectatorCount > 0 ? 'bg-emerald-500' : 'bg-slate-300'
+              }`}
+            />
+            {spectatorCount > 0 ? `${spectatorCount} Connected` : 'Offline'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-h-[42px] px-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+            <span className="font-mono-tabular text-xs font-semibold text-slate-900 truncate">
+              {shortDisplayUrl}
+            </span>
+            <a
+              href="/t"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1 shrink-0"
+            >
+              <span>Open</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(spectatorUrl);
+                setCopiedLink(true);
+                setTimeout(() => setCopiedLink(false), 1800);
+              } catch {
+                // ignore
+              }
+            }}
+            className="min-h-[42px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          >
+            {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copiedLink ? 'Copied' : 'Copy'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowQr((v) => !v)}
+            aria-label="Toggle QR code"
+            className={`min-h-[42px] min-w-[42px] rounded-xl border flex items-center justify-center shrink-0 ${
+              showQr
+                ? 'bg-blue-50 border-blue-300 text-blue-700'
+                : 'bg-white border-slate-200 text-slate-600'
+            }`}
+          >
+            <QrCode className="w-4 h-4" />
+          </button>
+        </div>
+
+        {showQr && qrDataUrl && (
+          <div className="pt-1 flex justify-center">
+            <img
+              src={qrDataUrl}
+              alt="Spectator calculator QR code"
+              className="w-36 h-36 rounded-xl border border-slate-200 p-2 bg-white"
+            />
+          </div>
+        )}
+
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          Spectator opens <span className="font-mono-tabular text-slate-700">{shortDisplayUrl}</span>{' '}
+          (looks like their phone calculator). Any number they enter routes silently into your saved
+          video. During playback, <span className="font-semibold text-slate-700">long-press &amp; throw</span>{' '}
+          the video toward their phone — it plays there, shatters into pieces, and exits to Google
+          with no history saved.
+        </p>
+
+        {/* Spectator link mode */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+          {(
+            [
+              { value: 'calculator', label: 'Calculator (Disguise)' },
+              { value: 'transmitter', label: 'Classic Transmitter' },
+            ] as Array<{ value: DualitySpectatorMode; label: string }>
+          ).map((m) => (
+            <button
+              key={m.value}
+              type="button"
+              onClick={() => onUpdateConfig({ spectatorMode: m.value })}
+              className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors ${
+                (config.spectatorMode || 'calculator') === m.value
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Phone Calculator Theme */}
+        {(config.spectatorMode || 'calculator') === 'calculator' && (
+          <div className="space-y-1.5">
+            <span className="text-[11px] text-slate-500">Spectator Calculator Style</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { value: 'auto', label: 'Auto Detect' },
+                  { value: 'ios', label: 'iPhone' },
+                  { value: 'samsung', label: 'Samsung' },
+                  { value: 'xiaomi', label: 'Xiaomi' },
+                  { value: 'oneplus', label: 'OnePlus' },
+                  { value: 'android', label: 'Pixel' },
+                ] as Array<{ value: DualityCalcTheme; label: string }>
+              ).map((t) => (
+                <button
+                  key={t.value}
+                  type="button"
+                  onClick={() => onUpdateConfig({ calculatorTheme: t.value })}
+                  className={`min-h-[36px] rounded-xl border text-[11px] font-semibold ${
+                    (config.calculatorTheme || 'auto') === t.value
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* After shatter exit behavior */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+          {(
+            [
+              { value: 'google_replace', label: 'Exit to Google (No History)' },
+              { value: 'blank', label: 'Stay Black Screen' },
+            ] as Array<{ value: DualityAfterVanish; label: string }>
+          ).map((a) => (
+            <button
+              key={a.value}
+              type="button"
+              onClick={() => onUpdateConfig({ afterVanishAction: a.value })}
+              className={`min-h-[38px] rounded-lg text-[11px] font-semibold transition-colors ${
+                (config.afterVanishAction || 'google_replace') === a.value
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {a.label}
+            </button>
+          ))}
+        </div>
+
+        <label className="block space-y-1">
+          <div className="flex justify-between text-[11px] text-slate-500">
+            <span>Shatter delay after video ends</span>
+            <span className="font-mono-tabular">
+              {(config.shatterAfterVideoEndSec ?? 0.7).toFixed(1)}s
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.2}
+            max={4}
+            step={0.1}
+            value={config.shatterAfterVideoEndSec ?? 0.7}
+            onChange={(e) => onUpdateConfig({ shatterAfterVideoEndSec: Number(e.target.value) })}
+            className="w-full accent-slate-900"
+          />
+        </label>
+
+        {/* Quick live actions */}
+        {(onThrowNow || onShatterNow || onResetSession) && (
+          <div className="grid grid-cols-3 gap-2 pt-1">
+            {onThrowNow && (
+              <button
+                type="button"
+                onClick={onThrowNow}
+                className="min-h-[42px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Throw Now</span>
+              </button>
+            )}
+            {onShatterNow && (
+              <button
+                type="button"
+                onClick={onShatterNow}
+                className="min-h-[42px] px-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Shatter</span>
+              </button>
+            )}
+            {onResetSession && (
+              <button
+                type="button"
+                onClick={onResetSession}
+                className="min-h-[42px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Rehearsal Preview */}
+        <div className="space-y-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowSpecPreview((v) => !v)}
+            className="w-full min-h-[42px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2"
+          >
+            <Smartphone className="w-4 h-4" />
+            <span>
+              {showSpecPreview ? 'Hide Spectator Phone Preview' : 'Test Spectator Phone (/t)'}
+            </span>
+          </button>
+          {showSpecPreview && (
+            <div className="pt-1">
+              <DualityTransmitter simulated />
+            </div>
+          )}
         </div>
       </section>
     </div>

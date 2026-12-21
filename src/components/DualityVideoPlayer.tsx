@@ -8,17 +8,21 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Send,
   Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_DUALITY_CONFIG,
   resolveOverlayTransform,
   type DualityConfig,
+  type DualityPhase,
   type DualityPlaybackCommand,
   type DualityPredictionMode,
   type DualityPublicState,
   type DualityStroke,
+  type DualityThrowDirection,
 } from '../server/dualityHub.ts';
 import {
   clearDualityTextCache,
@@ -67,9 +71,17 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const [customVideoName, setCustomVideoName] = useState('');
   const [recordingClip, setRecordingClip] = useState(false);
   const [recordNotice, setRecordNotice] = useState<string | null>(null);
+  const [hubPhase, setHubPhase] = useState<DualityPhase>('idle');
+
+  // Long-press float & throw teleport physics state
+  const [isFloating, setIsFloating] = useState(false);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [launchTransform, setLaunchTransform] = useState<string | null>(null);
+  const [isVanishedLocal, setIsVanishedLocal] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hiddenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const lastPlaybackSeqRef = useRef<number>(0);
 
@@ -90,6 +102,25 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
   const stealthInputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingConfigPatchRef = useRef<Partial<DualityConfig> | null>(null);
+  const floatHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    lastX: number;
+    lastY: number;
+    lastTs: number;
+    vx: number;
+    vy: number;
+  } | null>(null);
+  const isFloatingRef = useRef(false);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+  const suppressClickRef = useRef(false);
+  const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blankLastTapRef = useRef(0);
+  const blankHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controlsUnlockedRef = useRef(false);
+  controlsUnlockedRef.current = controlsUnlocked;
 
   configRef.current = config;
   predRef.current = {
@@ -128,6 +159,11 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
 
   const revealControls = useCallback(() => {
     setControlsUnlocked(true);
+    setIsVanishedLocal(false);
+    isFloatingRef.current = false;
+    setIsFloating(false);
+    dragOffsetRef.current = { x: 0, y: 0 };
+    setDragOffset({ x: 0, y: 0 });
     try {
       if (typeof navigator.vibrate === 'function') navigator.vibrate(25);
     } catch {
@@ -251,6 +287,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       if (state.predictionMode) setPredictionMode(state.predictionMode);
       if (Array.isArray(state.drawingStrokes)) setDrawingStrokes(state.drawingStrokes);
       if (typeof state.transmitterCount === 'number') setTxCount(state.transmitterCount);
+      if (state.phase) setHubPhase(state.phase);
       if (
         state.playbackCommand &&
         state.playbackCommand.seq > lastPlaybackSeqRef.current
@@ -325,6 +362,8 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
               lastPlaybackSeqRef.current = cmd.seq;
               executePlaybackCommand(cmd.action, cmd.timeSec);
             }
+          } else if (msg.type === 'duality:teleported') {
+            setHubPhase('teleported');
           } else if (msg.type === 'duality:counts') {
             if (typeof msg.transmitterCount === 'number') setTxCount(msg.transmitterCount);
           }
@@ -608,6 +647,10 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
 
   // Toggle play/pause on center tap
   const togglePlayPause = useCallback(() => {
+    if (suppressClickRef.current || isFloatingRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
     const video = hiddenVideoRef.current;
     if (isPlayingRef.current) {
       executePlaybackCommand('pause');
@@ -624,6 +667,230 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
       executePlaybackCommand('play');
     }
   }, [executePlaybackCommand]);
+
+  // Fire Video Teleport to spectator's m01.in/t phone & launch floating video offscreen
+  const fireVideoTeleport = useCallback((dir: DualityThrowDirection) => {
+    const offscreenMap: Record<DualityThrowDirection, string> = {
+      left: 'translate3d(-140vw, 0, 0) scale(0.32) rotate(-22deg)',
+      right: 'translate3d(140vw, 0, 0) scale(0.32) rotate(22deg)',
+      up: 'translate3d(0, -135vh, 0) scale(0.32) rotate(-8deg)',
+      down: 'translate3d(0, 135vh, 0) scale(0.32) rotate(8deg)',
+    };
+
+    // Pause local video right as it flies off magician's screen
+    const video = hiddenVideoRef.current;
+    if (video) video.pause();
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+
+    setLaunchTransform(offscreenMap[dir]);
+    setHubPhase('teleported');
+    try {
+      if (typeof navigator.vibrate === 'function') navigator.vibrate([30, 25, 50]);
+    } catch {
+      // ignore
+    }
+
+    const payload = { throwDirection: dir };
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'duality:teleport', ...payload }));
+    }
+    fetch('/api/duality/teleport', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+
+    setTimeout(() => {
+      isFloatingRef.current = false;
+      dragOffsetRef.current = { x: 0, y: 0 };
+      setIsFloating(false);
+      setLaunchTransform(null);
+      setDragOffset({ x: 0, y: 0 });
+      setIsVanishedLocal(true);
+    }, 310);
+  }, []);
+
+  const triggerRemoteShatter = useCallback(() => {
+    try {
+      if (typeof navigator.vibrate === 'function') navigator.vibrate(20);
+    } catch {
+      // ignore
+    }
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'duality:shatter' }));
+    }
+    fetch('/api/duality/shatter', { method: 'POST' }).catch(() => {});
+  }, []);
+
+  const triggerRemoteReset = useCallback(() => {
+    setIsVanishedLocal(false);
+    isFloatingRef.current = false;
+    setIsFloating(false);
+    dragOffsetRef.current = { x: 0, y: 0 };
+    setDragOffset({ x: 0, y: 0 });
+    setLaunchTransform(null);
+    setHubPhase('idle');
+    simTimeRef.current = 0;
+    setCurrentTimeSec(0);
+    const v = hiddenVideoRef.current;
+    if (v) {
+      v.pause();
+      try {
+        v.currentTime = 0.01;
+      } catch {
+        // ignore
+      }
+    }
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'duality:reset' }));
+    }
+    fetch('/api/duality/reset', { method: 'POST' }).catch(() => {});
+  }, []);
+
+  const finishVideoDrag = useCallback(
+    (clientX?: number, clientY?: number) => {
+      if (floatHoldTimerRef.current) {
+        clearTimeout(floatHoldTimerRef.current);
+        floatHoldTimerRef.current = null;
+      }
+      const start = dragStartRef.current;
+      const wasFloating = isFloatingRef.current;
+
+      if (wasFloating && start) {
+        const dx = typeof clientX === 'number' ? clientX - start.x : dragOffsetRef.current.x;
+        const dy = typeof clientY === 'number' ? clientY - start.y : dragOffsetRef.current.y;
+        const dist = Math.hypot(dx, dy);
+        const speed = Math.hypot(start.vx, start.vy);
+
+        if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
+        suppressResetTimerRef.current = setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 140);
+
+        if (dist >= 55 || (dist >= 28 && speed >= 0.35)) {
+          const dir: DualityThrowDirection =
+            Math.abs(dx) >= Math.abs(dy)
+              ? dx > 0
+                ? 'right'
+                : 'left'
+              : dy > 0
+              ? 'down'
+              : 'up';
+          isFloatingRef.current = false;
+          fireVideoTeleport(dir);
+        } else {
+          isFloatingRef.current = false;
+          dragOffsetRef.current = { x: 0, y: 0 };
+          setIsFloating(false);
+          setDragOffset({ x: 0, y: 0 });
+        }
+      }
+      dragStartRef.current = null;
+    },
+    [fireVideoTeleport]
+  );
+
+  // Window pointer tracking so finger never loses grip when floating video shrinks or crosses edges
+  useEffect(() => {
+    const onMove = (ev: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || ev.pointerId !== start.pointerId) return;
+
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      const now = performance.now();
+      const dt = Math.max(8, now - start.lastTs);
+      start.vx = (ev.clientX - start.lastX) / dt;
+      start.vy = (ev.clientY - start.lastY) / dt;
+      start.lastX = ev.clientX;
+      start.lastY = ev.clientY;
+      start.lastTs = now;
+
+      if (!isFloatingRef.current) {
+        if (Math.hypot(dx, dy) > 30 && floatHoldTimerRef.current) {
+          clearTimeout(floatHoldTimerRef.current);
+          floatHoldTimerRef.current = null;
+        }
+        return;
+      }
+
+      ev.preventDefault();
+      dragOffsetRef.current = { x: dx, y: dy };
+      setDragOffset({ x: dx, y: dy });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || ev.pointerId !== start.pointerId) return;
+      finishVideoDrag(ev.clientX, ev.clientY);
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || ev.pointerId !== start.pointerId) return;
+      finishVideoDrag(start.lastX, start.lastY);
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+  }, [finishVideoDrag]);
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (settingsOpen || quickInputOpen || isVanishedLocal) return;
+    if (!e.isPrimary) return;
+    // Keep top edge calm for 5s unlock hold & bottom-right calm for covert solo input
+    const h = window.innerHeight || 800;
+    const w = window.innerWidth || 400;
+    if (e.clientY < h * 0.14) return;
+    if (!controlsUnlockedRef.current && e.clientY > h - 100 && e.clientX > w - 100) return;
+
+    if (suppressResetTimerRef.current) {
+      clearTimeout(suppressResetTimerRef.current);
+      suppressResetTimerRef.current = null;
+    }
+    suppressClickRef.current = false;
+
+    const now = performance.now();
+    dragStartRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastTs: now,
+      vx: 0,
+      vy: 0,
+    };
+
+    if (floatHoldTimerRef.current) clearTimeout(floatHoldTimerRef.current);
+    floatHoldTimerRef.current = setTimeout(() => {
+      if (!dragStartRef.current) return;
+      suppressClickRef.current = true;
+      isFloatingRef.current = true;
+      dragOffsetRef.current = { x: 0, y: 0 };
+      setIsFloating(true);
+      setDragOffset({ x: 0, y: 0 });
+      try {
+        stageContainerRef.current?.setPointerCapture(dragStartRef.current.pointerId);
+      } catch {
+        // window listeners continue tracking
+      }
+      try {
+        if (typeof navigator.vibrate === 'function') navigator.vibrate([25, 30, 45]);
+      } catch {
+        // ignore
+      }
+    }, 300);
+  };
 
   const handleScrub = (nextSec: number) => {
     simTimeRef.current = nextSec;
@@ -772,22 +1039,82 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     }
   };
 
+  // Pure black empty screen after magician throws the video away to spectator's phone
+  if (isVanishedLocal && !settingsOpen) {
+    return (
+      <div
+        className="fixed inset-0 bg-black select-none touch-none"
+        onPointerDown={(e) => {
+          if (e.isPrimary && !controlsUnlockedRef.current && e.clientY < window.innerHeight * 0.34) {
+            if (registerTap(e.clientX, e.clientY)) return;
+          }
+          if (blankHoldTimerRef.current) clearTimeout(blankHoldTimerRef.current);
+          blankHoldTimerRef.current = setTimeout(() => {
+            revealControls();
+          }, 5000);
+        }}
+        onPointerUp={() => {
+          if (blankHoldTimerRef.current) {
+            clearTimeout(blankHoldTimerRef.current);
+            blankHoldTimerRef.current = null;
+          }
+        }}
+        onPointerCancel={() => {
+          if (blankHoldTimerRef.current) {
+            clearTimeout(blankHoldTimerRef.current);
+            blankHoldTimerRef.current = null;
+          }
+        }}
+        onClick={(e) => {
+          if (e.clientY < window.innerHeight * 0.34) return;
+          const now = Date.now();
+          if (now - blankLastTapRef.current > 0 && now - blankLastTapRef.current <= 380) {
+            blankLastTapRef.current = 0;
+            setIsVanishedLocal(false);
+            return;
+          }
+          blankLastTapRef.current = now;
+          if (hubPhase === 'teleported') {
+            triggerRemoteShatter();
+          }
+        }}
+      />
+    );
+  }
+
+  const tiltDeg = isFloating ? Math.max(-14, Math.min(14, dragOffset.x * 0.06)) : 0;
+  const activeStageTransform = launchTransform
+    ? launchTransform
+    : isFloating
+    ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) scale(0.68) rotate(${tiltDeg}deg)`
+    : 'translate3d(0, 0, 0) scale(1)';
+
   return (
     <div
       className="fixed inset-0 bg-black text-white select-none overflow-hidden flex flex-col items-center justify-center"
-      style={{ touchAction: 'manipulation' }}
+      style={{ touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+      onContextMenu={(e) => e.preventDefault()}
       onClick={(e) => {
-        if (!controlsUnlocked) {
+        if (!controlsUnlocked && !isFloating) {
           registerTap(e.clientX, e.clientY);
         }
       }}
     >
-      {/* Main stage: hardware-accelerated native <video> + pixel-locked transparent GPU-blended overlay <canvas> */}
+      {/* Floating / Fullscreen Video Stage */}
       <div
-        className="relative w-full h-full flex items-center justify-center cursor-pointer"
+        ref={stageContainerRef}
+        className={`relative w-full h-full flex items-center justify-center cursor-pointer will-change-transform ${
+          launchTransform
+            ? 'transition-all duration-300 ease-in opacity-0'
+            : isFloating
+            ? 'transition-shadow duration-150 rounded-[32px] overflow-hidden ring-2 ring-white/35 shadow-[0_28px_90px_rgba(99,148,255,0.34)]'
+            : 'transition-transform duration-200 ease-out'
+        }`}
+        style={{ transform: activeStageTransform }}
+        onPointerDown={handleStagePointerDown}
         onClick={(e) => {
           e.stopPropagation();
-          if (!controlsUnlocked) registerTap(e.clientX, e.clientY);
+          if (!controlsUnlocked && !isFloating) registerTap(e.clientX, e.clientY);
           togglePlayPause();
         }}
       >
@@ -848,22 +1175,22 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
               : 'w-full h-full object-cover pointer-events-none'
           }
         />
-      </div>
 
-      {/* Subtle Gallery Player overlay when NOT playing (looks like a normal phone gallery clip) */}
-      {config.playerSkin === 'gallery' && !isPlaying && !quickInputOpen && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            togglePlayPause();
-          }}
-          aria-label="Play video"
-          className="absolute inset-0 m-auto w-20 h-20 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-transform"
-        >
-          <Play className="w-9 h-9 ml-1 fill-white" />
-        </button>
-      )}
+        {/* Subtle Gallery Player Play button when NOT playing & NOT floating */}
+        {config.playerSkin === 'gallery' && !isPlaying && !quickInputOpen && !isFloating && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlayPause();
+            }}
+            aria-label="Play video"
+            className="absolute inset-0 m-auto w-20 h-20 rounded-full bg-black/55 backdrop-blur-md border border-white/25 text-white flex items-center justify-center active:scale-95 transition-transform"
+          >
+            <Play className="w-9 h-9 ml-1 fill-white" />
+          </button>
+        )}
+      </div>
 
       {/* Invisible 5-second hold zone across the top edge to unlock Back & Settings */}
       {!controlsUnlocked && (
@@ -968,8 +1295,26 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
 
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="hidden sm:inline text-[11px] text-white/60 px-1 font-mono-tabular">
-              {txCount > 0 ? `${txCount} TX` : 'Solo'}
+              {txCount > 0 ? `${txCount} /t` : 'No /t'}
             </span>
+            <button
+              type="button"
+              onClick={() => fireVideoTeleport('up')}
+              className="min-h-[40px] w-10 rounded-xl bg-blue-500/85 hover:bg-blue-500 text-white inline-flex items-center justify-center"
+              aria-label="Throw video to spectator"
+              title="Throw video to /t phone"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerRemoteShatter()}
+              className="min-h-[40px] w-10 rounded-xl bg-amber-500/80 hover:bg-amber-500 text-white inline-flex items-center justify-center"
+              aria-label="Shatter spectator video"
+              title="Shatter & vanish video on /t"
+            >
+              <Sparkles className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => void recordShareableClip()}
@@ -1102,7 +1447,14 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
               previewStrokes={drawingStrokes}
               customVideoUrl={config.customVideoUrl || customBlobUrl || null}
               customVideoName={config.customVideoName || customVideoName}
+              spectatorCount={txCount}
               onUpdateConfig={updateConfig}
+              onThrowNow={() => {
+                setSettingsOpen(false);
+                fireVideoTeleport('up');
+              }}
+              onShatterNow={() => triggerRemoteShatter()}
+              onResetSession={() => triggerRemoteReset()}
               onCustomVideoChanged={async () => {
                 await reloadCustomVideoFromStore();
               }}

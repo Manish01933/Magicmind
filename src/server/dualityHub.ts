@@ -7,6 +7,11 @@ export type DualityAspectMode = 'portrait' | 'landscape';
 export type DualityPlayerSkin = 'gallery' | 'clean';
 export type DualityPredictionMode = 'text' | 'drawing' | 'both';
 export type DualityVibrationLevel = 'strong' | 'subtle' | 'off';
+export type DualityThrowDirection = 'left' | 'right' | 'up' | 'down';
+export type DualitySpectatorMode = 'calculator' | 'transmitter';
+export type DualityCalcTheme = 'auto' | 'ios' | 'android' | 'samsung' | 'xiaomi' | 'oneplus';
+export type DualityAfterVanish = 'google_replace' | 'blank';
+export type DualityPhase = 'idle' | 'teleported' | 'vanished';
 
 export interface DualityPoint {
   x: number; // normalized 0..1 inside overlay box
@@ -26,6 +31,18 @@ export interface DualityKeyframe {
   rotationDeg: number;
   scale: number;
   scaleX?: number; // optional horizontal foreshortening during angled entry/exit
+}
+
+export interface DualityTeleportPayload {
+  eventId: string;
+  throwDirection: DualityThrowDirection;
+  predictionText: string;
+  predictionSubtext: string;
+  predictionMode: DualityPredictionMode;
+  drawingStrokes: DualityStroke[];
+  videoUrl: string;
+  useCustomVideo: boolean;
+  issuedAt: number;
 }
 
 export interface DualityConfig {
@@ -55,6 +72,10 @@ export interface DualityConfig {
   secondaryTextEnabled: boolean;
   headerLabel: string;
   transmitterVibration: DualityVibrationLevel;
+  spectatorMode: DualitySpectatorMode;
+  calculatorTheme: DualityCalcTheme;
+  afterVanishAction: DualityAfterVanish;
+  shatterAfterVideoEndSec: number;
   keyframes: DualityKeyframe[];
 }
 
@@ -83,6 +104,9 @@ export interface DualityPublicState {
   predictionUpdatedAt: number;
   predictionSeq: number;
   playbackCommand: DualityPlaybackCommand | null;
+  phase: DualityPhase;
+  lastTeleport: DualityTeleportPayload | null;
+  shatterRequestedAt: number | null;
   routineLocked: boolean;
   playerCount: number;
   transmitterCount: number;
@@ -116,6 +140,10 @@ export const DUALITY_STATIC_CONFIG: DualityConfig = {
   secondaryTextEnabled: false,
   headerLabel: 'THIS IS YOUR NUMBER',
   transmitterVibration: 'strong',
+  spectatorMode: 'calculator',
+  calculatorTheme: 'auto',
+  afterVanishAction: 'google_replace',
+  shatterAfterVideoEndSec: 0.7,
   keyframes: [
 { timeSec: 4.217, x: 0.4121, y: 0.5005, rotationDeg: 0.25, scale: 1, scaleX: 1 },
     { timeSec: 4.25, x: 0.4082, y: 0.5001, rotationDeg: 0.25, scale: 1, scaleX: 1 },
@@ -256,6 +284,10 @@ export const DUALITY_BOARD_CONFIG: DualityConfig = {
   secondaryTextEnabled: false,
   headerLabel: 'THIS IS YOUR NUMBER',
   transmitterVibration: 'strong',
+  spectatorMode: 'calculator',
+  calculatorTheme: 'auto',
+  afterVanishAction: 'google_replace',
+  shatterAfterVideoEndSec: 0.7,
   keyframes: [
     { timeSec: 2.5, x: 0.905, y: 0.4852, rotationDeg: -25.85, scale: 0.716, scaleX: 0.68 },
     { timeSec: 2.567, x: 0.905, y: 0.4922, rotationDeg: -30.84, scale: 0.78, scaleX: 0.68 },
@@ -451,6 +483,9 @@ export class DualityHub {
   private predictionSeq = 1;
   private playbackCommand: DualityPlaybackCommand | null = null;
   private playbackSeq = 0;
+  private phase: DualityPhase = 'idle';
+  private lastTeleport: DualityTeleportPayload | null = null;
+  private shatterRequestedAt: number | null = null;
   private routineLocked = true;
   private history: DualityHistoryItem[] = [];
 
@@ -486,6 +521,9 @@ export class DualityHub {
       predictionUpdatedAt: this.predictionUpdatedAt,
       predictionSeq: this.predictionSeq,
       playbackCommand: this.playbackCommand ? { ...this.playbackCommand } : null,
+      phase: this.phase,
+      lastTeleport: this.lastTeleport ? { ...this.lastTeleport } : null,
+      shatterRequestedAt: this.shatterRequestedAt,
       routineLocked: this.routineLocked,
       playerCount: this.playerSockets.size,
       transmitterCount: this.txSockets.size,
@@ -500,6 +538,16 @@ export class DualityHub {
     const validAspects: DualityAspectMode[] = ['portrait', 'landscape'];
     const validSkins: DualityPlayerSkin[] = ['gallery', 'clean'];
     const validVibs: DualityVibrationLevel[] = ['strong', 'subtle', 'off'];
+    const validSpecModes: DualitySpectatorMode[] = ['calculator', 'transmitter'];
+    const validCalcThemes: DualityCalcTheme[] = [
+      'auto',
+      'ios',
+      'android',
+      'samsung',
+      'xiaomi',
+      'oneplus',
+    ];
+    const validAfterVanish: DualityAfterVanish[] = ['google_replace', 'blank'];
 
     const nextDuration =
       typeof patch.videoDurationSec === 'number'
@@ -613,6 +661,25 @@ export class DualityHub {
         validVibs.includes(patch.transmitterVibration as DualityVibrationLevel)
           ? (patch.transmitterVibration as DualityVibrationLevel)
           : this.config.transmitterVibration,
+      spectatorMode:
+        typeof patch.spectatorMode === 'string' &&
+        validSpecModes.includes(patch.spectatorMode as DualitySpectatorMode)
+          ? (patch.spectatorMode as DualitySpectatorMode)
+          : this.config.spectatorMode,
+      calculatorTheme:
+        typeof patch.calculatorTheme === 'string' &&
+        validCalcThemes.includes(patch.calculatorTheme as DualityCalcTheme)
+          ? (patch.calculatorTheme as DualityCalcTheme)
+          : this.config.calculatorTheme,
+      afterVanishAction:
+        typeof patch.afterVanishAction === 'string' &&
+        validAfterVanish.includes(patch.afterVanishAction as DualityAfterVanish)
+          ? (patch.afterVanishAction as DualityAfterVanish)
+          : this.config.afterVanishAction,
+      shatterAfterVideoEndSec:
+        typeof patch.shatterAfterVideoEndSec === 'number'
+          ? Number(clamp(patch.shatterAfterVideoEndSec, 0.2, 6).toFixed(1))
+          : this.config.shatterAfterVideoEndSec,
       keyframes:
         patch.keyframes !== undefined
           ? sanitizeKeyframes(patch.keyframes, nextDuration)
@@ -708,6 +775,62 @@ export class DualityHub {
     return state;
   }
 
+  triggerTeleport(input: {
+    eventId?: string;
+    throwDirection?: DualityThrowDirection;
+  }): DualityPublicState {
+    const validDirs: DualityThrowDirection[] = ['left', 'right', 'up', 'down'];
+    const dir: DualityThrowDirection =
+      input.throwDirection && validDirs.includes(input.throwDirection)
+        ? input.throwDirection
+        : 'up';
+    const issuedAt = Date.now();
+    const eventId =
+      typeof input.eventId === 'string' && input.eventId.trim()
+        ? input.eventId.trim().slice(0, 64)
+        : `dt_${issuedAt}_${Math.random().toString(36).slice(2, 8)}`;
+
+    this.phase = 'teleported';
+    this.shatterRequestedAt = null;
+    this.lastTeleport = {
+      eventId,
+      throwDirection: dir,
+      predictionText: this.predictionText,
+      predictionSubtext: this.predictionSubtext,
+      predictionMode: this.predictionMode,
+      drawingStrokes: this.drawingStrokes,
+      videoUrl: this.config.customVideoUrl || '',
+      useCustomVideo: this.config.useCustomVideo,
+      issuedAt,
+    };
+
+    const state = this.getPublicState();
+    this.broadcastAll({
+      type: 'duality:teleported',
+      teleport: this.lastTeleport,
+      phase: this.phase,
+    });
+    return state;
+  }
+
+  triggerShatter(): DualityPublicState {
+    this.shatterRequestedAt = Date.now();
+    this.broadcastAll({
+      type: 'duality:shatter_now',
+      shatterRequestedAt: this.shatterRequestedAt,
+    });
+    return this.getPublicState();
+  }
+
+  markSpectatorVanished(): DualityPublicState {
+    this.phase = 'vanished';
+    this.lastTeleport = null;
+    this.history = [];
+    const state = this.getPublicState();
+    this.broadcastAll({ type: 'duality:state', state });
+    return state;
+  }
+
   resetSession(): DualityPublicState {
     this.predictionText = '';
     this.predictionSubtext = '';
@@ -715,6 +838,10 @@ export class DualityHub {
     this.predictionMode = 'text';
     this.predictionSeq += 1;
     this.predictionUpdatedAt = Date.now();
+    this.phase = 'idle';
+    this.lastTeleport = null;
+    this.shatterRequestedAt = null;
+    this.history = [];
     this.playbackSeq += 1;
     this.playbackCommand = {
       action: 'restart',

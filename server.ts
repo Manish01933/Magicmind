@@ -30,7 +30,14 @@ import {
 } from './src/server/deckTeleportHub.ts';
 import { ComboTeleportHub } from './src/server/comboTeleportHub.ts';
 import { HypermnesiaHub, type HypermnesiaConfig } from './src/server/hypermnesiaHub.ts';
-import { DualityHub, type DualityConfig, type DualityPlaybackCommand, type DualityPredictionMode, type DualityStroke } from './src/server/dualityHub.ts';
+import {
+  DualityHub,
+  type DualityConfig,
+  type DualityPlaybackCommand,
+  type DualityPredictionMode,
+  type DualityStroke,
+  type DualityThrowDirection,
+} from './src/server/dualityHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -514,6 +521,27 @@ self.addEventListener('activate', (event) => {
   app.post('/api/duality/lock', rateLimit(120, 60_000), (req, res) => {
     const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
     return res.json(dualityHub.setRoutineLocked(locked));
+  });
+
+  app.post('/api/duality/teleport', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body || {};
+    return res.json(
+      dualityHub.triggerTeleport({
+        eventId: typeof body.eventId === 'string' ? body.eventId : undefined,
+        throwDirection:
+          typeof body.throwDirection === 'string'
+            ? (body.throwDirection as DualityThrowDirection)
+            : undefined,
+      })
+    );
+  });
+
+  app.post('/api/duality/shatter', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(dualityHub.triggerShatter());
+  });
+
+  app.post('/api/duality/vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(dualityHub.markSpectatorVanished());
   });
 
   app.post('/api/duality/reset', rateLimit(120, 60_000), (_req, res) => {
@@ -1437,6 +1465,27 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'duality:set_lock') {
         dualityHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
+        return;
+      }
+
+      if (type === 'duality:teleport') {
+        dualityHub.triggerTeleport({
+          eventId: typeof msg.eventId === 'string' ? msg.eventId : undefined,
+          throwDirection:
+            typeof msg.throwDirection === 'string'
+              ? (msg.throwDirection as DualityThrowDirection)
+              : undefined,
+        });
+        return;
+      }
+
+      if (type === 'duality:shatter') {
+        dualityHub.triggerShatter();
+        return;
+      }
+
+      if (type === 'duality:vanished') {
+        dualityHub.markSpectatorVanished();
         return;
       }
 
