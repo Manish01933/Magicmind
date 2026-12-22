@@ -3,6 +3,7 @@ import {
   isValidCalcTheme,
   type CalcAfterVanish,
   type CalcIdleLook,
+  type CalcPresetId,
   type CalcShatterMode,
   type CalcSpectatorVibration,
   type CalcTeleportPayload,
@@ -81,6 +82,12 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
   const hapticsPrimedRef = useRef<boolean>(false);
   const shatterDelayRef = useRef<number>(5);
   shatterDelayRef.current = shatterDelaySec;
+  const [activePreset, setActivePreset] = useState<CalcPresetId>('dob');
+  const activePresetRef = useRef<CalcPresetId>('dob');
+  activePresetRef.current = activePreset;
+  const stageRef = useRef<SpectatorStage>('standby');
+  stageRef.current = stage;
+  const lastMirrorTsRef = useRef<number>(0);
   const vibrationModeRef = useRef<CalcSpectatorVibration>('strong');
   vibrationModeRef.current = spectatorVibration;
 
@@ -238,7 +245,21 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         triggerHaptic([90, 60, 110]);
       }
 
-      // Start offscreen opposite throw direction, then glide smoothly into place
+      // Start offscreen opposite throw direction for classic teleport, OR transform in place for Spectator Wish message reveal
+      const isMsgReveal = teleport.revealType === 'message';
+      if (isMsgReveal) {
+        setStage('showing');
+        if (teleport.shatterMode === 'auto_after_view') {
+          if (!simulated && isFaceDownRef.current) {
+            waitingForFlipUpRef.current = true;
+          } else {
+            waitingForFlipUpRef.current = false;
+            scheduleAutoShatter(teleport.shatterDelaySec);
+          }
+        }
+        return;
+      }
+
       setStage('arriving');
       arrivalTimerRef.current = setTimeout(() => {
         setStage('showing');
@@ -283,11 +304,18 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             joinedAt?: number;
             routineLocked?: boolean;
             theme?: CalcTheme;
+            activePreset?: CalcPresetId;
             spectatorIdleLook?: CalcIdleLook;
             shatterMode?: CalcShatterMode;
             shatterDelaySec?: number;
             afterVanishAction?: CalcAfterVanish;
             spectatorVibration?: CalcSpectatorVibration;
+            mirrorValue?: string;
+            mirrorExpression?: string;
+            mirrorUpdatedAt?: number;
+            value?: string;
+            expression?: string;
+            updatedAt?: number;
             teleport?: CalcTeleportPayload;
             shatterRequestedAt?: number;
           };
@@ -299,6 +327,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
               if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
             }
             if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
+            if (msg.activePreset) setActivePreset(msg.activePreset);
             if (msg.spectatorIdleLook === 'calculator' || msg.spectatorIdleLook === 'blank') {
               setIdleLook(msg.spectatorIdleLook);
             }
@@ -316,6 +345,22 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             ) {
               setSpectatorVibration(msg.spectatorVibration);
             }
+            if (
+              (msg.activePreset || activePresetRef.current) === 'spectator_wish' &&
+              stageRef.current === 'standby' &&
+              typeof msg.mirrorValue === 'string' &&
+              (msg.mirrorUpdatedAt || 0) > lastMirrorTsRef.current
+            ) {
+              lastMirrorTsRef.current = msg.mirrorUpdatedAt || Date.now();
+              setDisplayValue(msg.mirrorValue);
+              setExpression(msg.mirrorExpression || '');
+            }
+          } else if (msg.type === 'calc:mirror') {
+            if (stageRef.current === 'standby' && typeof msg.value === 'string') {
+              lastMirrorTsRef.current = msg.updatedAt || Date.now();
+              setDisplayValue(msg.value);
+              setExpression(msg.expression || '');
+            }
           } else if (msg.type === 'calc:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
             if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
@@ -332,8 +377,10 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           } else if (msg.type === 'calc:reset') {
             setRoutineLocked(true);
             if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
+            if (msg.activePreset) setActivePreset(msg.activePreset);
             handledEventIdRef.current = null;
             handledShatterTsRef.current = null;
+            lastMirrorTsRef.current = 0;
             waitingForFlipUpRef.current = false;
             if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
             if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
@@ -366,8 +413,12 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         const data = (await res.json()) as {
           routineLocked?: boolean;
           theme?: CalcTheme;
+          activePreset?: CalcPresetId;
           spectatorIdleLook?: CalcIdleLook;
           spectatorVibration?: CalcSpectatorVibration;
+          mirrorValue?: string;
+          mirrorExpression?: string;
+          mirrorUpdatedAt?: number;
           teleport?: CalcTeleportPayload;
           shatterRequestedAt?: number | null;
         };
@@ -376,6 +427,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           if (!data.routineLocked && !simulated) exitEdgeFullscreen();
         }
         if (isValidCalcTheme(data.theme)) setThemeMode(data.theme);
+        if (data.activePreset) setActivePreset(data.activePreset);
         if (data.spectatorIdleLook === 'calculator' || data.spectatorIdleLook === 'blank') {
           setIdleLook(data.spectatorIdleLook);
         }
@@ -385,6 +437,16 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
           data.spectatorVibration === 'off'
         ) {
           setSpectatorVibration(data.spectatorVibration);
+        }
+        if (
+          (data.activePreset || activePresetRef.current) === 'spectator_wish' &&
+          stageRef.current === 'standby' &&
+          typeof data.mirrorValue === 'string' &&
+          (data.mirrorUpdatedAt || 0) > lastMirrorTsRef.current
+        ) {
+          lastMirrorTsRef.current = data.mirrorUpdatedAt || Date.now();
+          setDisplayValue(data.mirrorValue);
+          setExpression(data.mirrorExpression || '');
         }
         if (data.teleport && handledEventIdRef.current !== data.teleport.eventId) {
           setRoutineLocked(true);

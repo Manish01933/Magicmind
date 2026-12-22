@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Clock, Hash, Minus, Plus, Sliders } from 'lucide-react';
+import { Calendar, Clock, Hash, Minus, Plus, Sliders, Sparkles } from 'lucide-react';
 import {
   resolveActivePresetValue,
   type CalcAfterVanish,
@@ -81,7 +81,16 @@ export function CalculatorForceSettings({
       preview: liveTimePreview,
       icon: <Clock className="w-4 h-4" />,
     },
+    {
+      id: 'spectator_wish',
+      num: '05',
+      title: "Spectator's Wish (Mirror → Msg)",
+      preview: config.wishRevealMessage || 'THIS IS REAL MENTALISM BY MANISH',
+      icon: <Sparkles className="w-4 h-4" />,
+    },
   ];
+
+  const isWishMode = config.activePreset === 'spectator_wish';
 
   return (
     <div className="space-y-4">
@@ -90,9 +99,9 @@ export function CalculatorForceSettings({
         <div>
           <p className="text-xs font-semibold text-slate-900">Force Prediction Presets</p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Active output:{' '}
+            Active mode:{' '}
             <span className="font-mono-tabular font-semibold text-slate-800">
-              {activeResolvedValue}
+              {isWishMode ? 'Live Mirror → Message' : activeResolvedValue}
             </span>
           </p>
         </div>
@@ -109,7 +118,7 @@ export function CalculatorForceSettings({
         </button>
       </div>
 
-      {/* 4 Customizable Preset Cards (2x2 Grid) */}
+      {/* 5 Customizable Preset Cards (2x2 Grid + Full-Width Spectator Wish) */}
       <div className="grid grid-cols-2 gap-2">
         {presets.map((p) => {
           const isActive = config.activePreset === p.id;
@@ -118,7 +127,9 @@ export function CalculatorForceSettings({
               key={p.id}
               type="button"
               onClick={() => onUpdate({ activePreset: p.id, forceEnabled: true })}
-              className={`min-h-[76px] p-3 rounded-2xl border text-left flex flex-col justify-between transition-all ${
+              className={`${
+                p.id === 'spectator_wish' ? 'col-span-2 min-h-[68px]' : 'min-h-[76px]'
+              } p-3 rounded-2xl border text-left flex flex-col justify-between transition-all ${
                 isActive
                   ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
                   : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
@@ -334,7 +345,35 @@ export function CalculatorForceSettings({
           </div>
         )}
 
-        {/* How many times '=' press reveals the forced value */}
+        {config.activePreset === 'spectator_wish' && (
+          <div className="space-y-2.5">
+            <label
+              htmlFor="preset-wish-msg-input"
+              className="block text-xs font-semibold text-slate-800"
+            >
+              5. Reveal Message (Shown on Spectator’s Calculator)
+            </label>
+            <input
+              id="preset-wish-msg-input"
+              type="text"
+              value={config.wishRevealMessage ?? 'THIS IS REAL MENTALISM BY MANISH'}
+              onChange={(e) =>
+                onUpdate({ wishRevealMessage: e.target.value.slice(0, 120) })
+              }
+              placeholder="THIS IS REAL MENTALISM BY MANISH"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-slate-400"
+            />
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Spectator types or adds <span className="font-semibold text-slate-700">any numbers freely</span> —
+              they mirror live onto their face-down <span className="font-mono-tabular">/c</span> calculator.
+              When you <span className="font-semibold text-slate-700">long-press &amp; throw</span>, your
+              calculator stays put and their screen changes into the message above!
+            </p>
+          </div>
+        )}
+
+        {/* How many times '=' press reveals the forced value (hidden in Spectator Wish mode) */}
+        {!isWishMode && (
         <div className="pt-2.5 border-t border-slate-200/80 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -397,6 +436,7 @@ export function CalculatorForceSettings({
                 )} '=' reveals ${activeResolvedValue}.`}
           </p>
         </div>
+        )}
       </div>
 
       {/* Calculator Look & Spectator Behavior */}

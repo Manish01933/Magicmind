@@ -268,12 +268,22 @@ self.addEventListener('activate', (event) => {
     return res.json(calcHub.updateConfig(body));
   });
 
+  app.post('/api/calc/mirror', rateLimit(240, 60_000), (req, res) => {
+    const body = req.body || {};
+    calcHub.broadcastMirror({
+      value: String(body.value ?? '0'),
+      expression: typeof body.expression === 'string' ? body.expression : '',
+    });
+    return res.json({ ok: true });
+  });
+
   app.post('/api/calc/teleport', rateLimit(120, 60_000), (req, res) => {
     const body = req.body || {};
     const value = String(body.value ?? '0').trim();
     const result = calcHub.triggerTeleport({
       value,
       expression: typeof body.expression === 'string' ? body.expression : '',
+      revealType: body.revealType === 'message' ? 'message' : body.revealType === 'number' ? 'number' : undefined,
       theme: typeof body.theme === 'string' ? (body.theme as CalcTheme) : undefined,
       throwDirection:
         typeof body.throwDirection === 'string'
@@ -1217,10 +1227,20 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'calc:mirror') {
+        calcHub.broadcastMirror({
+          value: String(msg.value ?? '0'),
+          expression: typeof msg.expression === 'string' ? msg.expression : '',
+        });
+        return;
+      }
+
       if (type === 'calc:teleport') {
         calcHub.triggerTeleport({
           value: String(msg.value ?? '0'),
           expression: typeof msg.expression === 'string' ? msg.expression : '',
+          revealType:
+            msg.revealType === 'message' ? 'message' : msg.revealType === 'number' ? 'number' : undefined,
           theme: typeof msg.theme === 'string' ? (msg.theme as CalcTheme) : undefined,
           throwDirection:
             typeof msg.throwDirection === 'string'

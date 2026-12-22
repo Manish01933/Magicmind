@@ -17,7 +17,8 @@ export function isValidCalcTheme(val: unknown): val is CalcTheme {
 }
 
 export type CalcForceMode = 'toxic_sum' | 'direct_equals';
-export type CalcPresetId = 'dob' | 'today' | 'custom' | 'live_time';
+export type CalcPresetId = 'dob' | 'today' | 'custom' | 'live_time' | 'spectator_wish';
+export type CalcRevealType = 'number' | 'message';
 export type CalcTodayFormat = 'DDMMYYYY' | 'DDMMYY' | 'YYYYMMDD';
 export type CalcLiveTimeFormat = 'HHMM' | 'hhmm' | 'DDMMHHMM';
 export type CalcIdleLook = 'calculator' | 'blank';
@@ -43,6 +44,8 @@ export interface CalcConfig {
   liveTimeFormat: CalcLiveTimeFormat;
   liveTimeOffsetMin: number;
   liveTimeCustomOverride: string;
+  /** Preset 5: Spectator Wish reveal message shown on spectator calculator screen after teleport gesture */
+  wishRevealMessage: string;
   /** How many times '=' must be pressed to reveal the forced value (1-10) */
   equalsPressTrigger: number;
   /** Legacy/fallback mirror of resolved force value */
@@ -60,6 +63,7 @@ export interface CalcTeleportPayload {
   eventId: string;
   value: string;
   expression: string;
+  revealType?: CalcRevealType;
   theme: CalcTheme;
   throwDirection: CalcThrowDirection;
   shatterMode: CalcShatterMode;
@@ -90,6 +94,10 @@ function sanitizeDigits(raw: string, maxLen = 14): string {
 
 export function resolveActivePresetValue(config: CalcConfig, nowInput?: Date): string {
   const now = nowInput || new Date();
+
+  if (config.activePreset === 'spectator_wish') {
+    return 'LIVE';
+  }
 
   if (config.activePreset === 'dob') {
     return sanitizeDigits(config.dobValue || '') || '14081998';
@@ -139,6 +147,7 @@ export class CalcTeleportHub {
     liveTimeFormat: 'HHMM',
     liveTimeOffsetMin: 0,
     liveTimeCustomOverride: '',
+    wishRevealMessage: 'THIS IS REAL MENTALISM BY MANISH',
     equalsPressTrigger: 2,
     forceValue: '14081998',
     forceMode: 'direct_equals',
@@ -154,6 +163,9 @@ export class CalcTeleportHub {
   private phase: CalcPhase = 'idle';
   private lastTeleport: CalcTeleportPayload | null = null;
   private shatterRequestedAt: number | null = null;
+  private liveMirrorValue = '0';
+  private liveMirrorExpression = '';
+  private liveMirrorUpdatedAt = 0;
   private magicianSockets = new Set<WebSocket>();
   private spectators = new Map<WebSocket, CalcSpectatorEntry>();
 
@@ -187,11 +199,15 @@ export class CalcTeleportHub {
       joinedAt: entry.joinedAt,
       routineLocked: this.routineLocked,
       theme: this.config.theme,
+      activePreset: this.config.activePreset,
       spectatorIdleLook: this.config.spectatorIdleLook,
       shatterMode: this.config.shatterMode,
       shatterDelaySec: this.config.shatterDelaySec,
       afterVanishAction: this.config.afterVanishAction,
       spectatorVibration: this.config.spectatorVibration,
+      mirrorValue: this.liveMirrorValue,
+      mirrorExpression: this.liveMirrorExpression,
+      mirrorUpdatedAt: this.liveMirrorUpdatedAt,
     });
 
     this.broadcastMagicians();
@@ -217,7 +233,8 @@ export class CalcTeleportHub {
       patch.activePreset === 'dob' ||
       patch.activePreset === 'today' ||
       patch.activePreset === 'custom' ||
-      patch.activePreset === 'live_time'
+      patch.activePreset === 'live_time' ||
+      patch.activePreset === 'spectator_wish'
     ) {
       this.config.activePreset = patch.activePreset;
     }
@@ -249,6 +266,10 @@ export class CalcTeleportHub {
     }
     if (typeof patch.liveTimeCustomOverride === 'string') {
       this.config.liveTimeCustomOverride = sanitizeDigits(patch.liveTimeCustomOverride);
+    }
+    if (typeof patch.wishRevealMessage === 'string') {
+      const cleanedMsg = patch.wishRevealMessage.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+      this.config.wishRevealMessage = cleanedMsg || 'THIS IS REAL MENTALISM BY MANISH';
     }
     if (typeof patch.equalsPressTrigger === 'number' && Number.isFinite(patch.equalsPressTrigger)) {
       this.config.equalsPressTrigger = Math.max(1, Math.min(10, Math.round(patch.equalsPressTrigger)));
@@ -289,6 +310,7 @@ export class CalcTeleportHub {
       this.send(ws, {
         type: 'calc:config_sync',
         theme: this.config.theme,
+        activePreset: this.config.activePreset,
         spectatorIdleLook: this.config.spectatorIdleLook,
         shatterMode: this.config.shatterMode,
         shatterDelaySec: this.config.shatterDelaySec,
@@ -301,13 +323,35 @@ export class CalcTeleportHub {
     return this.getPublicState();
   }
 
+  broadcastMirror(params: { value: string; expression?: string }): void {
+    const cleanVal = String(params.value ?? '0').replace(/[\r\n\t]+/g, '').trim().slice(0, 24) || '0';
+    const cleanExpr = String(params.expression ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 48);
+    this.liveMirrorValue = cleanVal;
+    this.liveMirrorExpression = cleanExpr;
+    this.liveMirrorUpdatedAt = Date.now();
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, {
+        type: 'calc:mirror',
+        value: this.liveMirrorValue,
+        expression: this.liveMirrorExpression,
+        updatedAt: this.liveMirrorUpdatedAt,
+      });
+    }
+  }
+
   triggerTeleport(params: {
     value: string;
     expression?: string;
+    revealType?: CalcRevealType;
     theme?: CalcTheme;
     throwDirection?: CalcThrowDirection;
   }): { teleport: CalcTeleportPayload; deliveredCount: number; state: CalcHubPublicState } {
-    const cleanVal = String(params.value || '0').replace(/[\r\n\t]+/g, '').trim().slice(0, 20) || '0';
+    const isMsgReveal =
+      params.revealType === 'message' || this.config.activePreset === 'spectator_wish';
+    const rawVal = isMsgReveal
+      ? String(params.value || this.config.wishRevealMessage || 'THIS IS REAL MENTALISM BY MANISH')
+      : String(params.value || '0');
+    const cleanVal = rawVal.replace(/[\r\n\t]+/g, ' ').trim().slice(0, isMsgReveal ? 120 : 20) || '0';
     const cleanExpr = String(params.expression || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 48);
     const dir: CalcThrowDirection =
       params.throwDirection === 'left' ||
@@ -321,7 +365,8 @@ export class CalcTeleportHub {
     const payload: CalcTeleportPayload = {
       eventId: `ct_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       value: cleanVal,
-      expression: cleanExpr,
+      expression: isMsgReveal ? '' : cleanExpr,
+      revealType: isMsgReveal ? 'message' : 'number',
       theme,
       throwDirection: dir,
       shatterMode: this.config.shatterMode,
@@ -384,11 +429,15 @@ export class CalcTeleportHub {
     this.phase = 'idle';
     this.lastTeleport = null;
     this.shatterRequestedAt = null;
+    this.liveMirrorValue = '0';
+    this.liveMirrorExpression = '';
+    this.liveMirrorUpdatedAt = 0;
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
         type: 'calc:reset',
         routineLocked: true,
         theme: this.config.theme,
+        activePreset: this.config.activePreset,
         spectatorIdleLook: this.config.spectatorIdleLook,
       });
     }
@@ -399,11 +448,15 @@ export class CalcTeleportHub {
   pollForSpectator(sinceTs: number): {
     routineLocked: boolean;
     theme: CalcTheme;
+    activePreset: CalcPresetId;
     spectatorIdleLook: CalcIdleLook;
     shatterMode: CalcShatterMode;
     shatterDelaySec: number;
     afterVanishAction: CalcAfterVanish;
     spectatorVibration: CalcSpectatorVibration;
+    mirrorValue?: string;
+    mirrorExpression?: string;
+    mirrorUpdatedAt?: number;
     teleport?: CalcTeleportPayload;
     shatterRequestedAt?: number | null;
   } {
@@ -411,11 +464,15 @@ export class CalcTeleportHub {
     const base = {
       routineLocked: this.routineLocked,
       theme: this.config.theme,
+      activePreset: this.config.activePreset,
       spectatorIdleLook: this.config.spectatorIdleLook,
       shatterMode: this.config.shatterMode,
       shatterDelaySec: this.config.shatterDelaySec,
       afterVanishAction: this.config.afterVanishAction,
       spectatorVibration: this.config.spectatorVibration,
+      mirrorValue: this.liveMirrorValue,
+      mirrorExpression: this.liveMirrorExpression,
+      mirrorUpdatedAt: this.liveMirrorUpdatedAt,
     };
 
     if (

@@ -118,6 +118,7 @@ export function resolveCalcTheme(theme: CalcTheme): ResolvedCalcTheme {
 
 export function formatCalcDisplay(raw: string): string {
   if (!raw || raw === 'Error') return raw || '0';
+  if (/[a-zA-Z]/.test(raw)) return raw;
   if (raw.includes('e') || raw.includes('E')) return raw;
   const isNeg = raw.startsWith('-');
   const unsigned = isNeg ? raw.slice(1) : raw;
@@ -317,8 +318,19 @@ export function CalculatorFace({
 
   const resolvedTheme = resolveCalcTheme(theme);
   const formatted = formatCalcDisplay(displayValue);
+  const isMessageDisplay = /[a-zA-Z]/.test(displayValue) && displayValue !== 'Error';
   const len = formatted.replace(/,/g, '').length;
-  const displaySizeClass = compact
+  const displaySizeClass = isMessageDisplay
+    ? compact
+      ? len > 28
+        ? 'text-[16px]'
+        : 'text-[19px]'
+      : len > 28
+      ? 'text-[26px] sm:text-[30px]'
+      : len > 16
+      ? 'text-[30px] sm:text-[34px]'
+      : 'text-[36px] sm:text-[42px]'
+    : compact
     ? len > 10
       ? 'text-[30px]'
       : len > 7
@@ -413,12 +425,18 @@ export function CalculatorFace({
         >
           {unlockedTopBar}
 
-          <div className="text-right space-y-1.5 mt-auto pointer-events-none">
-            <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
-              {expression}
-            </p>
+          <div className={`${isMessageDisplay ? 'text-center my-auto px-1' : 'text-right mt-auto'} space-y-1.5 pointer-events-none`}>
+            {!isMessageDisplay && (
+              <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
+                {expression}
+              </p>
+            )}
             <p
-              className={`${displaySizeClass} font-light tracking-tight leading-none ${skin.numColor} tabular-nums break-all`}
+              className={`${displaySizeClass} ${
+                isMessageDisplay
+                  ? 'font-bold tracking-wide leading-[1.22] break-words whitespace-normal'
+                  : 'font-light tracking-tight leading-none tabular-nums break-all'
+              } ${skin.numColor} transition-all duration-300`}
             >
               {formatted}
             </p>
@@ -506,11 +524,17 @@ export function CalculatorFace({
           onPointerUp={handleDisplayPointerUp}
           onDoubleClick={handleDisplayDoubleClick}
         >
-          <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums pointer-events-none">
-            {expression}
-          </p>
+          {!isMessageDisplay && (
+            <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums pointer-events-none">
+              {expression}
+            </p>
+          )}
           <p
-            className={`${displaySizeClass} font-light tracking-tight leading-none text-white tabular-nums break-all pointer-events-none`}
+            className={`${displaySizeClass} ${
+              isMessageDisplay
+                ? 'font-bold tracking-wide leading-[1.22] break-words whitespace-normal text-center self-center my-auto px-1'
+                : 'font-light tracking-tight leading-none tabular-nums break-all'
+            } text-white pointer-events-none transition-all duration-300`}
           >
             {formatted}
           </p>
@@ -668,20 +692,48 @@ export function CalculatorShatterCanvas({
       octx.fill();
     }
 
-    // Draw expression & forced result digits
+    // Draw expression & forced result digits OR centered multi-line reveal message
     const formatted = formatCalcDisplay(displayValue);
-    octx.textAlign = 'right';
-    octx.textBaseline = 'alphabetic';
-    if (expression) {
-      octx.fillStyle = skin ? skin.canvasExpr : '#8E8E93';
-      octx.font = `300 18px "Plus Jakarta Sans", system-ui, sans-serif`;
-      octx.fillText(expression, width - padX - 8, gridTop - 88);
-    }
+    const isMsgCanvas = /[a-zA-Z]/.test(displayValue) && displayValue !== 'Error';
+    if (isMsgCanvas) {
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillStyle = skin ? skin.canvasNum : '#FFFFFF';
+      const fontPx = formatted.length > 28 ? 28 : 34;
+      octx.font = `700 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const maxLineW = Math.max(120, width - padX * 2 - 16);
+      const words = formatted.split(/\s+/).filter(Boolean);
+      const lines: string[] = [];
+      let cur = '';
+      for (const word of words) {
+        const test = cur ? `${cur} ${word}` : word;
+        if (cur && octx.measureText(test).width > maxLineW) {
+          lines.push(cur);
+          cur = word;
+        } else {
+          cur = test;
+        }
+      }
+      if (cur) lines.push(cur);
+      const lineH = fontPx * 1.25;
+      const startY = Math.max(lineH, (gridTop - 24) / 2 - ((lines.length - 1) * lineH) / 2);
+      lines.forEach((line, idx) => {
+        octx.fillText(line, width / 2, startY + idx * lineH);
+      });
+    } else {
+      octx.textAlign = 'right';
+      octx.textBaseline = 'alphabetic';
+      if (expression) {
+        octx.fillStyle = skin ? skin.canvasExpr : '#8E8E93';
+        octx.font = `300 18px "Plus Jakarta Sans", system-ui, sans-serif`;
+        octx.fillText(expression, width - padX - 8, gridTop - 88);
+      }
 
-    const fontPx = formatted.length > 10 ? 44 : formatted.length > 7 ? 56 : 72;
-    octx.fillStyle = skin ? skin.canvasNum : '#FFFFFF';
-    octx.font = `300 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    octx.fillText(formatted, width - padX - 8, gridTop - 26);
+      const fontPx = formatted.length > 10 ? 44 : formatted.length > 7 ? 56 : 72;
+      octx.fillStyle = skin ? skin.canvasNum : '#FFFFFF';
+      octx.font = `300 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      octx.fillText(formatted, width - padX - 8, gridTop - 26);
+    }
 
     // Draw keypad buttons
     const rows = skin

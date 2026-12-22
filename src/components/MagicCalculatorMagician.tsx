@@ -73,6 +73,7 @@ export function MagicCalculatorMagician({
       liveTimeFormat: 'HHMM',
       liveTimeOffsetMin: 0,
       liveTimeCustomOverride: '',
+      wishRevealMessage: 'THIS IS REAL MENTALISM BY MANISH',
       equalsPressTrigger: 2,
       forceValue: '14081998',
       forceMode: 'direct_equals',
@@ -393,6 +394,23 @@ export function MagicCalculatorMagician({
     setIsVanishedLocal(false);
   }, []);
 
+  // Live-mirror magician calculator numbers to spectator's face-down /c screen in Spectator Wish mode
+  useEffect(() => {
+    if (hubState.config.activePreset !== 'spectator_wish') return;
+    const msg = { type: 'calc:mirror', value: displayValue, expression };
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify(msg));
+    }
+    const timer = setTimeout(() => {
+      fetch('/api/calc/mirror', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: displayValue, expression }),
+      }).catch(() => {});
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [displayValue, expression, hubState.config.activePreset]);
+
   const computeMath = (a: number, b: number, op: 'DIV' | 'MUL' | 'SUB' | 'ADD'): number => {
     if (op === 'ADD') return a + b;
     if (op === 'SUB') return a - b;
@@ -459,8 +477,12 @@ export function MagicCalculatorMagician({
       const nextEqCount = equalsPressCount + 1;
       const targetTrigger = Math.max(1, hubState.config.equalsPressTrigger || 2);
 
-      // Reveal the active preset's live value on the exact configured '=' press count!
-      if (hubState.config.forceEnabled && nextEqCount === targetTrigger) {
+      // Reveal the active preset's live value on the exact configured '=' press count (skipped in Spectator Wish mode)
+      if (
+        hubState.config.activePreset !== 'spectator_wish' &&
+        hubState.config.forceEnabled &&
+        nextEqCount === targetTrigger
+      ) {
         const forcedStr = resolveActivePresetValue(hubState.config, new Date());
         const forcedNum = parseFloat(forcedStr);
         const shownExpr =
@@ -518,27 +540,30 @@ export function MagicCalculatorMagician({
     }
   };
 
-  // Fire Teleport to Spectator's /c phone & launch floating calculator off Magician's screen
+  // Fire Teleport to Spectator's /c phone (or Message Climax in Spectator Wish mode without hiding magician calculator)
   const fireTeleportThrow = useCallback(
     (dir: CalcThrowDirection) => {
-      const offscreenMap: Record<CalcThrowDirection, string> = {
-        left: 'translate3d(-140vw, 0, 0) scale(0.35) rotate(-24deg)',
-        right: 'translate3d(140vw, 0, 0) scale(0.35) rotate(24deg)',
-        up: 'translate3d(0, -135vh, 0) scale(0.35) rotate(-8deg)',
-        down: 'translate3d(0, 135vh, 0) scale(0.35) rotate(8deg)',
-      };
+      const isWishMode = hubState.config.activePreset === 'spectator_wish';
 
-      setLaunchTransform(offscreenMap[dir]);
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate([30, 25, 50]);
       }
 
-      const payload = {
-        value: displayValue,
-        expression,
-        theme: hubState.config.theme,
-        throwDirection: dir,
-      };
+      const payload = isWishMode
+        ? {
+            value: hubState.config.wishRevealMessage || 'THIS IS REAL MENTALISM BY MANISH',
+            expression: '',
+            revealType: 'message' as const,
+            theme: hubState.config.theme,
+            throwDirection: dir,
+          }
+        : {
+            value: displayValue,
+            expression,
+            revealType: 'number' as const,
+            theme: hubState.config.theme,
+            throwDirection: dir,
+          };
 
       if (wsRef.current && wsRef.current.readyState === 1) {
         wsRef.current.send(JSON.stringify({ type: 'calc:teleport', ...payload }));
@@ -549,6 +574,24 @@ export function MagicCalculatorMagician({
         body: JSON.stringify(payload),
       }).catch(() => {});
 
+      if (isWishMode) {
+        // Keep magician's calculator right where it is — only spectator's screen transforms into the reveal message!
+        isFloatingRef.current = false;
+        dragOffsetRef.current = { x: 0, y: 0 };
+        setIsFloating(false);
+        setLaunchTransform(null);
+        setDragOffset({ x: 0, y: 0 });
+        return;
+      }
+
+      const offscreenMap: Record<CalcThrowDirection, string> = {
+        left: 'translate3d(-140vw, 0, 0) scale(0.35) rotate(-24deg)',
+        right: 'translate3d(140vw, 0, 0) scale(0.35) rotate(24deg)',
+        up: 'translate3d(0, -135vh, 0) scale(0.35) rotate(-8deg)',
+        down: 'translate3d(0, 135vh, 0) scale(0.35) rotate(8deg)',
+      };
+
+      setLaunchTransform(offscreenMap[dir]);
       setTimeout(() => {
         isFloatingRef.current = false;
         dragOffsetRef.current = { x: 0, y: 0 };
@@ -558,7 +601,7 @@ export function MagicCalculatorMagician({
         setIsVanishedLocal(true);
       }, 310);
     },
-    [displayValue, expression, hubState.config.theme]
+    [displayValue, expression, hubState.config.activePreset, hubState.config.theme, hubState.config.wishRevealMessage]
   );
 
   // Prevent native mobile scroll / pull-to-refresh while calculator is floating under finger
@@ -1067,7 +1110,9 @@ export function MagicCalculatorMagician({
                 className="min-h-[44px] px-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Throw Now</span>
+                <span>
+                  {hubState.config.activePreset === 'spectator_wish' ? 'Reveal Msg' : 'Throw Now'}
+                </span>
               </button>
               <button
                 type="button"

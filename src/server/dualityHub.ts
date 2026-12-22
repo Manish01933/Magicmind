@@ -161,7 +161,7 @@ export const DUALITY_GARDEN_CONFIG: DualityConfig = {
   loopVideo: false,
   useCustomVideo: true,
   customVideoUrl: DUALITY_GARDEN_VIDEO_URL,
-  customVideoName: 'Garden Marker (Locked)',
+  customVideoName: 'Garden',
   videoDurationSec: 10.03,
   secondaryTextEnabled: false,
   headerLabel: 'THIS IS YOUR NUMBER',
@@ -518,7 +518,7 @@ export interface DualityVideoPresetItem {
 }
 
 export const DUALITY_VIDEO_PRESETS: DualityVideoPresetItem[] = [
-  { id: 'garden_marker', label: 'Garden Marker', config: DUALITY_GARDEN_CONFIG },
+  { id: 'garden_marker', label: 'Garden', config: DUALITY_GARDEN_CONFIG },
   { id: 'studio_marker', label: 'Studio Marker', config: DUALITY_MARKER_CONFIG },
   { id: 'studio_board', label: 'Studio Board', config: DUALITY_STUDIO_CONFIG },
   { id: 'shelf_static', label: 'Shelf Video', config: DUALITY_STATIC_CONFIG },

@@ -56,6 +56,7 @@ const DEFAULT_CALC_CONFIG: CalcConfig = {
   liveTimeFormat: 'HHMM',
   liveTimeOffsetMin: 0,
   liveTimeCustomOverride: '',
+  wishRevealMessage: 'THIS IS REAL MENTALISM BY MANISH',
   equalsPressTrigger: 2,
   forceValue: '14081998',
   forceMode: 'direct_equals',
@@ -85,6 +86,7 @@ const PRESET_LABEL: Record<CalcConfig['activePreset'], string> = {
   today: "Today's Date",
   custom: 'Custom',
   live_time: 'Live Time',
+  spectator_wish: 'Spectator Wish',
 };
 
 export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
@@ -971,7 +973,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 <p className="text-xs text-slate-500 pt-0.5">
                   {dualityConfig.useCustomVideo
                     ? dualityConfig.customVideoUrl === '/assets/aistudio/gemini_generated_video__5__6a7f55a1.mp4'
-                      ? 'Garden Marker'
+                      ? 'Garden'
                       : dualityConfig.customVideoUrl === '/assets/aistudio/gemini_generated_video__4__555c3454.mp4'
                       ? 'Studio Marker'
                       : dualityConfig.customVideoUrl === '/assets/aistudio/gemini_generated_video__3__637b9062.mp4'

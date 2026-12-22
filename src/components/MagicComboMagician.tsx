@@ -95,6 +95,7 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       liveTimeFormat: 'HHMM',
       liveTimeOffsetMin: 0,
       liveTimeCustomOverride: '',
+      wishRevealMessage: 'THIS IS REAL MENTALISM BY MANISH',
       equalsPressTrigger: 2,
       forceValue: '14081998',
       forceMode: 'direct_equals',
