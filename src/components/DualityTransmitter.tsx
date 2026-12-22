@@ -221,14 +221,17 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
     historyKey: 'dualitySpectatorLocked',
   });
 
-  const primeSession = useCallback(() => {
-    if (simulated || !isDisguiseMode) return;
-    if (!hapticsPrimedRef.current) {
-      hapticsPrimedRef.current = true;
-      triggerHaptic(1);
-    }
-    enforceLockGesture();
-  }, [enforceLockGesture, isDisguiseMode, simulated, triggerHaptic]);
+  const primeSession = useCallback(
+    (target?: EventTarget | null) => {
+      if (simulated || !isDisguiseMode) return;
+      if (!hapticsPrimedRef.current) {
+        hapticsPrimedRef.current = true;
+        triggerHaptic(1);
+      }
+      enforceLockGesture(target);
+    },
+    [enforceLockGesture, isDisguiseMode, simulated, triggerHaptic]
+  );
 
   const startShatter = useCallback(() => {
     if (shatterDelayTimerRef.current) {
@@ -872,7 +875,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   if (stage === 'arriving' || stage === 'playing') {
     const isArriving = stage === 'arriving';
     return (
-      <div className={containerClass} onPointerDown={primeSession}>
+      <div className={containerClass} onPointerDown={(e) => primeSession(e.target)}>
         <div
           className="w-full h-full transition-all duration-500 ease-out"
           style={{
@@ -935,7 +938,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
   // DEFAULT: Realistic Disguise Calculator matching spectator's real phone OS
   if (isCalculatorMode) {
     return (
-      <div className={containerClass} onPointerDown={primeSession}>
+      <div className={containerClass} onPointerDown={(e) => primeSession(e.target)}>
         {/* Silent background preload so the thrown video starts playing instantaneously */}
         {!simulated && activeVideoSrc && (
           <video

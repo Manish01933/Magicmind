@@ -80,11 +80,19 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
     }
   }, []);
 
+  const isKeyboardTarget = (target?: EventTarget | null) => {
+    const el = target instanceof Element ? target : null;
+    if (el?.closest('input, textarea, select, [data-allow-keyboard="true"]')) {
+      return true;
+    }
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    return Boolean(active && active.matches?.('input, textarea, select'));
+  };
+
   const enforceLockGesture = useCallback(
     (target?: EventTarget | null) => {
       if (!lockedRef.current) return;
-      const el = target instanceof Element ? target : null;
-      if (!el || !el.closest('input, textarea, select')) {
+      if (!isKeyboardTarget(target)) {
         requestEdgeFullscreen();
       }
       void acquireWakeLock();
@@ -116,22 +124,25 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
     const onPopState = () => {
       if (lockedRef.current) {
         window.history.pushState({ [historyKey]: true }, '', window.location.pathname);
-        requestEdgeFullscreen();
+        if (!isKeyboardTarget()) {
+          requestEdgeFullscreen();
+        }
       }
     };
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible' && lockedRef.current) {
         void acquireWakeLock();
-        requestEdgeFullscreen();
+        if (!isKeyboardTarget()) {
+          requestEdgeFullscreen();
+        }
       }
     };
 
     // If user accidentally taps or drags near system edge and exits fullscreen, keep WakeLock active
     const onPointerDownCapture = (ev: PointerEvent) => {
       if (lockedRef.current) {
-        const el = ev.target instanceof Element ? ev.target : null;
-        if (!el || !el.closest('input, textarea, select')) {
+        if (!isKeyboardTarget(ev.target)) {
           requestEdgeFullscreen();
         }
         void acquireWakeLock();

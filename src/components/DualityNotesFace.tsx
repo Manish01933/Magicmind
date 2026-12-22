@@ -22,7 +22,7 @@ interface DualityNotesFaceProps {
   /** Optional secret double-tap on the header / timestamp / empty area (e.g. open Fake Album) */
   onAreaDoubleTap?: () => void;
   /** Optional pointer prime hook for spectator screen locking / haptics */
-  onInteract?: () => void;
+  onInteract?: (target?: EventTarget | null) => void;
   connectedDot?: boolean;
   compact?: boolean;
   readOnlyHint?: boolean;
@@ -32,7 +32,7 @@ export function DualityNotesFace({
   theme,
   text,
   onChangeText,
-  placeholder = '',
+  placeholder = 'Type here...',
   showUnlockedBar = false,
   onBackClick,
   onLockClick,
@@ -99,9 +99,10 @@ export function DualityNotesFace({
   return (
     <div
       className={`w-full ${
-        compact ? 'h-full' : 'min-h-[100dvh]'
-      } ${bgClass} flex flex-col select-none`}
-      onPointerDown={() => onInteract?.()}
+        compact ? 'h-full' : 'h-full min-h-[100dvh]'
+      } ${bgClass} flex flex-col overflow-y-auto`}
+      style={{ touchAction: 'manipulation', WebkitUserSelect: 'text', userSelect: 'text' }}
+      onPointerDown={(e) => onInteract?.(e.target)}
       onPointerUp={handleAreaPointerUp}
       onDoubleClick={fireDoubleTap}
     >
@@ -110,7 +111,7 @@ export function DualityNotesFace({
         <div
           data-notes-unlocked-bar="true"
           onPointerDown={(e) => e.stopPropagation()}
-          className="px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 border-b border-white/10 bg-zinc-950/90"
+          className="px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 border-b border-white/10 bg-zinc-950/90 select-none"
         >
           <button
             type="button"
@@ -158,7 +159,7 @@ export function DualityNotesFace({
 
       {/* Authentic Mobile Notes Top Bar */}
       <header
-        className={`w-full max-w-md mx-auto flex items-center justify-between px-3 ${
+        className={`w-full max-w-md mx-auto flex items-center justify-between px-3 select-none ${
           compact ? 'pt-3 pb-1' : 'pt-4 pb-2'
         } ${onAreaDoubleTap ? 'cursor-pointer' : ''}`}
       >
@@ -184,21 +185,42 @@ export function DualityNotesFace({
       </header>
 
       {/* Date Stamp */}
-      <div className={`text-center text-[12px] ${mutedClass} py-1.5 pointer-events-none`}>
+      <div className={`text-center text-[12px] ${mutedClass} py-1.5 pointer-events-none select-none`}>
         {dateStamp}
       </div>
 
       {/* Main Editable Note Body (supports names, cities, countries, words, sentences, numbers) */}
-      <div className="w-full max-w-md mx-auto flex-1 flex flex-col px-5 pt-2 pb-10">
+      <div
+        data-allow-keyboard="true"
+        className="w-full max-w-md mx-auto flex-1 flex flex-col px-5 pt-2 pb-16 cursor-text"
+        onClick={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('[data-notes-unlocked-bar="true"], button')) return;
+          if (Date.now() - lastTriggerRef.current < 700) return;
+          textareaRef.current?.focus();
+        }}
+      >
         <textarea
           ref={textareaRef}
+          data-allow-keyboard="true"
           value={text}
           onChange={(e) => onChangeText(e.target.value)}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onInteract?.(e.target);
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            onInteract?.(e.target);
+            textareaRef.current?.focus();
+          }}
           placeholder={placeholder}
-          rows={3}
+          rows={4}
+          inputMode="text"
           spellCheck={false}
           autoComplete="off"
           autoCorrect="off"
+          autoCapitalize="words"
           enterKeyHint="done"
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -206,14 +228,22 @@ export function DualityNotesFace({
               textareaRef.current?.blur();
             }
           }}
+          style={{
+            userSelect: 'text',
+            WebkitUserSelect: 'text',
+            WebkitTouchCallout: 'default',
+            touchAction: 'manipulation',
+            caretColor: isIos ? '#E4B63A' : '#F5B731',
+          }}
           className={`w-full resize-none bg-transparent outline-none border-none text-[26px] leading-[1.32] font-semibold tracking-tight ${
-            isIos ? 'text-[#F5F5F7] placeholder:text-[#48484A]' : 'text-[#F1F2F6] placeholder:text-[#555863]'
-          } select-text`}
+            isIos ? 'text-[#F5F5F7] placeholder:text-[#5C5C60]' : 'text-[#F1F2F6] placeholder:text-[#686C78]'
+          }`}
         />
 
-        {/* Large blank note surface below text (double-tap here cleanly opens Fake Album) */}
+        {/* Large blank note surface below text (single tap opens keyboard, double tap opens Fake Album) */}
         <div
-          className={`flex-1 min-h-[180px] ${onAreaDoubleTap ? 'cursor-pointer' : ''}`}
+          data-allow-keyboard="true"
+          className={`flex-1 min-h-[180px] ${onAreaDoubleTap ? 'cursor-text' : ''}`}
           aria-hidden="true"
         />
       </div>

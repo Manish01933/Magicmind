@@ -1458,9 +1458,17 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
 
   return (
     <div
-      className="fixed inset-0 bg-black text-white select-none overflow-hidden flex flex-col items-center justify-center"
-      style={{ touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
-      onContextMenu={(e) => e.preventDefault()}
+      className={`fixed inset-0 bg-black text-white overflow-hidden flex flex-col items-center justify-center ${
+        showNotesNow ? '' : 'select-none'
+      }`}
+      style={
+        showNotesNow
+          ? { touchAction: 'manipulation', WebkitTouchCallout: 'default', WebkitUserSelect: 'text', userSelect: 'text' }
+          : { touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }
+      }
+      onContextMenu={(e) => {
+        if (!showNotesNow) e.preventDefault();
+      }}
       onClick={(e) => {
         if (!controlsUnlocked && !isFloating && !showFakeGalleryNow && !showOpenerNow) {
           registerTap(e.clientX, e.clientY);
