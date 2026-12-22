@@ -47,6 +47,9 @@ function formatDuration(sec: number): string {
 
 function getPosterForVideo(videoUrl: string | null): string | null {
   if (!videoUrl) return null;
+  if (videoUrl === '/assets/aistudio/gemini_generated_video__5__6a7f55a1.mp4') {
+    return '/assets/gallery/prediction_garden_poster.jpg';
+  }
   if (videoUrl === '/assets/aistudio/gemini_generated_video__4__555c3454.mp4') {
     return '/assets/gallery/prediction_marker_poster.jpg';
   }

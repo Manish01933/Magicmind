@@ -670,12 +670,15 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
         skipBlendMode: useNativeVideo,
       });
 
+      const isGardenClip =
+        cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__5__6a7f55a1.mp4';
       const isMarkerClip =
         cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__4__555c3454.mp4';
       const isStudioClip =
         cfg.customVideoUrl === '/assets/aistudio/gemini_generated_video__3__637b9062.mp4';
       const isStaticClip = cfg.customVideoUrl === '/assets/duality_static.mp4';
-      const isBoardOccluded = isMarkerClip || isStudioClip;
+      const isMarkerOcclusionClip = isGardenClip || isMarkerClip;
+      const isBoardOccluded = isMarkerOcclusionClip || isStudioClip;
 
       // Lightweight occlusion matte while the performer stands/steps/crosses arms near the fixed white board
       // so handwritten marker ink stays 100% BEHIND his body, arm, hand, elbow, watch, bracelet & marker barrel!
@@ -683,16 +686,16 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
         useNativeVideo &&
         video &&
         video.readyState >= 2 &&
-        ((isMarkerClip && tSec >= 0 && tSec <= 10.05) ||
+        ((isMarkerOcclusionClip && tSec >= 0 && tSec <= 10.05) ||
           (isStudioClip && tSec >= 0 && tSec <= 5.18) ||
           (isStaticClip && tSec >= cfg.revealStartSec && tSec <= 5.28))
       ) {
         try {
           const tf = resolveOverlayTransform(cfg, tSec);
           const cw = Math.round(
-            cfg.overlayWidth * targetW * (isMarkerClip ? 1.28 : isStudioClip ? 1.12 : 1.14)
+            cfg.overlayWidth * targetW * (isMarkerOcclusionClip ? 1.28 : isStudioClip ? 1.12 : 1.14)
           );
-          const ch = Math.round(cw * (isMarkerClip ? 1.03 : 1.04));
+          const ch = Math.round(cw * (isMarkerOcclusionClip ? 1.03 : 1.04));
           const x0 = Math.max(0, Math.round(tf.x * targetW - cw / 2));
           const y0 = Math.max(0, Math.round(tf.y * targetH - ch / 2));
           const rw = Math.min(targetW - x0, cw);
@@ -738,9 +741,10 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
                 d[i + 2] = 255;
                 d[i + 3] = a;
               }
-              // During 0..6.45s in Studio Marker clip, stop each row at the performer's dark shirt/arm edge
-              // ONLY after entering the white board (seenWhite) so the left black frame border never wipes the board!
-              if (isMarkerClip && tSec <= 6.45) {
+              // Stop each row at the performer's dark shirt/arm edge ONLY after entering the white board (seenWhite)
+              // so the left black frame border never wipes the board AND the white marker barrel never gets ink!
+              const markerScanCutoff = isGardenClip ? 7.8 : 6.45;
+              if (isMarkerOcclusionClip && tSec <= markerScanCutoff) {
                 for (let ry = 0; ry < rh; ry++) {
                   const rowBase = ry * rw * 4;
                   let seenWhite = false;

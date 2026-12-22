@@ -121,16 +121,63 @@ export interface DualityPublicState {
   history: DualityHistoryItem[];
 }
 
+export const DUALITY_GARDEN_VIDEO_URL = '/assets/aistudio/gemini_generated_video__5__6a7f55a1.mp4';
 export const DUALITY_MARKER_VIDEO_URL = '/assets/aistudio/gemini_generated_video__4__555c3454.mp4';
 export const DUALITY_STUDIO_VIDEO_URL = '/assets/aistudio/gemini_generated_video__3__637b9062.mp4';
 
-export type DualityPresetId = 'studio_marker' | 'studio_board' | 'shelf_static' | 'hand_held';
+export type DualityPresetId =
+  | 'garden_marker'
+  | 'studio_marker'
+  | 'studio_board'
+  | 'shelf_static'
+  | 'hand_held';
 export const VALID_DUALITY_PRESET_IDS: DualityPresetId[] = [
+  'garden_marker',
   'studio_marker',
   'studio_board',
   'shelf_static',
   'hand_held',
 ];
+
+export const DUALITY_GARDEN_CONFIG: DualityConfig = {
+  revealStartSec: 0,
+  revealEndSec: 10.03,
+  overlayX: 0.3438,
+  overlayY: 0.4039,
+  overlayWidth: 0.36,
+  overlayRotationDeg: 0,
+  overlaySkewDeg: 0,
+  fontSize: 128,
+  fontStyle: 'handwriting',
+  inkColor: '#162547',
+  blendMode: 'multiply',
+  opacity: 0.9,
+  blurPx: 0.35,
+  revealAnimation: 'instant',
+  drawDurationSec: 0.9,
+  aspectMode: 'portrait',
+  playerSkin: 'gallery',
+  autoPlayOnStart: false,
+  loopVideo: false,
+  useCustomVideo: true,
+  customVideoUrl: DUALITY_GARDEN_VIDEO_URL,
+  customVideoName: 'Garden Marker (Locked)',
+  videoDurationSec: 10.03,
+  secondaryTextEnabled: false,
+  headerLabel: 'THIS IS YOUR NUMBER',
+  transmitterVibration: 'strong',
+  spectatorMode: 'calculator',
+  calculatorTheme: 'auto',
+  afterVanishAction: 'google_replace',
+  shatterAfterVideoEndSec: 0.7,
+  showFakeGallery: true,
+  galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  openerMode: 'calculator',
+  mirrorCalcToSpectator: true,
+  hiddenPresetIds: [],
+  keyframes: [],
+};
 
 export const DUALITY_MARKER_CONFIG: DualityConfig = {
   revealStartSec: 0,
@@ -471,13 +518,14 @@ export interface DualityVideoPresetItem {
 }
 
 export const DUALITY_VIDEO_PRESETS: DualityVideoPresetItem[] = [
+  { id: 'garden_marker', label: 'Garden Marker', config: DUALITY_GARDEN_CONFIG },
   { id: 'studio_marker', label: 'Studio Marker', config: DUALITY_MARKER_CONFIG },
   { id: 'studio_board', label: 'Studio Board', config: DUALITY_STUDIO_CONFIG },
   { id: 'shelf_static', label: 'Shelf Video', config: DUALITY_STATIC_CONFIG },
   { id: 'hand_held', label: 'Hand-Held', config: DUALITY_BOARD_CONFIG },
 ];
 
-export const DEFAULT_DUALITY_CONFIG: DualityConfig = DUALITY_MARKER_CONFIG;
+export const DEFAULT_DUALITY_CONFIG: DualityConfig = DUALITY_GARDEN_CONFIG;
 
 function clamp(n: number, min: number, max: number): number {
   if (!Number.isFinite(n)) return min;
