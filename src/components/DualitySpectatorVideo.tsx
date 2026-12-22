@@ -317,14 +317,22 @@ export const DualitySpectatorVideo = forwardRef<
                 d[i + 3] = a;
               }
               if (isMarkerClip && tSec <= 6.45) {
-                const leftBoardLocal = Math.max(0, Math.round(70 - x0));
                 for (let ry = 0; ry < rh; ry++) {
                   const rowBase = ry * rw * 4;
+                  let seenWhite = false;
+                  let whiteRun = 0;
                   let blocked = false;
                   let darkRun = 0;
-                  for (let rx = leftBoardLocal; rx < rw; rx++) {
+                  for (let rx = 0; rx < rw; rx++) {
                     const ai = rowBase + rx * 4 + 3;
-                    if (!blocked) {
+                    if (!seenWhite) {
+                      if (d[ai] >= 180) {
+                        whiteRun += 1;
+                        if (whiteRun >= 6) seenWhite = true;
+                      } else {
+                        whiteRun = 0;
+                      }
+                    } else if (!blocked) {
                       if (d[ai] < 120) {
                         darkRun += 1;
                         if (darkRun >= 4) blocked = true;

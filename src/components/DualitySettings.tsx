@@ -14,7 +14,9 @@ import {
   Play,
   Plus,
   QrCode,
+  RefreshCw,
   RotateCcw,
+  Save,
   Send,
   Smartphone,
   Sparkles,
@@ -58,6 +60,7 @@ interface DualitySettingsProps {
   customVideoName?: string;
   spectatorCount?: number;
   onUpdateConfig: (patch: Partial<DualityConfig>) => void;
+  onSaveConfigNow?: (override?: DualityConfig) => Promise<boolean> | boolean;
   onThrowNow?: () => void;
   onShatterNow?: () => void;
   onResetSession?: () => void;
@@ -89,6 +92,7 @@ export function DualitySettings({
   customVideoName = '',
   spectatorCount = 0,
   onUpdateConfig,
+  onSaveConfigNow,
   onThrowNow,
   onShatterNow,
   onResetSession,
@@ -119,6 +123,24 @@ export function DualitySettings({
       return [];
     }
   });
+  const [savedBackup, setSavedBackup] = useState<{
+    savedAt: string;
+    label: string;
+    config: DualityConfig;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem('m01_duality_saved_settings_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && parsed.config ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+  const [undoConfig, setUndoConfig] = useState<DualityConfig | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
     if (typeof window === 'undefined') return 'https://m01.in';
     const h = window.location.hostname;
@@ -390,17 +412,17 @@ export function DualitySettings({
       const duration = await probeVideoDuration(file);
       const meta = await saveCustomDualityVideo(file, duration);
       if (onCustomVideoChanged) await onCustomVideoChanged();
-      const start = Math.min(Math.max(0, Number((duration * 0.35).toFixed(1))), Math.max(0, duration - 0.5));
-      const end = Math.min(duration, Math.max(start + 1.5, Number((duration * 0.95).toFixed(1))));
+      const end = Number(Math.max(1, duration).toFixed(2));
       onUpdateConfig({
         useCustomVideo: true,
         customVideoName: meta.name,
         customVideoUrl: '',
-        videoDurationSec: Number(duration.toFixed(2)),
-        revealStartSec: start,
+        videoDurationSec: end,
+        revealStartSec: 0,
         revealEndSec: end,
+        revealAnimation: 'instant',
       });
-      setScrubSec(Math.min(duration, start + 1));
+      setScrubSec(0);
     } catch {
       setUploadError('Could not store video on this device browser.');
     } finally {
@@ -440,8 +462,142 @@ export function DualitySettings({
     onUpdateConfig({ keyframes: nextKf });
   };
 
+  const flashNotice = (msg: string, keepUndo = false) => {
+    setSettingsNotice(msg);
+    if (!keepUndo) setUndoConfig(null);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      setSettingsNotice(null);
+      setUndoConfig(null);
+    }, 6000);
+  };
+
+  const applyFullSnapshot = async (next: DualityConfig, noticeMsg: string) => {
+    const prevSnapshot: DualityConfig = {
+      ...configRef.current,
+      keyframes: (configRef.current.keyframes || []).map((k) => ({ ...k })),
+    };
+    const cloned: DualityConfig = {
+      ...next,
+      keyframes: (next.keyframes || []).map((k) => ({ ...k })),
+      hiddenPresetIds: Array.isArray(next.hiddenPresetIds) ? [...next.hiddenPresetIds] : [],
+    };
+    setUndoConfig(prevSnapshot);
+    if (onSaveConfigNow) {
+      await onSaveConfigNow(cloned);
+    } else {
+      onUpdateConfig(cloned);
+    }
+    setScrubSec(Math.min(cloned.videoDurationSec || 10, cloned.revealStartSec || 0));
+    flashNotice(noticeMsg, true);
+  };
+
+  const handleSaveSettingsBackup = async () => {
+    const snapshot: DualityConfig = {
+      ...configRef.current,
+      keyframes: (configRef.current.keyframes || []).map((k) => ({ ...k })),
+      hiddenPresetIds: Array.isArray(configRef.current.hiddenPresetIds)
+        ? [...configRef.current.hiddenPresetIds]
+        : [],
+    };
+    const matchedPreset = DUALITY_VIDEO_PRESETS.find(
+      (p) => p.config.customVideoUrl === snapshot.customVideoUrl
+    );
+    const entry = {
+      savedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      label: matchedPreset?.label || snapshot.customVideoName || 'Custom Setup',
+      config: snapshot,
+    };
+    try {
+      window.localStorage.setItem('m01_duality_saved_settings_v1', JSON.stringify(entry));
+      setSavedBackup(entry);
+    } catch {
+      // ignore storage quota errors
+    }
+    if (onSaveConfigNow) {
+      const ok = await onSaveConfigNow(snapshot);
+      flashNotice(ok ? `Settings saved (${entry.label} • ${entry.savedAt})` : 'Saved locally on device');
+    } else {
+      onUpdateConfig(snapshot);
+      flashNotice(`Settings saved (${entry.label} • ${entry.savedAt})`);
+    }
+  };
+
+  const handleResetToSavedBackup = async () => {
+    if (!savedBackup?.config) return;
+    await applyFullSnapshot(savedBackup.config, `Restored saved settings (${savedBackup.label})`);
+  };
+
+  const handleResetToFactoryDefault = async () => {
+    const matched =
+      DUALITY_VIDEO_PRESETS.find((p) => p.config.customVideoUrl === config.customVideoUrl) ||
+      DUALITY_VIDEO_PRESETS[0];
+    const presetCfg: DualityConfig = {
+      ...matched.config,
+      hiddenPresetIds: config.hiddenPresetIds || [],
+      keyframes: matched.config.keyframes.map((k) => ({ ...k })),
+    };
+    await applyFullSnapshot(presetCfg, `Reset to ${matched.label} defaults`);
+  };
+
   return (
     <div className="space-y-6 text-sm">
+      {/* Save & Reset Settings Bar */}
+      <div className="rounded-2xl border border-slate-200 bg-slate-50/90 p-3 space-y-2">
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleSaveSettingsBackup()}
+            className="min-h-[40px] px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            <Save className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Save Settings</span>
+          </button>
+          <button
+            type="button"
+            disabled={!savedBackup}
+            onClick={() => void handleResetToSavedBackup()}
+            className={`min-h-[40px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 ${
+              savedBackup
+                ? 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Reset Saved</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleResetToFactoryDefault()}
+            className="min-h-[40px] px-2.5 rounded-xl bg-white border border-amber-200 text-amber-800 hover:bg-amber-50 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Default Reset</span>
+          </button>
+        </div>
+
+        {(settingsNotice || savedBackup) && (
+          <div className="flex items-center justify-between gap-2 px-0.5 text-[11px]">
+            <span className={settingsNotice ? 'text-emerald-700 font-medium truncate' : 'text-slate-500 truncate'}>
+              {settingsNotice || `Saved backup: ${savedBackup?.label} (${savedBackup?.savedAt})`}
+            </span>
+            {undoConfig && (
+              <button
+                type="button"
+                onClick={() => {
+                  const back = undoConfig;
+                  setUndoConfig(null);
+                  void applyFullSnapshot(back, 'Undo complete');
+                }}
+                className="text-slate-900 font-semibold underline shrink-0"
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* 1. Video Source */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
@@ -837,14 +993,30 @@ export function DualitySettings({
       <section className="space-y-3 pt-4 border-t border-slate-100">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-slate-900">3. Reveal Timing &amp; Animation</h3>
-          <button
-            type="button"
-            onClick={() => startLivePreview(true)}
-            className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1"
-          >
-            <Play className="w-3 h-3" />
-            <span>Preview</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateConfig({
+                  revealStartSec: 0,
+                  revealEndSec: Number((config.videoDurationSec || 10).toFixed(2)),
+                  revealAnimation: 'instant',
+                });
+                setScrubSec(0);
+              }}
+              className="min-h-[30px] px-2.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800 inline-flex items-center gap-1"
+            >
+              <span>From 0s</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => startLivePreview(true)}
+              className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1"
+            >
+              <Play className="w-3 h-3" />
+              <span>Preview</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">

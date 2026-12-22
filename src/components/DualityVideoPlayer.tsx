@@ -534,6 +534,29 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
     }, 120);
   }, []);
 
+  const saveConfigNow = useCallback(async (override?: DualityConfig): Promise<boolean> => {
+    const nextCfg = override ?? configRef.current;
+    if (override) {
+      configRef.current = nextCfg;
+      setConfig(nextCfg);
+    }
+    pendingConfigPatchRef.current = null;
+    if (configSyncTimerRef.current) {
+      clearTimeout(configSyncTimerRef.current);
+      configSyncTimerRef.current = null;
+    }
+    try {
+      const res = await fetch('/api/duality/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextCfg),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
   // Lightweight frame-synced overlay loop: native <video> plays via hardware GPU decoder (ZERO stutter!),
   // while the transparent overlay <canvas> blits the cached marker stamp at exact decoded mediaTime.
   useEffect(() => {
@@ -716,16 +739,24 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
                 d[i + 3] = a;
               }
               // During 0..6.45s in Studio Marker clip, stop each row at the performer's dark shirt/arm edge
-              // so the white marker barrel held in front of his shirt never receives ink!
+              // ONLY after entering the white board (seenWhite) so the left black frame border never wipes the board!
               if (isMarkerClip && tSec <= 6.45) {
-                const leftBoardLocal = Math.max(0, Math.round(70 - x0));
                 for (let ry = 0; ry < rh; ry++) {
                   const rowBase = ry * rw * 4;
+                  let seenWhite = false;
+                  let whiteRun = 0;
                   let blocked = false;
                   let darkRun = 0;
-                  for (let rx = leftBoardLocal; rx < rw; rx++) {
+                  for (let rx = 0; rx < rw; rx++) {
                     const ai = rowBase + rx * 4 + 3;
-                    if (!blocked) {
+                    if (!seenWhite) {
+                      if (d[ai] >= 180) {
+                        whiteRun += 1;
+                        if (whiteRun >= 6) seenWhite = true;
+                      } else {
+                        whiteRun = 0;
+                      }
+                    } else if (!blocked) {
                       if (d[ai] < 120) {
                         darkRun += 1;
                         if (darkRun >= 4) blocked = true;
@@ -1934,6 +1965,7 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
               customVideoName={config.customVideoName || customVideoName}
               spectatorCount={txCount}
               onUpdateConfig={updateConfig}
+              onSaveConfigNow={saveConfigNow}
               onThrowNow={() => {
                 setSettingsOpen(false);
                 fireVideoTeleport('up');
