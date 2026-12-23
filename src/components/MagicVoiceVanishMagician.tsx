@@ -72,6 +72,8 @@ export function MagicVoiceVanishMagician({
     spectatorCount: 0,
     routineLocked: true,
     phase: 'idle',
+    draftCount: 0,
+    draftNumbers: [],
     session: null,
   });
 
@@ -369,6 +371,39 @@ export function MagicVoiceVanishMagician({
     }, 120);
   }, []);
 
+  const lastSyncedDraftRef = useRef<string>('');
+
+  const pushDraftNumbers = useCallback((numbers: string[], force = false) => {
+    const key = numbers.join('|');
+    if (!force && lastSyncedDraftRef.current === key) return;
+    lastSyncedDraftRef.current = key;
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      try {
+        wsRef.current.send(JSON.stringify({ type: 'voice:draft', numbers }));
+      } catch {
+        // HTTP keepalive below guarantees delivery
+      }
+    }
+    fetch('/api/voice/draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ numbers }),
+      keepalive: true,
+    }).catch(() => {});
+  }, []);
+
+  // Continuously mirror entered numbers to server so even if spectator locks phone right after typing,
+  // pressing Volume Down (via MacroDroid) fires the trick with the exact numbers!
+  useEffect(() => {
+    const list = [...capturedNumbers];
+    const current = displayValue.replace(/[^0-9.\-]/g, '').trim();
+    if (!lastOpWasEqualsRef.current && current && current !== '0' && list[list.length - 1] !== current) {
+      list.push(current);
+    }
+    if (list.length === 0) return;
+    pushDraftNumbers(list);
+  }, [capturedNumbers, displayValue, pushDraftNumbers]);
+
   const resetLocal = useCallback(() => {
     clearPocketTimers();
     sequenceArmedRef.current = false;
@@ -379,7 +414,8 @@ export function MagicVoiceVanishMagician({
     setPendingOp(null);
     setFreshEntry(true);
     setCapturedNumbers([]);
-  }, [clearPocketTimers]);
+    pushDraftNumbers([], true);
+  }, [clearPocketTimers, pushDraftNumbers]);
 
   const recordEnteredOperand = useCallback((val: string) => {
     const clean = val.replace(/[^0-9.\-]/g, '').trim();

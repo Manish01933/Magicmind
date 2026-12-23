@@ -585,6 +585,54 @@ self.addEventListener('activate', (event) => {
     return res.json(voiceHub.updateConfig(body));
   });
 
+  app.post('/api/voice/draft', rateLimit(240, 60_000), (req, res) => {
+    const numbers = Array.isArray(req.body?.numbers) ? req.body.numbers : [];
+    return res.json(voiceHub.updateDraftNumbers(numbers));
+  });
+
+  app.get('/api/voice/trigger-info', rateLimit(60, 60_000), (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      triggerKey: voiceHub.getTriggerKey(),
+      fixedByEnv: voiceHub.isTriggerKeyFixedByEnv(),
+      draftNumbers: voiceHub.getPublicState().draftNumbers,
+    });
+  });
+
+  app.post('/api/voice/trigger-rotate', rateLimit(20, 60_000), (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      triggerKey: voiceHub.rotateTriggerKey(),
+      fixedByEnv: voiceHub.isTriggerKeyFixedByEnv(),
+    });
+  });
+
+  const handleVoiceRemoteTrigger = (req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const providedKey = req.query.key || req.get('x-trigger-key') || req.body?.key;
+    if (!voiceHub.verifyTriggerKey(providedKey)) {
+      return res.status(403).json({ ok: false, error: 'Invalid trigger key' });
+    }
+    const rawOverride =
+      typeof req.query.numbers === 'string' && req.query.numbers.trim()
+        ? req.query.numbers.split(',')
+        : Array.isArray(req.body?.numbers)
+        ? req.body.numbers
+        : undefined;
+    const triggered = voiceHub.triggerFromRemote(rawOverride);
+    return res.json({
+      ok: true,
+      triggered: true,
+      usedDraft: triggered.usedDraft,
+      numbers: triggered.session.numbers,
+      deliveredCount: triggered.deliveredCount,
+      eventId: triggered.session.eventId,
+    });
+  };
+
+  app.get('/api/voice/trigger', rateLimit(30, 60_000), handleVoiceRemoteTrigger);
+  app.post('/api/voice/trigger', rateLimit(30, 60_000), handleVoiceRemoteTrigger);
+
   app.post('/api/voice/activate', rateLimit(120, 60_000), (req, res) => {
     const numbers = Array.isArray(req.body?.numbers) ? req.body.numbers : [];
     return res.json(voiceHub.activateSequence(numbers));
@@ -1578,6 +1626,11 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'voice:config' && msg.config && typeof msg.config === 'object') {
         voiceHub.updateConfig(msg.config as Partial<VoiceVanishConfig>);
+        return;
+      }
+
+      if (type === 'voice:draft') {
+        voiceHub.updateDraftNumbers(Array.isArray(msg.numbers) ? msg.numbers : []);
         return;
       }
 

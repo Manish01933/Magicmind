@@ -37,6 +37,8 @@ export interface VoiceVanishPublicState {
   spectatorCount: number;
   routineLocked: boolean;
   phase: VoiceVanishPhase;
+  draftCount: number;
+  draftNumbers: string[];
   session: VoiceVanishSession | null;
 }
 
@@ -143,6 +145,12 @@ export class VoiceVanishHub {
   private routineLocked = true;
   private phase: VoiceVanishPhase = 'idle';
   private session: VoiceVanishSession | null = null;
+  private draftNumbers: string[] = [];
+  private triggerKey: string = (() => {
+    const envKey = String(process.env.VOICE_TRIGGER_KEY || '').trim();
+    if (envKey.length >= 8) return envKey;
+    return crypto.randomBytes(18).toString('base64url');
+  })();
   private magicians = new Set<WebSocket>();
   private spectators = new Map<WebSocket, VoiceSpectatorEntry>();
 
@@ -152,6 +160,8 @@ export class VoiceVanishHub {
       spectatorCount: this.spectators.size,
       routineLocked: this.routineLocked,
       phase: this.phase,
+      draftCount: this.draftNumbers.length,
+      draftNumbers: [...this.draftNumbers],
       session: this.session
         ? {
             ...this.session,
@@ -160,6 +170,41 @@ export class VoiceVanishHub {
           }
         : null,
     };
+  }
+
+  getTriggerKey(): string {
+    return this.triggerKey;
+  }
+
+  isTriggerKeyFixedByEnv(): boolean {
+    return String(process.env.VOICE_TRIGGER_KEY || '').trim().length >= 8;
+  }
+
+  rotateTriggerKey(): string {
+    if (this.isTriggerKeyFixedByEnv()) return this.triggerKey;
+    this.triggerKey = crypto.randomBytes(18).toString('base64url');
+    return this.triggerKey;
+  }
+
+  verifyTriggerKey(candidate: unknown): boolean {
+    const provided = String(candidate ?? '').trim();
+    if (!provided || !this.triggerKey) return false;
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(this.triggerKey, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  updateDraftNumbers(rawNumbers: unknown): VoiceVanishPublicState {
+    this.draftNumbers = sanitizeNumberList(rawNumbers);
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  clearDraftNumbers(): VoiceVanishPublicState {
+    this.draftNumbers = [];
+    this.broadcastMagicians();
+    return this.getPublicState();
   }
 
   registerMagician(ws: WebSocket) {
@@ -242,7 +287,13 @@ export class VoiceVanishHub {
     deliveredCount: number;
     state: VoiceVanishPublicState;
   } {
-    const cleaned = sanitizeNumberList(rawNumbers);
+    let cleaned = sanitizeNumberList(rawNumbers);
+    if (cleaned.length === 1) {
+      const digits = cleaned[0].split('').filter((ch) => /[0-9.\-]/.test(ch));
+      if (digits.length > 1) {
+        cleaned = digits.slice(0, 12);
+      }
+    }
     const numbers = cleaned.length > 0 ? cleaned : ['12', '27', '45', '63', '89'];
     const nextSession: VoiceVanishSession = {
       eventId: `vv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -272,6 +323,22 @@ export class VoiceVanishHub {
     return { session: nextSession, deliveredCount: delivered, state: this.getPublicState() };
   }
 
+  triggerFromRemote(overrideNumbers?: unknown): {
+    session: VoiceVanishSession;
+    deliveredCount: number;
+    usedDraft: boolean;
+  } {
+    const override = sanitizeNumberList(overrideNumbers);
+    const useDraft = override.length === 0 && this.draftNumbers.length > 0;
+    const source = override.length > 0 ? override : this.draftNumbers;
+    const result = this.activateSequence(source);
+    return {
+      session: result.session,
+      deliveredCount: result.deliveredCount,
+      usedDraft: useDraft,
+    };
+  }
+
   markVanished(): VoiceVanishPublicState {
     this.phase = 'vanished';
     this.broadcastMagicians();
@@ -291,6 +358,7 @@ export class VoiceVanishHub {
     this.routineLocked = true;
     this.phase = 'idle';
     this.session = null;
+    this.draftNumbers = [];
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
         type: 'voice:reset',
