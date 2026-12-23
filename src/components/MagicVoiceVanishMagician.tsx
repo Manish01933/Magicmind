@@ -1,0 +1,827 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  ExternalLink,
+  Play,
+  QrCode,
+  RotateCcw,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import type { ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
+import type {
+  VoiceVanishConfig,
+  VoiceVanishPublicState,
+} from '../server/voiceVanishHub.ts';
+import {
+  CalculatorFace,
+  detectDeviceCalcThemeAsync,
+  detectDeviceCalcThemeSync,
+  type CalcKey,
+} from './CalculatorFace.tsx';
+import { VoiceVanishSettings } from './VoiceVanishSettings.tsx';
+import { MagicVoiceVanishSpectator } from './MagicVoiceVanishSpectator.tsx';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useRoutineScreenLock,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
+
+interface MagicVoiceVanishMagicianProps {
+  onBackToLauncher?: () => void;
+}
+
+function buildWsUrl(): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
+}
+
+function opSymbol(op: 'DIV' | 'MUL' | 'SUB' | 'ADD'): string {
+  switch (op) {
+    case 'DIV':
+      return '÷';
+    case 'MUL':
+      return '×';
+    case 'SUB':
+      return '−';
+    case 'ADD':
+      return '+';
+  }
+}
+
+export function MagicVoiceVanishMagician({
+  onBackToLauncher,
+}: MagicVoiceVanishMagicianProps) {
+  const [hubState, setHubState] = useState<VoiceVanishPublicState>({
+    config: {
+      theme: 'auto',
+      firstRevealDelaySec: 4,
+      perNumberIntervalSec: 3,
+      longVibDelaySec: 10,
+      holdBeforeBreakSec: 5,
+      breakIntervalSec: 1.2,
+      smokeDurationSec: 2.6,
+      vibrationEnabled: true,
+      afterVanishAction: 'google_replace',
+    },
+    spectatorCount: 0,
+    routineLocked: true,
+    phase: 'idle',
+    session: null,
+  });
+
+  const [controlsUnlocked, setControlsUnlocked] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [showPreview, setShowPreview] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [publicOrigin, setPublicOrigin] = useState<string>(() => {
+    const h = window.location.hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
+      ? 'https://m01.in'
+      : window.location.origin;
+  });
+  const [localDeviceTheme, setLocalDeviceTheme] = useState<ResolvedCalcTheme>(() =>
+    detectDeviceCalcThemeSync()
+  );
+
+  // Authentic real calculator + hidden operand recorder
+  const [displayValue, setDisplayValue] = useState('0');
+  const [expression, setExpression] = useState('');
+  const [runningTotal, setRunningTotal] = useState<number | null>(null);
+  const [pendingOp, setPendingOp] = useState<'DIV' | 'MUL' | 'SUB' | 'ADD' | null>(null);
+  const [freshEntry, setFreshEntry] = useState(true);
+  const [capturedNumbers, setCapturedNumbers] = useState<string[]>([]);
+  const capturedRef = useRef<string[]>([]);
+  capturedRef.current = capturedNumbers;
+  const displayRef = useRef<string>('0');
+  displayRef.current = displayValue;
+  const lastOpWasEqualsRef = useRef<boolean>(false);
+  const sequenceArmedRef = useRef<boolean>(false);
+
+  // Hold & pocket vibration cue timers
+  const wsRef = useRef<WebSocket | null>(null);
+  const centerHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const centerHoldStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const unlockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unlockStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const pocketTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const suppressClickRef = useRef<boolean>(false);
+  const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controlsUnlockedRef = useRef<boolean>(false);
+  controlsUnlockedRef.current = controlsUnlocked;
+  const configRef = useRef<VoiceVanishConfig>(hubState.config);
+  configRef.current = hubState.config;
+
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: !controlsUnlocked && !showPreview,
+    historyKey: 'voiceVanishLocked',
+  });
+
+  useEffect(() => {
+    let active = true;
+    void detectDeviceCalcThemeAsync().then((t) => {
+      if (active) setLocalDeviceTheme(t);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const clearPocketTimers = useCallback(() => {
+    for (const t of pocketTimersRef.current) clearTimeout(t);
+    pocketTimersRef.current = [];
+  }, []);
+
+  const vibratePocket = useCallback((pattern: number | number[]) => {
+    if (!configRef.current.vibrationEnabled) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // ignore unsupported browser
+      }
+    }
+  }, []);
+
+  const syncRemoteLock = useCallback((locked: boolean) => {
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'voice:set_lock', locked }));
+    }
+    fetch('/api/voice/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked }),
+    }).catch(() => {});
+  }, []);
+
+  const clearUnlockHold = useCallback(() => {
+    unlockStartRef.current = null;
+    if (unlockHoldTimerRef.current) {
+      clearTimeout(unlockHoldTimerRef.current);
+      unlockHoldTimerRef.current = null;
+    }
+  }, []);
+
+  const clearCenterHold = useCallback(() => {
+    centerHoldStartRef.current = null;
+    if (centerHoldTimerRef.current) {
+      clearTimeout(centerHoldTimerRef.current);
+      centerHoldTimerRef.current = null;
+    }
+  }, []);
+
+  const unlockRoutine = useCallback(() => {
+    clearUnlockHold();
+    clearCenterHold();
+    vibratePocket([22, 35, 22]);
+    setControlsUnlocked(true);
+    exitEdgeFullscreen();
+    syncRemoteLock(false);
+  }, [clearCenterHold, clearUnlockHold, syncRemoteLock, vibratePocket]);
+
+  const relockRoutine = useCallback(() => {
+    setControlsUnlocked(false);
+    setMenuOpen(false);
+    requestEdgeFullscreen();
+    syncRemoteLock(true);
+  }, [syncRemoteLock]);
+
+  const { registerTap: registerUnlockTripleTap } = useTripleTapDetector(unlockRoutine);
+
+  const spectatorUrl = useMemo(
+    () => `${publicOrigin.replace(/\/+$/, '')}/v`,
+    [publicOrigin]
+  );
+  const shortDisplayUrl = useMemo(
+    () => spectatorUrl.replace(/^https?:\/\//i, ''),
+    [spectatorUrl]
+  );
+
+  useEffect(() => {
+    document.title = 'Calculator';
+    const prevBg = document.body.style.backgroundColor;
+    document.body.style.backgroundColor = '#000000';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const prevTheme = themeMeta?.getAttribute('content') || '#FFFFFF';
+    themeMeta?.setAttribute('content', '#000000');
+    syncRemoteLock(true);
+    return () => {
+      clearPocketTimers();
+      document.body.style.backgroundColor = prevBg;
+      themeMeta?.setAttribute('content', prevTheme);
+    };
+  }, [clearPocketTimers, syncRemoteLock]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/config/public-url', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { publicUrl?: string | null } | null) => {
+        if (!active || !data) return;
+        const h = window.location.hostname;
+        const isLocal = h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app');
+        if (data.publicUrl && isLocal) {
+          setPublicOrigin(data.publicUrl.replace(/\/+$/, ''));
+        } else {
+          setPublicOrigin(window.location.origin);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Real-time WebSocket connection to VoiceVanishHub
+  useEffect(() => {
+    let cancelled = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    fetch('/api/voice/state', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: VoiceVanishPublicState | null) => {
+        if (!cancelled && data?.config) {
+          setHubState((prev) => ({
+            ...data,
+            config: { ...prev.config, ...data.config },
+          }));
+        }
+      })
+      .catch(() => {});
+
+    const connect = () => {
+      if (cancelled) return;
+      const ws = new WebSocket(buildWsUrl());
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        ws.send(JSON.stringify({ type: 'voice:join', role: 'magician' }));
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data as string) as {
+            type?: string;
+            state?: VoiceVanishPublicState;
+          };
+          if (msg.type === 'voice:state' && msg.state?.config) {
+            setHubState((prev) => ({
+              ...msg.state!,
+              config: { ...prev.config, ...msg.state!.config },
+            }));
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.onclose = () => {
+        if (cancelled) return;
+        reconnectTimer = setTimeout(connect, 1400);
+      };
+
+      ws.onerror = () => ws.close();
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showQr || !menuOpen) return;
+    let active = true;
+    QRCode.toDataURL(spectatorUrl, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#111827', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [showQr, menuOpen, spectatorUrl]);
+
+  const updateConfig = useCallback((patch: Partial<VoiceVanishConfig>) => {
+    setHubState((prev) => ({
+      ...prev,
+      config: { ...prev.config, ...patch },
+    }));
+    if (configSyncTimerRef.current) clearTimeout(configSyncTimerRef.current);
+    configSyncTimerRef.current = setTimeout(() => {
+      fetch('/api/voice/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((next: VoiceVanishPublicState | null) => {
+          if (next?.config) {
+            setHubState((prev) => ({
+              ...next,
+              config: { ...prev.config, ...next.config },
+            }));
+          }
+        })
+        .catch(() => {});
+    }, 120);
+  }, []);
+
+  const resetLocal = useCallback(() => {
+    clearPocketTimers();
+    sequenceArmedRef.current = false;
+    lastOpWasEqualsRef.current = false;
+    setDisplayValue('0');
+    setExpression('');
+    setRunningTotal(null);
+    setPendingOp(null);
+    setFreshEntry(true);
+    setCapturedNumbers([]);
+  }, [clearPocketTimers]);
+
+  const recordEnteredOperand = useCallback((val: string) => {
+    const clean = val.replace(/[^0-9.\-]/g, '').trim();
+    if (!clean) return;
+    setCapturedNumbers((prev) => (prev.length >= 12 ? prev : [...prev, clean]));
+  }, []);
+
+  // Schedules the magician's pocket vibration cues matching the spectator's exact reveal timeline
+  const schedulePocketCues = useCallback(
+    (count: number, cfg: VoiceVanishConfig) => {
+      clearPocketTimers();
+      const longCueMs = Math.max(1000, cfg.longVibDelaySec * 1000);
+      const firstMs = Math.max(500, cfg.firstRevealDelaySec * 1000);
+      const stepMs = Math.max(500, cfg.perNumberIntervalSec * 1000);
+      const holdBreakMs = Math.max(500, cfg.holdBeforeBreakSec * 1000);
+      const breakStepMs = Math.max(400, cfg.breakIntervalSec * 1000);
+
+      // Independent LONG pocket vibration cue (default 10s after long-press)
+      pocketTimersRef.current.push(
+        setTimeout(() => {
+          vibratePocket([750, 150, 750]);
+        }, longCueMs)
+      );
+
+      // Short strong pocket buzz for each number reveal (skip duplicate if right on top of the long cue)
+      for (let i = 0; i < count; i++) {
+        const atMs = firstMs + i * stepMs;
+        if (Math.abs(atMs - longCueMs) < 900) continue;
+        pocketTimersRef.current.push(
+          setTimeout(() => {
+            vibratePocket([220]);
+          }, atMs)
+        );
+      }
+
+      // Double pulse right when numbers begin breaking one-by-one
+      const allShownMs = firstMs + Math.max(0, count - 1) * stepMs;
+      const breakStartMs = allShownMs + holdBreakMs;
+      pocketTimersRef.current.push(
+        setTimeout(() => {
+          vibratePocket([140, 90, 140]);
+        }, breakStartMs)
+      );
+
+      // Closing triple pulse when the whole calculator begins dissolving into smoke
+      const smokeStartMs = breakStartMs + count * breakStepMs;
+      pocketTimersRef.current.push(
+        setTimeout(() => {
+          vibratePocket([80, 60, 80, 60, 80]);
+        }, smokeStartMs)
+      );
+    },
+    [clearPocketTimers, vibratePocket]
+  );
+
+  // Trigger the full Magical Voice Vanish sequence on center long-press
+  const activateVoiceVanish = useCallback(() => {
+    const existing = capturedRef.current;
+    let list = [...existing];
+    const current = displayRef.current.replace(/[^0-9.\-]/g, '').trim();
+
+    // If user typed a final number without pressing = yet, include it
+    if (!lastOpWasEqualsRef.current && current && current !== '0' && list[list.length - 1] !== current) {
+      list.push(current);
+    }
+    if (list.length === 0) {
+      // Fallback sample if magician tests immediately without typing numbers
+      list = ['12', '27', '45', '63', '89'];
+    }
+
+    sequenceArmedRef.current = true;
+    vibratePocket([55]);
+    schedulePocketCues(list.length, configRef.current);
+
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'voice:activate', numbers: list }));
+    }
+    fetch('/api/voice/activate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ numbers: list }),
+    }).catch(() => {});
+  }, [schedulePocketCues, vibratePocket]);
+
+  const triggerRemoteReset = useCallback(() => {
+    resetLocal();
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'voice:reset' }));
+    }
+    fetch('/api/voice/reset', { method: 'POST' }).catch(() => {});
+  }, [resetLocal]);
+
+  const computeMath = (a: number, b: number, op: 'DIV' | 'MUL' | 'SUB' | 'ADD'): number => {
+    if (op === 'ADD') return a + b;
+    if (op === 'SUB') return a - b;
+    if (op === 'MUL') return a * b;
+    if (op === 'DIV') return b === 0 ? 0 : a / b;
+    return b;
+  };
+
+  const formatNumClean = (n: number): string => {
+    if (!Number.isFinite(n)) return '0';
+    return String(Number(n.toPrecision(12)));
+  };
+
+  // 100% genuine calculator — records every operand added by spectator
+  const handleKeyPress = (k: CalcKey) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (!controlsUnlocked) enforceLockGesture();
+
+    if (k === 'AC') {
+      resetLocal();
+      return;
+    }
+    if (k === 'BKSP') {
+      setDisplayValue((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
+      return;
+    }
+    if (k === 'NEG') {
+      setDisplayValue((prev) =>
+        prev === '0' ? '0' : prev.startsWith('-') ? prev.slice(1) : `-${prev}`
+      );
+      return;
+    }
+    if (k === 'PCT') {
+      const n = parseFloat(displayValue);
+      if (Number.isFinite(n)) setDisplayValue(formatNumClean(n / 100));
+      return;
+    }
+    if (k === 'DIV' || k === 'MUL' || k === 'SUB' || k === 'ADD') {
+      const currentVal = parseFloat(displayValue) || 0;
+      if (!freshEntry && !lastOpWasEqualsRef.current) {
+        recordEnteredOperand(displayValue);
+      } else if (capturedRef.current.length === 0 && displayValue !== '0') {
+        recordEnteredOperand(displayValue);
+      }
+      lastOpWasEqualsRef.current = false;
+
+      let nextTotal = currentVal;
+      if (runningTotal !== null && pendingOp && !freshEntry) {
+        nextTotal = computeMath(runningTotal, currentVal, pendingOp);
+        setDisplayValue(formatNumClean(nextTotal));
+      }
+      setRunningTotal(nextTotal);
+      setPendingOp(k);
+      setFreshEntry(true);
+      setExpression(`${formatNumClean(nextTotal)} ${opSymbol(k)}`);
+      return;
+    }
+    if (k === 'EQ') {
+      const currentVal = parseFloat(displayValue) || 0;
+      if (!freshEntry && !lastOpWasEqualsRef.current) {
+        recordEnteredOperand(displayValue);
+      }
+      lastOpWasEqualsRef.current = true;
+      if (runningTotal !== null && pendingOp) {
+        const out = computeMath(runningTotal, currentVal, pendingOp);
+        setExpression(
+          `${formatNumClean(runningTotal)} ${opSymbol(pendingOp)} ${formatNumClean(currentVal)} =`
+        );
+        setDisplayValue(formatNumClean(out));
+        setRunningTotal(out);
+        setPendingOp(null);
+        setFreshEntry(true);
+      } else {
+        setExpression(`${formatNumClean(currentVal)} =`);
+        setFreshEntry(true);
+      }
+      return;
+    }
+    if (k === 'DOT') {
+      lastOpWasEqualsRef.current = false;
+      if (freshEntry) {
+        setDisplayValue('0.');
+        setFreshEntry(false);
+      } else if (!displayValue.includes('.')) {
+        setDisplayValue(`${displayValue}.`);
+      }
+      return;
+    }
+
+    // Normal digit
+    lastOpWasEqualsRef.current = false;
+    if (freshEntry || displayValue === '0') {
+      setDisplayValue(k);
+      setFreshEntry(false);
+    } else if (displayValue.length < 13) {
+      setDisplayValue(`${displayValue}${k}`);
+    }
+  };
+
+  // Pointer handler: top zone = 3-tap/5s hold unlock Settings; center zone = 700ms long-press activates Magical Voice Vanish!
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (menuOpen || !e.isPrimary) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-calc-unlocked-bar="true"]')) return;
+
+    if (!controlsUnlockedRef.current) {
+      enforceLockGesture();
+    }
+    suppressClickRef.current = false;
+
+    const yRatio = e.clientY / Math.max(1, window.innerHeight);
+
+    // Upper zone: triple-tap or 5s hold to unlock Settings bar
+    if (yRatio < 0.34 && !controlsUnlockedRef.current) {
+      if (registerUnlockTripleTap(e.clientX, e.clientY)) {
+        suppressClickRef.current = true;
+        return;
+      }
+      clearUnlockHold();
+      unlockStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      unlockHoldTimerRef.current = setTimeout(() => {
+        suppressClickRef.current = true;
+        unlockRoutine();
+      }, 5000);
+      return;
+    }
+
+    // Center zone (middle of calculator): secret 700ms long-press activates trick!
+    if (yRatio >= 0.34 && yRatio <= 0.85) {
+      clearCenterHold();
+      centerHoldStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      centerHoldTimerRef.current = setTimeout(() => {
+        suppressClickRef.current = true;
+        centerHoldStartRef.current = null;
+        activateVoiceVanish();
+      }, 700);
+    }
+  };
+
+  useEffect(() => {
+    const onMove = (ev: PointerEvent) => {
+      const us = unlockStartRef.current;
+      if (us && ev.pointerId === us.pointerId && Math.hypot(ev.clientX - us.x, ev.clientY - us.y) > 16) {
+        clearUnlockHold();
+      }
+      const cs = centerHoldStartRef.current;
+      if (cs && ev.pointerId === cs.pointerId && Math.hypot(ev.clientX - cs.x, ev.clientY - cs.y) > 28) {
+        clearCenterHold();
+      }
+    };
+    const onEnd = () => {
+      clearUnlockHold();
+      clearCenterHold();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+  }, [clearCenterHold, clearUnlockHold]);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(spectatorUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div
+      className="relative w-full min-h-[100dvh] h-[100dvh] overflow-hidden bg-black select-none touch-none"
+      style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+      onPointerDown={handlePointerDown}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <CalculatorFace
+        theme={hubState.config.theme === 'auto' ? localDeviceTheme : hubState.config.theme}
+        displayValue={displayValue}
+        expression={expression}
+        activeOperator={pendingOp}
+        clearLabel={displayValue !== '0' ? 'C' : 'AC'}
+        onKeyPress={handleKeyPress}
+        showUnlockedBar={controlsUnlocked}
+        onBackClick={() => {
+          exitEdgeFullscreen();
+          syncRemoteLock(false);
+          onBackToLauncher?.();
+        }}
+        onMenuClick={() => setMenuOpen(true)}
+        onLockClick={relockRoutine}
+        connectedDot={hubState.spectatorCount > 0 || sequenceArmedRef.current}
+      />
+
+      {/* Hidden Settings Drawer */}
+      {menuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setMenuOpen(false)}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[88vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5 select-text touch-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Magical Voice Vanish Number
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {hubState.spectatorCount > 0
+                    ? `${hubState.spectatorCount} Spectator Phone Connected on /v`
+                    : 'Waiting for spectator phone on /v'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMenuOpen(false)}
+                aria-label="Close settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {onBackToLauncher && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    exitEdgeFullscreen();
+                    syncRemoteLock(false);
+                    onBackToLauncher();
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>All Tricks</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={relockRoutine}
+                className="min-h-[44px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
+              >
+                Lock Fullscreen
+              </button>
+            </div>
+
+            {/* Spectator Link (/v) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  Spectator Phone Link (/v)
+                </span>
+                <span
+                  className={`text-xs font-medium inline-flex items-center gap-1.5 ${
+                    hubState.spectatorCount > 0 ? 'text-emerald-600' : 'text-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      hubState.spectatorCount > 0 ? 'bg-emerald-500' : 'bg-slate-300'
+                    }`}
+                  />
+                  {hubState.spectatorCount > 0 ? 'Connected' : 'Offline'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 min-w-0">
+                  <span className="font-mono-tabular text-sm font-semibold text-slate-900 truncate">
+                    {shortDisplayUrl}
+                  </span>
+                  <a
+                    href="/v"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>Open</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowQr((v) => !v)}
+                  aria-label="Show QR code"
+                  className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center shrink-0 ${
+                    showQr ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4" />
+                </button>
+              </div>
+
+              {showQr && qrDataUrl && (
+                <div className="pt-2 flex items-center justify-center">
+                  <img
+                    src={qrDataUrl}
+                    alt="QR code for spectator phone"
+                    className="w-40 h-40 rounded-xl border border-slate-200 p-2 bg-white"
+                  />
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Captured numbers: <span className="font-mono-tabular font-semibold text-slate-800">
+                  {capturedNumbers.length > 0 ? capturedNumbers.join(' → ') : 'None yet'}
+                </span>
+                . Long-press the <span className="font-semibold text-slate-700">center</span> of the calculator and slip your phone into your pocket!
+              </p>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100">
+              <VoiceVanishSettings config={hubState.config} onUpdate={updateConfig} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  activateVoiceVanish();
+                }}
+                className="min-h-[44px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Activate Now</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerRemoteReset()}
+                className="min-h-[44px] px-3 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowPreview((v) => !v)}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>{showPreview ? 'Hide Spectator Preview' : 'Test Spectator Phone (/v)'}</span>
+              </button>
+              {showPreview && (
+                <div className="pt-1">
+                  <MagicVoiceVanishSpectator simulated />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

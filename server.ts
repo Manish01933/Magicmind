@@ -38,6 +38,7 @@ import {
   type DualityStroke,
   type DualityThrowDirection,
 } from './src/server/dualityHub.ts';
+import { VoiceVanishHub, type VoiceVanishConfig } from './src/server/voiceVanishHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -99,6 +100,7 @@ async function startServer() {
   const comboHub = new ComboTeleportHub(calcHub, deckHub);
   const hmHub = new HypermnesiaHub();
   const dualityHub = new DualityHub();
+  const voiceHub = new VoiceVanishHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -166,6 +168,7 @@ self.addEventListener('activate', (event) => {
       p === '/combo' ||
       p === '/contacts' ||
       p === '/video' ||
+      p === '/voice' ||
       p === '/s' ||
       p === '/m' ||
       p === '/c' ||
@@ -173,12 +176,14 @@ self.addEventListener('activate', (event) => {
       p === '/x' ||
       p === '/p' ||
       p === '/t' ||
+      p === '/v' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
       p.startsWith('/api/combo') ||
       p.startsWith('/api/hm') ||
-      p.startsWith('/api/duality')
+      p.startsWith('/api/duality') ||
+      p.startsWith('/api/voice')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -562,6 +567,41 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/duality/reset', rateLimit(120, 60_000), (_req, res) => {
     return res.json(dualityHub.resetSession());
+  });
+
+  // ---------------------------------------------------------------------------
+  // MAGICAL VOICE VANISH NUMBER APIs (/voice <-> /v)
+  // ---------------------------------------------------------------------------
+  app.get('/api/voice/state', (_req, res) => {
+    return res.json(voiceHub.getPublicState());
+  });
+
+  app.post('/api/voice/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as Partial<VoiceVanishConfig>;
+    return res.json(voiceHub.updateConfig(body));
+  });
+
+  app.post('/api/voice/activate', rateLimit(120, 60_000), (req, res) => {
+    const numbers = Array.isArray(req.body?.numbers) ? req.body.numbers : [];
+    return res.json(voiceHub.activateSequence(numbers));
+  });
+
+  app.post('/api/voice/vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceHub.markVanished());
+  });
+
+  app.post('/api/voice/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceHub.resetRoutine());
+  });
+
+  app.post('/api/voice/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(voiceHub.setRoutineLocked(locked));
+  });
+
+  app.get('/api/voice/poll', rateLimit(240, 60_000), (req, res) => {
+    const since = Number(req.query.since) || Date.now();
+    return res.json(voiceHub.pollForSpectator(since));
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1521,6 +1561,42 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Magical Voice Vanish Number WebSocket channel (/voice <-> /v)
+      if (type === 'voice:join') {
+        const vRole = String(msg.role || '');
+        if (vRole === 'magician') {
+          voiceHub.registerMagician(ws);
+        } else if (vRole === 'spectator') {
+          voiceHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'voice:config' && msg.config && typeof msg.config === 'object') {
+        voiceHub.updateConfig(msg.config as Partial<VoiceVanishConfig>);
+        return;
+      }
+
+      if (type === 'voice:activate') {
+        voiceHub.activateSequence(Array.isArray(msg.numbers) ? msg.numbers : []);
+        return;
+      }
+
+      if (type === 'voice:vanished') {
+        voiceHub.markVanished();
+        return;
+      }
+
+      if (type === 'voice:reset') {
+        voiceHub.resetRoutine();
+        return;
+      }
+
+      if (type === 'voice:set_lock') {
+        voiceHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -1548,6 +1624,7 @@ self.addEventListener('activate', (event) => {
       comboHub.unregister(ws);
       hmHub.unregister(ws);
       dualityHub.unregister(ws);
+      voiceHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

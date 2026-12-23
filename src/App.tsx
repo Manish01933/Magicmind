@@ -12,6 +12,8 @@ import { HypermnesiaContactsApp } from './components/HypermnesiaContactsApp.tsx'
 import { HypermnesiaPeekScreen } from './components/HypermnesiaPeekScreen.tsx';
 import { DualityVideoPlayer } from './components/DualityVideoPlayer.tsx';
 import { DualityTransmitter } from './components/DualityTransmitter.tsx';
+import { MagicVoiceVanishMagician } from './components/MagicVoiceVanishMagician.tsx';
+import { MagicVoiceVanishSpectator } from './components/MagicVoiceVanishSpectator.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -27,7 +29,9 @@ type AppRoute =
   | 'hm_contacts'
   | 'hm_peek'
   | 'duality_player'
-  | 'duality_tx';
+  | 'duality_tx'
+  | 'voice_magician'
+  | 'voice_spectator';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -37,12 +41,14 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/x') return 'combo_spectator';
   if (clean === '/p') return 'hm_peek';
   if (clean === '/t') return 'duality_tx';
+  if (clean === '/v') return 'voice_spectator';
   if (clean === '/web') return 'web_magician';
   if (clean === '/calc') return 'calc_magician';
   if (clean === '/deck') return 'deck_magician';
   if (clean === '/combo') return 'combo_magician';
   if (clean === '/contacts') return 'hm_contacts';
   if (clean === '/video') return 'duality_player';
+  if (clean === '/voice') return 'voice_magician';
   return 'launcher';
 }
 
@@ -126,6 +132,14 @@ function MagicSuiteRouter() {
     return <DualityVideoPlayer onBackToLauncher={() => navigate('/')} />;
   }
 
+  if (route === 'voice_spectator') {
+    return <MagicVoiceVanishSpectator />;
+  }
+
+  if (route === 'voice_magician') {
+    return <MagicVoiceVanishMagician onBackToLauncher={() => navigate('/')} />;
+  }
+
   return (
     <TrickLauncherHome
       onSelectTrick={(trick) =>
@@ -140,6 +154,8 @@ function MagicSuiteRouter() {
             ? '/combo'
             : trick === 'contacts'
             ? '/contacts'
+            : trick === 'voice'
+            ? '/voice'
             : '/video'
         )
       }

@@ -9,6 +9,7 @@ import {
   Layers,
   Settings,
   Spade,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -40,9 +41,14 @@ import { DeckForceSettings } from './DeckForceSettings.tsx';
 import { WebForceSettings } from './WebForceSettings.tsx';
 import { HypermnesiaSettings } from './HypermnesiaSettings.tsx';
 import { DualitySettings } from './DualitySettings.tsx';
+import type {
+  VoiceVanishConfig,
+  VoiceVanishPublicState,
+} from '../server/voiceVanishHub.ts';
+import { VoiceVanishSettings } from './VoiceVanishSettings.tsx';
 
 interface TrickLauncherHomeProps {
-  onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo' | 'contacts' | 'video') => void;
+  onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo' | 'contacts' | 'video' | 'voice') => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -87,6 +93,18 @@ const PRESET_LABEL: Record<CalcConfig['activePreset'], string> = {
   custom: 'Custom',
   live_time: 'Live Time',
   spectator_wish: 'Spectator Wish',
+};
+
+const DEFAULT_VOICE_CONFIG: VoiceVanishConfig = {
+  theme: 'auto',
+  firstRevealDelaySec: 4,
+  perNumberIntervalSec: 3,
+  longVibDelaySec: 10,
+  holdBeforeBreakSec: 5,
+  breakIntervalSec: 1.2,
+  smokeDurationSec: 2.6,
+  vibrationEnabled: true,
+  afterVanishAction: 'google_replace',
 };
 
 export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
@@ -161,7 +179,12 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   });
   const [dualityCustomBlobUrl, setDualityCustomBlobUrl] = useState<string | null>(null);
   const [dualityCustomName, setDualityCustomName] = useState('');
-  const [copiedId, setCopiedId] = useState<'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | null>(null);
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
+  const [voiceSpectators, setVoiceSpectators] = useState(0);
+  const [voiceConfig, setVoiceConfig] = useState<VoiceVanishConfig>(DEFAULT_VOICE_CONFIG);
+  const [copiedId, setCopiedId] = useState<
+    'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | null
+  >(null);
 
   const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWebPatchRef = useRef<Record<string, unknown> | null>(null);
@@ -171,6 +194,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const pendingDeckPatchRef = useRef<Partial<DeckConfig> | null>(null);
   const dualitySyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDualityPatchRef = useRef<Partial<DualityConfig> | null>(null);
+  const voiceSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingVoicePatchRef = useRef<Partial<VoiceVanishConfig> | null>(null);
 
   useEffect(() => {
     document.title = 'Select Routine';
@@ -260,6 +285,17 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           }
         })
         .catch(() => {});
+
+      fetch('/api/voice/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: VoiceVanishPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.spectatorCount === 'number') setVoiceSpectators(d.spectatorCount);
+          if (includeConfig && d.config) {
+            setVoiceConfig((prev) => ({ ...prev, ...d.config }));
+          }
+        })
+        .catch(() => {});
     };
 
     fetchStates(true);
@@ -271,6 +307,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
       if (calcSyncTimerRef.current) clearTimeout(calcSyncTimerRef.current);
       if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
       if (dualitySyncTimerRef.current) clearTimeout(dualitySyncTimerRef.current);
+      if (voiceSyncTimerRef.current) clearTimeout(voiceSyncTimerRef.current);
     };
   }, []);
 
@@ -548,6 +585,54 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     });
   };
 
+  const flushPendingVoiceConfig = useCallback(async () => {
+    if (voiceSyncTimerRef.current) {
+      clearTimeout(voiceSyncTimerRef.current);
+      voiceSyncTimerRef.current = null;
+    }
+    const patch = pendingVoicePatchRef.current;
+    if (!patch) return;
+    pendingVoicePatchRef.current = null;
+    try {
+      const res = await fetch('/api/voice/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        keepalive: true,
+      });
+      if (res.ok) {
+        const d = (await res.json()) as VoiceVanishPublicState;
+        if (d?.config) setVoiceConfig((prev) => ({ ...prev, ...d.config }));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateVoiceConfig = useCallback(
+    (patch: Partial<VoiceVanishConfig>) => {
+      setVoiceConfig((prev) => ({ ...prev, ...patch }));
+      pendingVoicePatchRef.current = { ...(pendingVoicePatchRef.current ?? {}), ...patch };
+      if (voiceSyncTimerRef.current) clearTimeout(voiceSyncTimerRef.current);
+      voiceSyncTimerRef.current = setTimeout(() => {
+        void flushPendingVoiceConfig();
+      }, 120);
+    },
+    [flushPendingVoiceConfig]
+  );
+
+  const launchVoiceFullscreen = () => {
+    requestEdgeFullscreen();
+    fetch('/api/voice/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: true }),
+    }).catch(() => {});
+    void flushPendingVoiceConfig().finally(() => {
+      onSelectTrick('voice');
+    });
+  };
+
   const baseHost = useMemo(
     () => publicOrigin.replace(/\/+$/, '').replace(/^https?:\/\//i, ''),
     [publicOrigin]
@@ -559,13 +644,14 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const comboLink = `${publicOrigin.replace(/\/+$/, '')}/x`;
   const hmPeekLink = `${publicOrigin.replace(/\/+$/, '')}/p`;
   const dualityTxLink = `${publicOrigin.replace(/\/+$/, '')}/t`;
+  const voiceLink = `${publicOrigin.replace(/\/+$/, '')}/v`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
   const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
   const hmForceContact = hmContacts.find((c) => c.id === hmConfig.forceContactId) ?? null;
 
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality',
+    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice',
     url: string
   ) => {
     e.stopPropagation();
@@ -1034,6 +1120,93 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               </div>
             </div>
           </div>
+
+          {/* Trick 7: Magical Voice Vanish Number (/voice <-> /v) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left md:col-span-2">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#FFF4E8] text-[#D97706] flex items-center justify-center">
+                  <Sparkles className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {voiceSpectators > 0 ? `${voiceSpectators} live` : '07'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Magical Voice Vanish Number
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
+                  Spectator adds numbers on your calculator. Long-press the center and pocket your
+                  phone for secret vibration cues. Each number reappears one by one on the
+                  spectator&apos;s phone, shatters apart, dissolves into smoke, and exits cleanly to
+                  Google.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  1st at{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {voiceConfig.firstRevealDelaySec}s
+                  </span>{' '}
+                  · Every{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {voiceConfig.perNumberIntervalSec}s
+                  </span>{' '}
+                  · Pocket long buzz{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {voiceConfig.longVibDelaySec}s
+                  </span>{' '}
+                  · Break after{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {voiceConfig.holdBeforeBreakSec}s
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Spectator Link (Incognito)</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/v
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'voice', voiceLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'voice' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'voice' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVoiceSettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchVoiceFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Calculator</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
         </main>
       </div>
 
@@ -1430,6 +1603,64 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 <span>Save &amp; Open Video</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Magical Voice Vanish Number Settings Sheet */}
+      {voiceSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setVoiceSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Magical Voice Vanish Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure reveal delays, pocket vibrations, break timing &amp; smoke vanish for /v
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVoiceSettingsOpen(false)}
+                aria-label="Close voice vanish settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <VoiceVanishSettings
+              config={voiceConfig}
+              onUpdate={updateVoiceConfig}
+            />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setVoiceSettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVoiceSettingsOpen(false);
+                  launchVoiceFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Calculator</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
