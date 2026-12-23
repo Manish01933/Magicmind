@@ -83,11 +83,10 @@ export interface VoiceVanishTimeline {
 /**
  * Single source of truth for both Magician pocket vibrations and Spectator visual stages:
  *   0s -> activation confirmation buzz
- *   longVibDelaySec (10s) -> LONG strong pocket buzz
- *   + firstRevealDelaySec (4s) -> #1 appears smoothly on spectator calculator
- *   after #1..#(n-1) -> short strong pocket buzz -> + perNumberIntervalSec (3s) -> next number appears
- *   after all visible -> holdBeforeBreakSec (5s) -> numbers crack & shatter one-by-one every breakIntervalSec (1.2s)
- *   after last number shatters -> full calculator dissolves into smoke -> Google exit
+ *   longVibDelaySec (5s) -> strong pocket vibration
+ *   + firstRevealDelaySec (2s) -> #1 appears smoothly on spectator calculator (matching magician's big font)
+ *   after #1..#(n-1) -> strong pocket vibration -> + perNumberIntervalSec (2s) -> next value appears
+ *   after ALL values visible -> holdBeforeBreakSec (3s) -> WHOLE calculator shatters into tiny pieces with sound + rising smoke -> Google exit
  */
 export function computeVoiceVanishTimeline(
   count: number,
@@ -97,8 +96,7 @@ export function computeVoiceVanishTimeline(
   const longVibAtMs = Math.max(1000, cfg.longVibDelaySec * 1000);
   const firstGapMs = Math.max(1000, cfg.firstRevealDelaySec * 1000);
   const stepMs = Math.max(1000, cfg.perNumberIntervalSec * 1000);
-  const holdBreakMs = Math.max(1500, cfg.holdBeforeBreakSec * 1000);
-  const breakStepMs = Math.max(700, cfg.breakIntervalSec * 1000);
+  const holdBreakMs = Math.max(1000, cfg.holdBeforeBreakSec * 1000);
 
   const revealTimesMs: number[] = [];
   const cueBeforeNextMs: number[] = [];
@@ -108,21 +106,16 @@ export function computeVoiceVanishTimeline(
     const revAt = firstRevealMs + i * stepMs;
     revealTimesMs.push(revAt);
     if (i > 0) {
-      // Short strong pocket buzz right after previous number appeared, clearly before the next number reveals
-      const buzzAt = revAt - stepMs + 250;
-      cueBeforeNextMs.push(Math.max(firstRevealMs + 100, buzzAt));
+      // Strong pocket buzz immediately after previous value appears -> 2s later next value appears!
+      const buzzAt = revealTimesMs[i - 1] + 50;
+      cueBeforeNextMs.push(buzzAt);
     }
   }
 
   const lastRevealMs = revealTimesMs[revealTimesMs.length - 1];
   const breakStartMs = lastRevealMs + holdBreakMs;
-  const breakTimesMs: number[] = [];
-  for (let i = 0; i < safeCount; i++) {
-    breakTimesMs.push(breakStartMs + i * breakStepMs);
-  }
-
-  // Give the last shattering number 900ms to finish breaking before the whole calculator dissolves into smoke
-  const smokeStartMs = breakTimesMs[breakTimesMs.length - 1] + 900;
+  const breakTimesMs = [breakStartMs];
+  const smokeStartMs = breakStartMs;
 
   return {
     longVibAtMs,
@@ -137,12 +130,12 @@ export function computeVoiceVanishTimeline(
 export class VoiceVanishHub {
   private config: VoiceVanishConfig = {
     theme: 'auto',
-    firstRevealDelaySec: 4,
-    perNumberIntervalSec: 3,
-    longVibDelaySec: 10,
-    holdBeforeBreakSec: 5,
-    breakIntervalSec: 1.2,
-    smokeDurationSec: 2.6,
+    firstRevealDelaySec: 2,
+    perNumberIntervalSec: 2,
+    longVibDelaySec: 5,
+    holdBeforeBreakSec: 3,
+    breakIntervalSec: 1.0,
+    smokeDurationSec: 2.8,
     vibrationEnabled: true,
     afterVanishAction: 'google_replace',
   };

@@ -22,6 +22,11 @@ import {
   exitEdgeFullscreen,
   useRoutineScreenLock,
 } from '../hooks/useRoutineScreenLock.ts';
+import {
+  playVanishSound,
+  primeVanishSound,
+  stopVanishSound,
+} from '../lib/vanishSound.ts';
 
 interface MagicCalculatorSpectatorProps {
   simulated?: boolean;
@@ -162,6 +167,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       hapticsPrimedRef.current = true;
       triggerHaptic(1);
     }
+    primeVanishSound();
     enforceLockGesture();
   }, [enforceLockGesture, simulated, triggerHaptic]);
 
@@ -173,6 +179,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
     waitingForFlipUpRef.current = false;
     setStage((prev) => {
       if (prev === 'shattering' || prev === 'vanished') return prev;
+      if (!simulated) playVanishSound();
       const mode = vibrationModeRef.current;
       if (mode === 'strong') {
         triggerHaptic([45, 35, 35, 30, 65]);
@@ -181,7 +188,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       }
       return 'shattering';
     });
-  }, [triggerHaptic]);
+  }, [simulated, triggerHaptic]);
 
   const scheduleAutoShatter = useCallback(
     (delaySec: number) => {
@@ -384,6 +391,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             waitingForFlipUpRef.current = false;
             if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
             if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+            stopVanishSound();
             setDisplayValue('0');
             setExpression('');
             setStage('standby');
@@ -472,6 +480,7 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
       if (shatterTimerRef.current) clearTimeout(shatterTimerRef.current);
       if (arrivalTimerRef.current) clearTimeout(arrivalTimerRef.current);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+      stopVanishSound();
       ws?.close();
     };
   }, [handleIncomingTeleport, simulated, startShatter]);

@@ -112,12 +112,16 @@ async function startServer() {
     res.json(getAiProviderStatus());
   });
 
-  // Dynamic vanish sound effect route (magician can drop dragon.mp3 into src/ anytime)
-  app.get(['/dragon.mp3', '/src/dragon.mp3', '/assets/dragon.mp3'], (_req, res) => {
+  // Dynamic vanish sound effect route (serves src/dragon.mp3 or src/dragon.mp3.mp3)
+  app.get(['/dragon.mp3', '/dragon.mp3.mp3', '/src/dragon.mp3', '/assets/dragon.mp3'], (_req, res) => {
     const candidates = [
+      path.resolve(__dirname, 'src/dragon.mp3.mp3'),
       path.resolve(__dirname, 'src/dragon.mp3'),
+      path.resolve(__dirname, 'src/assets/dragon.mp3.mp3'),
       path.resolve(__dirname, 'src/assets/dragon.mp3'),
+      path.resolve(__dirname, 'public/dragon.mp3.mp3'),
       path.resolve(__dirname, 'public/dragon.mp3'),
+      path.resolve(__dirname, 'dist/dragon.mp3.mp3'),
       path.resolve(__dirname, 'dist/dragon.mp3'),
     ];
     for (const candidate of candidates) {

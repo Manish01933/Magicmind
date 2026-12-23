@@ -7,6 +7,7 @@ import {
 } from '../server/voiceVanishHub.ts';
 import {
   CalculatorFace,
+  CalculatorShatterCanvas,
   detectDeviceCalcThemeAsync,
   detectDeviceCalcThemeSync,
   type CalcKey,
@@ -16,6 +17,11 @@ import {
   exitEdgeFullscreen,
   useRoutineScreenLock,
 } from '../hooks/useRoutineScreenLock.ts';
+import {
+  playVanishSound,
+  primeVanishSound,
+  stopVanishSound,
+} from '../lib/vanishSound.ts';
 
 interface MagicVoiceVanishSpectatorProps {
   simulated?: boolean;
@@ -77,7 +83,7 @@ function ShatteringNumberChip({
   return (
     <span className="relative inline-flex items-center justify-center px-1">
       <span
-        className={`inline-block font-mono-tabular font-semibold transition-all ${
+        className={`inline-block font-light tabular-nums transition-all ${
           breakPhase === 'burst'
             ? 'duration-500 ease-out opacity-0 scale-125 blur-[3px] -translate-y-2'
             : breakPhase === 'crack'
@@ -127,12 +133,12 @@ export function MagicVoiceVanishSpectator({
 }: MagicVoiceVanishSpectatorProps) {
   const [config, setConfig] = useState<VoiceVanishConfig>({
     theme: 'auto',
-    firstRevealDelaySec: 4,
-    perNumberIntervalSec: 3,
-    longVibDelaySec: 10,
-    holdBeforeBreakSec: 5,
-    breakIntervalSec: 1.2,
-    smokeDurationSec: 2.6,
+    firstRevealDelaySec: 2,
+    perNumberIntervalSec: 2,
+    longVibDelaySec: 5,
+    holdBeforeBreakSec: 3,
+    breakIntervalSec: 1.0,
+    smokeDurationSec: 2.8,
     vibrationEnabled: true,
     afterVanishAction: 'google_replace',
   });
@@ -162,6 +168,7 @@ export function MagicVoiceVanishSpectator({
     serverElapsedMs: 0,
   });
   const hapticsPrimedRef = useRef<boolean>(false);
+  const shatterSoundPlayedRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -226,15 +233,18 @@ export function MagicVoiceVanishSpectator({
   });
 
   const primeSpectatorHaptics = useCallback(() => {
-    if (simulated || hapticsPrimedRef.current) return;
-    hapticsPrimedRef.current = true;
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      try {
-        navigator.vibrate(1);
-      } catch {
-        // ignore
+    if (simulated) return;
+    if (!hapticsPrimedRef.current) {
+      hapticsPrimedRef.current = true;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(1);
+        } catch {
+          // ignore
+        }
       }
     }
+    primeVanishSound();
   }, [simulated]);
 
   const handleIncomingSession = useCallback(
@@ -242,12 +252,14 @@ export function MagicVoiceVanishSpectator({
       if (!nextSession?.eventId || handledEventIdRef.current === nextSession.eventId) return;
       handledEventIdRef.current = nextSession.eventId;
       lastRevealedRef.current = 0;
+      shatterSoundPlayedRef.current = false;
       const safeElapsed =
         typeof serverElapsedMs === 'number' && Number.isFinite(serverElapsedMs)
           ? Math.max(0, serverElapsedMs)
           : 0;
       clockAnchorRef.current = { localMs: Date.now(), serverElapsedMs: safeElapsed };
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+      stopVanishSound();
       setConfig((prev) => ({ ...prev, ...nextSession.config }));
       setSession(nextSession);
       setVisibleCount(0);
@@ -275,6 +287,17 @@ export function MagicVoiceVanishSpectator({
 
       if (elapsed >= tl.smokeStartMs) {
         stopped = true;
+        if (!simulated && !shatterSoundPlayedRef.current) {
+          shatterSoundPlayedRef.current = true;
+          playVanishSound();
+          if (cfg.vibrationEnabled && typeof navigator !== 'undefined' && navigator.vibrate) {
+            try {
+              navigator.vibrate([80, 40, 120, 40, 180]);
+            } catch {
+              // ignore
+            }
+          }
+        }
         setVisibleCount(count);
         setBrokenCount(count);
         setStage('smoking');
@@ -363,7 +386,9 @@ export function MagicVoiceVanishSpectator({
           } else if (msg.type === 'voice:reset') {
             handledEventIdRef.current = null;
             lastRevealedRef.current = 0;
+            shatterSoundPlayedRef.current = false;
             if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+            stopVanishSound();
             setSession(null);
             setVisibleCount(0);
             setBrokenCount(0);
@@ -408,6 +433,7 @@ export function MagicVoiceVanishSpectator({
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (pollTimer) clearInterval(pollTimer);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
+      stopVanishSound();
       ws?.close();
     };
   }, [handleIncomingSession, simulated]);
@@ -527,14 +553,33 @@ export function MagicVoiceVanishSpectator({
     );
   }
 
+  const isSingleDigitSequence =
+    Boolean(session) &&
+    session!.numbers.length > 1 &&
+    session!.numbers.every((n) => n.length === 1);
+
   if (stage === 'smoking') {
+    const shatterValue = session
+      ? session.numbers.join(isSingleDigitSequence ? '' : ' ')
+      : displayValue;
     return (
       <div className={containerClass}>
-        <VoiceVanishSmokeCanvas
-          theme={effectiveTheme}
-          durationSec={config.smokeDurationSec}
-          onComplete={handleSmokeComplete}
-        />
+        <div className="absolute inset-0">
+          <CalculatorShatterCanvas
+            theme={effectiveTheme}
+            displayValue={shatterValue}
+            expression=""
+            onComplete={() => {}}
+          />
+        </div>
+        <div className="absolute inset-0 pointer-events-none">
+          <VoiceVanishSmokeCanvas
+            theme={effectiveTheme}
+            durationSec={config.smokeDurationSec}
+            transparentOverlay
+            onComplete={handleSmokeComplete}
+          />
+        </div>
       </div>
     );
   }
@@ -544,30 +589,32 @@ export function MagicVoiceVanishSpectator({
       ? session.numbers.slice(0, visibleCount)
       : [];
 
-  const isSingleDigitSequence =
-    Boolean(session) &&
-    session!.numbers.length > 1 &&
-    session!.numbers.every((n) => n.length === 1);
+  const totalShownChars = shownNumbers.join(isSingleDigitSequence ? '' : ' ').length;
+  const matchedDisplayFontClass = simulated
+    ? totalShownChars > 10
+      ? 'text-[30px]'
+      : totalShownChars > 7
+      ? 'text-[38px]'
+      : 'text-[46px]'
+    : totalShownChars > 11
+    ? 'text-[40px] sm:text-[48px]'
+    : totalShownChars > 8
+    ? 'text-[52px] sm:text-[60px]'
+    : totalShownChars > 6
+    ? 'text-[64px] sm:text-[72px]'
+    : 'text-[76px] sm:text-[84px]';
 
   const revealedDisplayContent =
     shownNumbers.length > 0 ? (
       <div
         className={`w-full max-w-md ml-auto flex flex-wrap items-center justify-end ${
-          isSingleDigitSequence ? 'gap-x-1 gap-y-2' : 'gap-x-4 gap-y-2'
+          isSingleDigitSequence ? 'gap-x-0.5 gap-y-1' : 'gap-x-3.5 gap-y-1'
         }`}
       >
         {shownNumbers.map((num, idx) => (
           <div
             key={`${session?.eventId}_${idx}`}
-            className={`${
-              simulated
-                ? isSingleDigitSequence
-                  ? 'text-[40px]'
-                  : 'text-[26px]'
-                : isSingleDigitSequence
-                ? 'text-[56px] sm:text-[64px]'
-                : 'text-[38px] sm:text-[44px]'
-            } text-white leading-none drop-shadow-[0_2px_10px_rgba(255,255,255,0.25)]`}
+            className={`${matchedDisplayFontClass} text-white font-light tracking-tight leading-none tabular-nums`}
           >
             <ShatteringNumberChip value={num} isBroken={idx < brokenCount} />
           </div>

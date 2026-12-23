@@ -60,12 +60,12 @@ export function MagicVoiceVanishMagician({
   const [hubState, setHubState] = useState<VoiceVanishPublicState>({
     config: {
       theme: 'auto',
-      firstRevealDelaySec: 4,
-      perNumberIntervalSec: 3,
-      longVibDelaySec: 10,
-      holdBeforeBreakSec: 5,
-      breakIntervalSec: 1.2,
-      smokeDurationSec: 2.6,
+      firstRevealDelaySec: 2,
+      perNumberIntervalSec: 2,
+      longVibDelaySec: 5,
+      holdBeforeBreakSec: 3,
+      breakIntervalSec: 1.0,
+      smokeDurationSec: 2.8,
       vibrationEnabled: true,
       afterVanishAction: 'google_replace',
     },
@@ -388,43 +388,35 @@ export function MagicVoiceVanishMagician({
   }, []);
 
   // Schedules the magician's pocket vibration cues matching the spectator's exact reveal timeline:
-  //   longVibDelaySec (10s) -> LONG strong buzz [800, 150, 800]
-  //   + firstRevealDelaySec (4s) -> #1 appears on spectator phone
-  //   right after #1..#(n-1) -> short strong buzz [280] -> + perNumberIntervalSec (3s) -> next number appears
-  //   at breakStartMs -> double pulse [160, 90, 160]
-  //   at smokeStartMs -> triple pulse [95, 65, 95, 65, 95]
+  //   longVibDelaySec (5s) -> strong pocket buzz [700, 100, 700]
+  //   + firstRevealDelaySec (2s) -> #1 appears on spectator phone
+  //   right after #1..#(n-1) -> strong buzz [350] -> + perNumberIntervalSec (2s) -> next value appears
+  //   + holdBeforeBreakSec (3s) after last value -> calculator shatters into pieces with sound & smoke
   const schedulePocketCues = useCallback(
     (count: number, cfg: VoiceVanishConfig) => {
       clearPocketTimers();
       const tl = computeVoiceVanishTimeline(count, cfg);
 
-      // Full ~3s LONG strong pocket vibration cue before the 1st number/digit appears
+      // Strong pocket vibration cue at 5s before the 1st value appears
       pocketTimersRef.current.push(
         setTimeout(() => {
-          vibratePocket([900, 120, 900, 120, 900]);
+          vibratePocket([700, 100, 700]);
         }, tl.longVibAtMs)
       );
 
-      // Short strong pocket buzz BEFORE each subsequent number reveals
+      // Strong pocket buzz 2s BEFORE each subsequent value reveals
       for (const cueMs of tl.cueBeforeNextMs) {
         pocketTimersRef.current.push(
           setTimeout(() => {
-            vibratePocket([300]);
+            vibratePocket([350]);
           }, cueMs)
         );
       }
 
-      // Double pulse right when numbers begin breaking one-by-one
+      // Closing triple pulse when the whole calculator shatters into pieces with sound & smoke
       pocketTimersRef.current.push(
         setTimeout(() => {
-          vibratePocket([160, 90, 160]);
-        }, tl.breakStartMs)
-      );
-
-      // Closing triple pulse when the whole calculator begins dissolving into smoke
-      pocketTimersRef.current.push(
-        setTimeout(() => {
-          vibratePocket([95, 65, 95, 65, 95]);
+          vibratePocket([220, 80, 220, 80, 220]);
         }, tl.smokeStartMs)
       );
     },

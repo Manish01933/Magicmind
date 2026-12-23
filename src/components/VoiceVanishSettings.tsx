@@ -48,7 +48,7 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
         <div className="space-y-1">
           <p className="text-xs font-semibold text-slate-900">Sequence Timing (After Center Long-Press)</p>
           <p className="text-[11px] text-slate-500 font-mono-tabular leading-relaxed">
-            Long buzz {config.longVibDelaySec}s → #1 at{' '}
+            Strong buzz {config.longVibDelaySec}s → #1 at{' '}
             {(config.longVibDelaySec + config.firstRevealDelaySec).toFixed(1).replace(/\.0$/, '')}s
             → buzz → #2 at{' '}
             {(
@@ -58,7 +58,7 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
             )
               .toFixed(1)
               .replace(/\.0$/, '')}
-            s → Break +{config.holdBeforeBreakSec}s → Smoke
+            s → +{config.holdBeforeBreakSec}s → Shatter + Sound + Smoke
           </p>
         </div>
 
@@ -177,7 +177,7 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
           <div>
             <p className="text-xs font-semibold text-slate-800">Pocket Vibration Cues</p>
             <p className="text-[11px] text-slate-500">
-              3s strong long buzz at {config.longVibDelaySec}s + short strong buzz per number
+              Strong buzz at {config.longVibDelaySec}s + strong buzz {config.perNumberIntervalSec}s before each next value
             </p>
           </div>
           <button

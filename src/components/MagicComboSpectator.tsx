@@ -35,6 +35,7 @@ import {
   exitEdgeFullscreen,
   useRoutineScreenLock,
 } from '../hooks/useRoutineScreenLock.ts';
+import { playVanishSound, stopVanishSound } from '../lib/vanishSound.ts';
 
 interface MagicComboSpectatorProps {
   simulated?: boolean;
@@ -289,6 +290,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
     if (curr !== 'calc_arriving' && curr !== 'calc_showing' && curr !== 'calc_standby') return;
 
     stageRef.current = 'calc_shattering';
+    if (!simulated) playVanishSound();
     const mode = calcVibrationRef.current;
     if (mode === 'strong') {
       triggerHaptic([45, 35, 35, 30, 65]);
@@ -296,7 +298,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
       triggerHaptic([22, 35, 22]);
     }
     setStage('calc_shattering');
-  }, [triggerHaptic]);
+  }, [simulated, triggerHaptic]);
 
   const scheduleAutoCalcShatter = useCallback(
     (delaySec: number) => {
@@ -715,6 +717,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
       if (cardShatterTimerRef.current) clearTimeout(cardShatterTimerRef.current);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
       stopDragonAudio();
+      stopVanishSound();
       ws?.close();
     };
   }, [

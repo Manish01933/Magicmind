@@ -5,6 +5,7 @@ import { resolveCalcTheme } from './CalculatorFace.tsx';
 interface VoiceVanishSmokeCanvasProps {
   theme: CalcTheme;
   durationSec?: number;
+  transparentOverlay?: boolean;
   onComplete: () => void;
 }
 
@@ -29,7 +30,8 @@ interface SmokePuff {
  */
 export function VoiceVanishSmokeCanvas({
   theme,
-  durationSec = 2.6,
+  durationSec = 2.8,
+  transparentOverlay = false,
   onComplete,
 }: VoiceVanishSmokeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -177,18 +179,28 @@ export function VoiceVanishSmokeCanvas({
       const elapsed = now - startTs;
       const t = Math.min(1, elapsed / totalMs);
 
-      ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, width, height);
+      if (transparentOverlay) {
+        ctx.clearRect(0, 0, width, height);
+        // Smooth dark veil fade near the end so the screen resolves into pure pitch-black void
+        if (t > 0.55) {
+          const veil = Math.min(1, (t - 0.55) / 0.45);
+          ctx.fillStyle = `rgba(0, 0, 0, ${veil.toFixed(3)})`;
+          ctx.fillRect(0, 0, width, height);
+        }
+      } else {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, width, height);
 
-      // Fade and erode the calculator snapshot upward into smoke
-      const snapAlpha = Math.max(0, 1 - Math.pow(t / 0.58, 1.35));
-      if (snapAlpha > 0.01) {
-        ctx.save();
-        ctx.globalAlpha = snapAlpha;
-        ctx.filter = `blur(${Math.min(18, t * 28).toFixed(1)}px)`;
-        const liftY = -t * height * 0.08;
-        ctx.drawImage(snap, 0, liftY, width, height);
-        ctx.restore();
+        // Fade and erode the calculator snapshot upward into smoke
+        const snapAlpha = Math.max(0, 1 - Math.pow(t / 0.58, 1.35));
+        if (snapAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = snapAlpha;
+          ctx.filter = `blur(${Math.min(18, t * 28).toFixed(1)}px)`;
+          const liftY = -t * height * 0.08;
+          ctx.drawImage(snap, 0, liftY, width, height);
+          ctx.restore();
+        }
       }
 
       // Render billowing layered smoke puffs
@@ -225,12 +237,12 @@ export function VoiceVanishSmokeCanvas({
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [durationSec, theme]);
+  }, [durationSec, theme, transparentOverlay]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="w-full h-full block bg-black"
+      className={`w-full h-full block ${transparentOverlay ? 'bg-transparent pointer-events-none' : 'bg-black'}`}
       aria-label="Calculator dissolving into smoke"
     />
   );

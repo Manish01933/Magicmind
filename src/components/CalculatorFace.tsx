@@ -742,9 +742,16 @@ export function CalculatorShatterCanvas({
         octx.fillText(expression, width - padX - 8, gridTop - 88);
       }
 
-      const fontPx = formatted.length > 10 ? 44 : formatted.length > 7 ? 56 : 72;
+      const rawLen = formatted.replace(/,/g, '').length;
+      let fontPx = rawLen > 11 ? 42 : rawLen > 8 ? 52 : rawLen > 6 ? 66 : 80;
+      const maxNumW = width - padX * 2 - 16;
       octx.fillStyle = skin ? skin.canvasNum : '#FFFFFF';
       octx.font = `300 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const measuredW = octx.measureText(formatted).width;
+      if (measuredW > maxNumW && maxNumW > 0) {
+        fontPx = Math.max(26, Math.floor((fontPx * maxNumW) / measuredW));
+        octx.font = `300 ${fontPx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      }
       octx.fillText(formatted, width - padX - 8, gridTop - 26);
     }
 

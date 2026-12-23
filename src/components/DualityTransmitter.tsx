@@ -43,6 +43,11 @@ import {
   exitEdgeFullscreen,
   useRoutineScreenLock,
 } from '../hooks/useRoutineScreenLock.ts';
+import {
+  playVanishSound,
+  primeVanishSound,
+  stopVanishSound,
+} from '../lib/vanishSound.ts';
 
 interface DualityTransmitterProps {
   /** True when rendered inside Magician's Settings Drawer preview */
@@ -228,6 +233,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
         hapticsPrimedRef.current = true;
         triggerHaptic(1);
       }
+      primeVanishSound();
       enforceLockGesture(target);
     },
     [enforceLockGesture, isDisguiseMode, simulated, triggerHaptic]
@@ -240,6 +246,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
     }
     setStage((prev) => {
       if (prev === 'shattering' || prev === 'vanished') return prev;
+      if (!simulated) playVanishSound();
       const snap = spectatorVideoRef.current?.captureSnapshot() || null;
       setShatterSnap(snap);
       const vib = configRef.current.transmitterVibration;
@@ -250,7 +257,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       }
       return 'shattering';
     });
-  }, [triggerHaptic]);
+  }, [simulated, triggerHaptic]);
 
   const handleVideoEnded = useCallback(() => {
     const delayMs = Math.max(200, Math.round((configRef.current.shatterAfterVideoEndSec ?? 0.7) * 1000));
@@ -540,6 +547,7 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       if (shatterDelayTimerRef.current) clearTimeout(shatterDelayTimerRef.current);
       if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
       if (autoRouteTimerRef.current) clearTimeout(autoRouteTimerRef.current);
+      stopVanishSound();
       try {
         wsRef.current?.close();
       } catch {

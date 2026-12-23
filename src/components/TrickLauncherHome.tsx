@@ -97,12 +97,12 @@ const PRESET_LABEL: Record<CalcConfig['activePreset'], string> = {
 
 const DEFAULT_VOICE_CONFIG: VoiceVanishConfig = {
   theme: 'auto',
-  firstRevealDelaySec: 4,
-  perNumberIntervalSec: 3,
-  longVibDelaySec: 10,
-  holdBeforeBreakSec: 5,
-  breakIntervalSec: 1.2,
-  smokeDurationSec: 2.6,
+  firstRevealDelaySec: 2,
+  perNumberIntervalSec: 2,
+  longVibDelaySec: 5,
+  holdBeforeBreakSec: 3,
+  breakIntervalSec: 1.0,
+  smokeDurationSec: 2.8,
   vibrationEnabled: true,
   afterVanishAction: 'google_replace',
 };
