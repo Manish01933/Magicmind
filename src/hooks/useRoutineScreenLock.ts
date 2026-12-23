@@ -107,13 +107,29 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
       void releaseWakeLock();
       document.documentElement.style.overscrollBehavior = '';
       document.body.style.overscrollBehavior = '';
+      document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
+      document.body.style.userSelect = '';
+      document.body.style.setProperty('-webkit-user-select', '');
+      document.body.style.setProperty('-webkit-touch-callout', '');
       return;
     }
 
     const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
     const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyUserSelect = document.body.style.userSelect;
+    const prevBodyWebkitSelect = document.body.style.getPropertyValue('-webkit-user-select');
+    const prevBodyWebkitCallout = document.body.style.getPropertyValue('-webkit-touch-callout');
+
     document.documentElement.style.overscrollBehavior = 'none';
     document.body.style.overscrollBehavior = 'none';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.userSelect = 'none';
+    document.body.style.setProperty('-webkit-user-select', 'none');
+    document.body.style.setProperty('-webkit-touch-callout', 'none');
 
     void acquireWakeLock();
     requestEdgeFullscreen();
@@ -139,8 +155,14 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
       }
     };
 
-    // If user accidentally taps or drags near system edge and exits fullscreen, keep WakeLock active
-    const onPointerDownCapture = (ev: PointerEvent) => {
+    const onBlockLongPressUI = (ev: Event) => {
+      if (!lockedRef.current) return;
+      if (isKeyboardTarget(ev.target)) return;
+      ev.preventDefault();
+    };
+
+    // Keep WakeLock & fullscreen locked across taps and releases (some Android browsers allow fullscreen cleanly on touchend/pointerup)
+    const onGestureCapture = (ev: Event) => {
       if (lockedRef.current) {
         if (!isKeyboardTarget(ev.target)) {
           requestEdgeFullscreen();
@@ -151,7 +173,12 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
 
     window.addEventListener('popstate', onPopState);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pointerdown', onPointerDownCapture, { capture: true, passive: true });
+    window.addEventListener('contextmenu', onBlockLongPressUI, { capture: true });
+    window.addEventListener('selectstart', onBlockLongPressUI, { capture: true });
+    window.addEventListener('dragstart', onBlockLongPressUI, { capture: true });
+    window.addEventListener('pointerdown', onGestureCapture, { capture: true, passive: true });
+    window.addEventListener('pointerup', onGestureCapture, { capture: true, passive: true });
+    window.addEventListener('touchend', onGestureCapture, { capture: true, passive: true });
 
     // Periodic WakeLock guard in case browser drops wakeLock silently
     const wakeInterval = setInterval(() => {
@@ -164,9 +191,19 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
       clearInterval(wakeInterval);
       window.removeEventListener('popstate', onPopState);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pointerdown', onPointerDownCapture, true);
+      window.removeEventListener('contextmenu', onBlockLongPressUI, true);
+      window.removeEventListener('selectstart', onBlockLongPressUI, true);
+      window.removeEventListener('dragstart', onBlockLongPressUI, true);
+      window.removeEventListener('pointerdown', onGestureCapture, true);
+      window.removeEventListener('pointerup', onGestureCapture, true);
+      window.removeEventListener('touchend', onGestureCapture, true);
       document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
       document.body.style.overscrollBehavior = prevBodyOverscroll;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.userSelect = prevBodyUserSelect;
+      document.body.style.setProperty('-webkit-user-select', prevBodyWebkitSelect);
+      document.body.style.setProperty('-webkit-touch-callout', prevBodyWebkitCallout);
       void releaseWakeLock();
     };
   }, [locked, historyKey, acquireWakeLock, releaseWakeLock]);

@@ -103,6 +103,9 @@ export function MagicVoiceVanishSpectator({
   const handledEventIdRef = useRef<string | null>(null);
   const vanishExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRevealedRef = useRef<number>(0);
+  const hapticsPrimedRef = useRef<boolean>(false);
+  const stageRef = useRef<SpectatorStage>('standby');
+  stageRef.current = stage;
 
   useEffect(() => {
     let active = true;
@@ -147,10 +150,23 @@ export function MagicVoiceVanishSpectator({
     };
   }, [simulated]);
 
+  const isTrickRunning = stage === 'revealing' || stage === 'breaking' || stage === 'smoking';
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !simulated && routineLocked,
+    locked: !simulated && (routineLocked || isTrickRunning),
     historyKey: 'voiceVanishSpecLocked',
   });
+
+  const primeSpectatorHaptics = useCallback(() => {
+    if (simulated || hapticsPrimedRef.current) return;
+    hapticsPrimedRef.current = true;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(1);
+      } catch {
+        // ignore
+      }
+    }
+  }, [simulated]);
 
   const handleIncomingSession = useCallback((nextSession: VoiceVanishSession) => {
     if (!nextSession?.eventId || handledEventIdRef.current === nextSession.eventId) return;
@@ -247,7 +263,11 @@ export function MagicVoiceVanishSpectator({
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
             if (typeof msg.routineLocked === 'boolean') {
               setRoutineLocked(msg.routineLocked);
-              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+              const active =
+                stageRef.current === 'revealing' ||
+                stageRef.current === 'breaking' ||
+                stageRef.current === 'smoking';
+              if (!msg.routineLocked && !active && !simulated) exitEdgeFullscreen();
             }
             if (msg.config) {
               setConfig((prev) => ({
@@ -264,7 +284,11 @@ export function MagicVoiceVanishSpectator({
             handleIncomingSession(msg.session);
           } else if (msg.type === 'voice:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
-            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
+            const active =
+              stageRef.current === 'revealing' ||
+              stageRef.current === 'breaking' ||
+              stageRef.current === 'smoking';
+            if (!msg.routineLocked && !active && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'voice:reset') {
             setRoutineLocked(true);
             handledEventIdRef.current = null;
@@ -301,7 +325,11 @@ export function MagicVoiceVanishSpectator({
         };
         if (typeof data.routineLocked === 'boolean') {
           setRoutineLocked(data.routineLocked);
-          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
+          const active =
+            stageRef.current === 'revealing' ||
+            stageRef.current === 'breaking' ||
+            stageRef.current === 'smoking';
+          if (!data.routineLocked && !active && !simulated) exitEdgeFullscreen();
         }
         if (data.config) setConfig((prev) => ({ ...prev, ...data.config }));
         if (data.session && handledEventIdRef.current !== data.session.eventId) {
@@ -395,8 +423,17 @@ export function MagicVoiceVanishSpectator({
   };
 
   const containerClass = simulated
-    ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-black border border-slate-800'
-    : 'relative w-full min-h-[100dvh] h-[100dvh] overflow-hidden bg-black';
+    ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-black border border-slate-800 select-none touch-none'
+    : 'fixed inset-0 w-full h-[100dvh] overflow-hidden bg-black select-none touch-none';
+
+  const containerStyle: React.CSSProperties = simulated
+    ? { WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }
+    : {
+        WebkitTouchCallout: 'none',
+        WebkitUserSelect: 'none',
+        userSelect: 'none',
+        overscrollBehavior: 'none',
+      };
 
   if (stage === 'vanished') {
     return (
@@ -458,7 +495,13 @@ export function MagicVoiceVanishSpectator({
   return (
     <div
       className={containerClass}
+      style={containerStyle}
+      onContextMenu={(e) => e.preventDefault()}
       onPointerDown={() => {
+        primeSpectatorHaptics();
+        if (!simulated) enforceLockGesture();
+      }}
+      onPointerUp={() => {
         if (!simulated) enforceLockGesture();
       }}
     >

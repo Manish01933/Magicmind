@@ -112,6 +112,8 @@ export function MagicVoiceVanishMagician({
   const unlockStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const pocketTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const suppressClickRef = useRef<boolean>(false);
+  const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hapticsPrimedRef = useRef<boolean>(false);
   const configSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const controlsUnlockedRef = useRef<boolean>(false);
   controlsUnlockedRef.current = controlsUnlocked;
@@ -138,15 +140,37 @@ export function MagicVoiceVanishMagician({
     pocketTimersRef.current = [];
   }, []);
 
-  const vibratePocket = useCallback((pattern: number | number[]) => {
-    if (!configRef.current.vibrationEnabled) return;
+  const vibratePocket = useCallback((pattern: number | number[], force = false) => {
+    if (!force && !configRef.current.vibrationEnabled) return;
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
+        navigator.vibrate(0);
         navigator.vibrate(pattern);
       } catch {
         // ignore unsupported browser
       }
     }
+  }, []);
+
+  const primeMagicianHaptics = useCallback(() => {
+    if (hapticsPrimedRef.current) return;
+    hapticsPrimedRef.current = true;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(1);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const markSuppressNextClick = useCallback(() => {
+    suppressClickRef.current = true;
+    if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
+    suppressResetTimerRef.current = setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressResetTimerRef.current = null;
+    }, 600);
   }, []);
 
   const syncRemoteLock = useCallback((locked: boolean) => {
@@ -213,6 +237,7 @@ export function MagicVoiceVanishMagician({
     syncRemoteLock(true);
     return () => {
       clearPocketTimers();
+      if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevTheme);
     };
@@ -425,8 +450,14 @@ export function MagicVoiceVanishMagician({
     }
 
     sequenceArmedRef.current = true;
-    vibratePocket([55]);
+    // Strong unmistakable double confirmation buzz so magician KNOWS trick is active before pocketing
+    vibratePocket([500, 90, 300], true);
     schedulePocketCues(list.length, configRef.current);
+
+    if (!controlsUnlockedRef.current) {
+      window.history.pushState({ voiceVanishLocked: true }, '', window.location.pathname);
+      requestEdgeFullscreen();
+    }
 
     if (wsRef.current && wsRef.current.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'voice:activate', numbers: list }));
@@ -548,43 +579,44 @@ export function MagicVoiceVanishMagician({
     }
   };
 
-  // Pointer handler: top zone = 3-tap/5s hold unlock Settings; center zone = 700ms long-press activates Magical Voice Vanish!
+  // Pointer handler: very top strip = 3-tap/5s hold unlock Settings; center zone = 650ms long-press activates Magical Voice Vanish!
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menuOpen || !e.isPrimary) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-calc-unlocked-bar="true"]')) return;
 
+    primeMagicianHaptics();
     if (!controlsUnlockedRef.current) {
-      enforceLockGesture();
+      enforceLockGesture(e.target);
     }
     suppressClickRef.current = false;
 
     const yRatio = e.clientY / Math.max(1, window.innerHeight);
 
-    // Upper zone: triple-tap or 5s hold to unlock Settings bar
-    if (yRatio < 0.34 && !controlsUnlockedRef.current) {
+    // Very top strip only: triple-tap or 5s hold to unlock Settings bar (prevents accidental unlocks during trick)
+    if (yRatio < 0.16 && !controlsUnlockedRef.current) {
       if (registerUnlockTripleTap(e.clientX, e.clientY)) {
-        suppressClickRef.current = true;
+        markSuppressNextClick();
         return;
       }
       clearUnlockHold();
       unlockStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
       unlockHoldTimerRef.current = setTimeout(() => {
-        suppressClickRef.current = true;
+        markSuppressNextClick();
         unlockRoutine();
       }, 5000);
       return;
     }
 
-    // Center zone (middle of calculator): secret 700ms long-press activates trick!
-    if (yRatio >= 0.34 && yRatio <= 0.85) {
+    // Center zone (middle of calculator): secret 650ms long-press activates trick with strong vibration!
+    if (yRatio >= 0.28 && yRatio <= 0.88) {
       clearCenterHold();
       centerHoldStartRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
       centerHoldTimerRef.current = setTimeout(() => {
-        suppressClickRef.current = true;
+        markSuppressNextClick();
         centerHoldStartRef.current = null;
         activateVoiceVanish();
-      }, 700);
+      }, 650);
     }
   };
 
@@ -625,9 +657,17 @@ export function MagicVoiceVanishMagician({
 
   return (
     <div
-      className="relative w-full min-h-[100dvh] h-[100dvh] overflow-hidden bg-black select-none touch-none"
-      style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+      className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-black select-none touch-none"
+      style={{
+        WebkitTouchCallout: 'none',
+        WebkitUserSelect: 'none',
+        userSelect: 'none',
+        overscrollBehavior: 'none',
+      }}
       onPointerDown={handlePointerDown}
+      onPointerUp={() => {
+        if (!controlsUnlockedRef.current && !menuOpen) enforceLockGesture();
+      }}
       onContextMenu={(e) => e.preventDefault()}
     >
       <CalculatorFace
