@@ -142,7 +142,6 @@ export function MagicVoiceVanishSpectator({
   const effectiveTheme: ResolvedCalcTheme =
     config.theme === 'auto' ? detectedTheme : config.theme;
 
-  const [routineLocked, setRoutineLocked] = useState(true);
   const [stage, setStage] = useState<SpectatorStage>('standby');
   const [session, setSession] = useState<VoiceVanishSession | null>(null);
   const [visibleCount, setVisibleCount] = useState(0);
@@ -163,8 +162,6 @@ export function MagicVoiceVanishSpectator({
     serverElapsedMs: 0,
   });
   const hapticsPrimedRef = useRef<boolean>(false);
-  const stageRef = useRef<SpectatorStage>('standby');
-  stageRef.current = stage;
 
   useEffect(() => {
     let active = true;
@@ -202,16 +199,29 @@ export function MagicVoiceVanishSpectator({
     document.title = 'Calculator';
     document.body.style.backgroundColor = '#000000';
     themeMeta?.setAttribute('content', '#000000');
+
+    // Attach fullscreen manifest only on /v so home screen launch has zero domain/address bar
+    const prevManifest = document.querySelector('link[rel="manifest"]');
+    const createdManifest = document.createElement('link');
+    createdManifest.rel = 'manifest';
+    createdManifest.href = '/v-manifest.webmanifest';
+    if (!prevManifest) {
+      document.head.appendChild(createdManifest);
+    }
+
     return () => {
       document.title = prev;
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevTheme);
+      if (!prevManifest && createdManifest.parentNode) {
+        createdManifest.parentNode.removeChild(createdManifest);
+      }
     };
   }, [simulated]);
 
-  const isTrickRunning = stage === 'revealing' || stage === 'breaking' || stage === 'smoking';
+  // Keep spectator phone strictly locked fullscreen from page load all the way until smoke vanish finishes
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !simulated && (routineLocked || isTrickRunning),
+    locked: !simulated && stage !== 'vanished',
     historyKey: 'voiceVanishSpecLocked',
   });
 
@@ -338,14 +348,6 @@ export function MagicVoiceVanishSpectator({
           };
           if (msg.type === 'voice:ready' || msg.type === 'voice:config_sync') {
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
-            if (typeof msg.routineLocked === 'boolean') {
-              setRoutineLocked(msg.routineLocked);
-              const active =
-                stageRef.current === 'revealing' ||
-                stageRef.current === 'breaking' ||
-                stageRef.current === 'smoking';
-              if (!msg.routineLocked && !active && !simulated) exitEdgeFullscreen();
-            }
             if (msg.config) {
               setConfig((prev) => ({
                 ...prev,
@@ -357,17 +359,8 @@ export function MagicVoiceVanishSpectator({
               handleIncomingSession(msg.session, msg.elapsedMs);
             }
           } else if (msg.type === 'voice:start' && msg.session) {
-            setRoutineLocked(true);
             handleIncomingSession(msg.session, msg.elapsedMs ?? 0);
-          } else if (msg.type === 'voice:lock_state' && typeof msg.routineLocked === 'boolean') {
-            setRoutineLocked(msg.routineLocked);
-            const active =
-              stageRef.current === 'revealing' ||
-              stageRef.current === 'breaking' ||
-              stageRef.current === 'smoking';
-            if (!msg.routineLocked && !active && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'voice:reset') {
-            setRoutineLocked(true);
             handledEventIdRef.current = null;
             lastRevealedRef.current = 0;
             if (vanishExitTimerRef.current) clearTimeout(vanishExitTimerRef.current);
@@ -401,14 +394,6 @@ export function MagicVoiceVanishSpectator({
           elapsedMs?: number;
           session?: VoiceVanishSession;
         };
-        if (typeof data.routineLocked === 'boolean') {
-          setRoutineLocked(data.routineLocked);
-          const active =
-            stageRef.current === 'revealing' ||
-            stageRef.current === 'breaking' ||
-            stageRef.current === 'smoking';
-          if (!data.routineLocked && !active && !simulated) exitEdgeFullscreen();
-        }
         if (data.config) setConfig((prev) => ({ ...prev, ...data.config }));
         if (data.session && handledEventIdRef.current !== data.session.eventId) {
           handleIncomingSession(data.session, data.elapsedMs ?? 0);
@@ -580,6 +565,9 @@ export function MagicVoiceVanishSpectator({
         if (!simulated) enforceLockGesture();
       }}
       onPointerUp={() => {
+        if (!simulated) enforceLockGesture();
+      }}
+      onClick={() => {
         if (!simulated) enforceLockGesture();
       }}
     >

@@ -9,7 +9,8 @@ interface RoutineScreenLockOptions {
 
 export function requestEdgeFullscreen(): void {
   if (typeof document === 'undefined') return;
-  if (document.fullscreenElement) return;
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
   const el = document.documentElement as HTMLElement & {
     webkitRequestFullscreen?: () => Promise<void> | void;
   };
@@ -179,6 +180,7 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
     window.addEventListener('pointerdown', onGestureCapture, { capture: true, passive: true });
     window.addEventListener('pointerup', onGestureCapture, { capture: true, passive: true });
     window.addEventListener('touchend', onGestureCapture, { capture: true, passive: true });
+    window.addEventListener('click', onGestureCapture, { capture: true, passive: true });
 
     // Periodic WakeLock guard in case browser drops wakeLock silently
     const wakeInterval = setInterval(() => {
@@ -197,6 +199,7 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
       window.removeEventListener('pointerdown', onGestureCapture, true);
       window.removeEventListener('pointerup', onGestureCapture, true);
       window.removeEventListener('touchend', onGestureCapture, true);
+      window.removeEventListener('click', onGestureCapture, true);
       document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
       document.body.style.overscrollBehavior = prevBodyOverscroll;
       document.documentElement.style.overflow = prevHtmlOverflow;
