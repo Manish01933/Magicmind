@@ -177,7 +177,7 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
           <div>
             <p className="text-xs font-semibold text-slate-800">Pocket Vibration Cues</p>
             <p className="text-[11px] text-slate-500">
-              Long buzz at {config.longVibDelaySec}s + short strong buzz per number
+              3s strong long buzz at {config.longVibDelaySec}s + short strong buzz per number
             </p>
           </div>
           <button

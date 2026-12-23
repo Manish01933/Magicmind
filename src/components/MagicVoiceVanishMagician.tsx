@@ -398,10 +398,10 @@ export function MagicVoiceVanishMagician({
       clearPocketTimers();
       const tl = computeVoiceVanishTimeline(count, cfg);
 
-      // LONG pocket vibration cue before the 1st number appears
+      // Full ~3s LONG strong pocket vibration cue before the 1st number/digit appears
       pocketTimersRef.current.push(
         setTimeout(() => {
-          vibratePocket([800, 150, 800]);
+          vibratePocket([900, 120, 900, 120, 900]);
         }, tl.longVibAtMs)
       );
 
@@ -409,7 +409,7 @@ export function MagicVoiceVanishMagician({
       for (const cueMs of tl.cueBeforeNextMs) {
         pocketTimersRef.current.push(
           setTimeout(() => {
-            vibratePocket([280]);
+            vibratePocket([300]);
           }, cueMs)
         );
       }
@@ -444,6 +444,13 @@ export function MagicVoiceVanishMagician({
     if (list.length === 0) {
       // Fallback sample if magician tests immediately without typing numbers
       list = ['12', '27', '45', '63', '89'];
+    } else if (list.length === 1) {
+      // If spectator typed ONE multi-digit number (e.g. 7896) without pressing +,
+      // split into digits so each digit still appears & breaks ONE BY ONE after vibration!
+      const digits = list[0].split('').filter((ch) => /[0-9.\-]/.test(ch));
+      if (digits.length > 1) {
+        list = digits.slice(0, 12);
+      }
     }
 
     sequenceArmedRef.current = true;

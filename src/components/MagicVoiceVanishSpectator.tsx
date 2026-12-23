@@ -544,16 +544,36 @@ export function MagicVoiceVanishSpectator({
       ? session.numbers.slice(0, visibleCount)
       : [];
 
-  const displayCoverClass =
-    effectiveTheme === 'android'
-      ? 'bg-[#1E1F25] rounded-b-[28px]'
-      : effectiveTheme === 'oneplus'
-      ? 'bg-[#13151B] rounded-b-[24px]'
-      : effectiveTheme === 'xiaomi'
-      ? 'bg-[#0A0A0C] border-b border-[#1E1E22]'
-      : effectiveTheme === 'samsung'
-      ? 'bg-[#000000] border-b border-[#232323]'
-      : 'bg-[#000000]';
+  const isSingleDigitSequence =
+    Boolean(session) &&
+    session!.numbers.length > 1 &&
+    session!.numbers.every((n) => n.length === 1);
+
+  const revealedDisplayContent =
+    shownNumbers.length > 0 ? (
+      <div
+        className={`w-full max-w-md ml-auto flex flex-wrap items-center justify-end ${
+          isSingleDigitSequence ? 'gap-x-1 gap-y-2' : 'gap-x-4 gap-y-2'
+        }`}
+      >
+        {shownNumbers.map((num, idx) => (
+          <div
+            key={`${session?.eventId}_${idx}`}
+            className={`${
+              simulated
+                ? isSingleDigitSequence
+                  ? 'text-[40px]'
+                  : 'text-[26px]'
+                : isSingleDigitSequence
+                ? 'text-[56px] sm:text-[64px]'
+                : 'text-[38px] sm:text-[44px]'
+            } text-white leading-none drop-shadow-[0_2px_10px_rgba(255,255,255,0.25)]`}
+          >
+            <ShatteringNumberChip value={num} isBroken={idx < brokenCount} />
+          </div>
+        ))}
+      </div>
+    ) : undefined;
 
   return (
     <div
@@ -573,35 +593,14 @@ export function MagicVoiceVanishSpectator({
     >
       <CalculatorFace
         theme={effectiveTheme}
-        displayValue={shownNumbers.length === 0 ? displayValue : ''}
+        displayValue={displayValue}
         expression=""
         activeOperator={stage === 'standby' ? localOp : null}
         clearLabel={displayValue !== '0' ? 'C' : 'AC'}
         onKeyPress={handleStandbyKey}
         compact={simulated}
+        customDisplayContent={revealedDisplayContent}
       />
-
-      {/* Opaque readout cover appears smoothly once #1 materializes, showing one-by-one reveal & shattering break */}
-      {shownNumbers.length > 0 && (
-        <div
-          className={`pointer-events-none absolute top-0 left-0 right-0 flex flex-col items-end justify-end px-6 ${displayCoverClass} ${
-            simulated ? 'h-[36%] pb-3' : 'h-[38%] pb-5'
-          }`}
-        >
-          <div className="w-full max-w-md mx-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
-            {shownNumbers.map((num, idx) => (
-              <div
-                key={`${session?.eventId}_${idx}`}
-                className={`${
-                  simulated ? 'text-[26px]' : 'text-[38px] sm:text-[44px]'
-                } text-white leading-tight drop-shadow-[0_2px_10px_rgba(255,255,255,0.28)]`}
-              >
-                <ShatteringNumberChip value={num} isBroken={idx < brokenCount} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

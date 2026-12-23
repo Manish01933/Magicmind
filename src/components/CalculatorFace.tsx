@@ -144,6 +144,8 @@ interface CalculatorFaceProps {
   onDisplayDoubleTap?: () => void;
   connectedDot?: boolean;
   compact?: boolean;
+  /** Optional custom content rendered directly inside the real display panel (replaces expression & formatted value cleanly with zero overlay seam) */
+  customDisplayContent?: React.ReactNode;
 }
 
 interface AndroidSkinPalette {
@@ -278,6 +280,7 @@ export function CalculatorFace({
   onDisplayDoubleTap,
   connectedDot = false,
   compact = false,
+  customDisplayContent,
 }: CalculatorFaceProps) {
   const lastDisplayTapRef = useRef<{ ts: number; x: number; y: number } | null>(null);
   const lastDoubleTriggerRef = useRef<number>(0);
@@ -411,13 +414,13 @@ export function CalculatorFace({
       <div
         className={`w-full ${
           compact ? 'h-full' : 'min-h-[100dvh]'
-        } ${skin.bg} flex flex-col justify-between select-none touch-none`}
+        } ${skin.bg} flex flex-col justify-between select-none touch-none overflow-hidden`}
       >
         {/* Display Panel (full upper area handles secret double-tap when enabled) */}
         <div
           className={`${skin.displayBg} ${skin.displayRadius} ${skin.dividerColor ?? ''} px-5 ${
             compact ? 'pt-3 pb-4' : 'pt-4 pb-6'
-          } flex flex-col justify-between flex-1 min-h-[160px] ${
+          } flex flex-col justify-between flex-1 min-h-[160px] overflow-hidden ${
             onDisplayDoubleTap ? 'cursor-pointer' : ''
           }`}
           onPointerUp={handleDisplayPointerUp}
@@ -425,22 +428,26 @@ export function CalculatorFace({
         >
           {unlockedTopBar}
 
-          <div className={`${isMessageDisplay ? 'text-center my-auto px-1' : 'text-right mt-auto'} space-y-1.5 pointer-events-none`}>
-            {!isMessageDisplay && (
-              <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
-                {expression}
+          {customDisplayContent !== undefined ? (
+            <div className="mt-auto w-full pointer-events-none">{customDisplayContent}</div>
+          ) : (
+            <div className={`${isMessageDisplay ? 'text-center my-auto px-1' : 'text-right mt-auto'} space-y-1.5 pointer-events-none`}>
+              {!isMessageDisplay && (
+                <p className={`text-[18px] ${skin.exprColor} font-normal min-h-[26px] truncate tabular-nums`}>
+                  {expression}
+                </p>
+              )}
+              <p
+                className={`${displaySizeClass} ${
+                  isMessageDisplay
+                    ? 'font-bold tracking-wide leading-[1.22] break-words whitespace-normal'
+                    : 'font-light tracking-tight leading-none tabular-nums break-all'
+                } ${skin.numColor} transition-all duration-300`}
+              >
+                {formatted}
               </p>
-            )}
-            <p
-              className={`${displaySizeClass} ${
-                isMessageDisplay
-                  ? 'font-bold tracking-wide leading-[1.22] break-words whitespace-normal'
-                  : 'font-light tracking-tight leading-none tabular-nums break-all'
-              } ${skin.numColor} transition-all duration-300`}
-            >
-              {formatted}
-            </p>
-          </div>
+            </div>
+          )}
         </div>
 
         {/* 4x5 Android / OEM Keypad */}
@@ -511,33 +518,39 @@ export function CalculatorFace({
     <div
       className={`w-full ${
         compact ? 'h-full' : 'min-h-[100dvh]'
-      } bg-[#000000] text-white flex flex-col justify-end select-none touch-none`}
+      } bg-[#000000] text-white flex flex-col justify-end select-none touch-none overflow-hidden`}
     >
-      <div className="max-w-md w-full mx-auto flex flex-col flex-1 justify-between px-4 pb-6 pb-safe pt-3">
+      <div className="max-w-md w-full mx-auto flex flex-col flex-1 justify-between px-4 pb-6 pb-safe pt-3 overflow-hidden">
         {unlockedTopBar}
 
         {/* Display Area (full upper area handles secret double-tap when enabled) */}
         <div
-          className={`flex-1 min-h-[160px] flex flex-col justify-end text-right px-2 ${compact ? 'pb-3' : 'pb-5'} space-y-1 ${
+          className={`flex-1 min-h-[160px] flex flex-col justify-end text-right px-2 ${compact ? 'pb-3' : 'pb-5'} space-y-1 overflow-hidden ${
             onDisplayDoubleTap ? 'cursor-pointer' : 'pointer-events-none'
           }`}
           onPointerUp={handleDisplayPointerUp}
           onDoubleClick={handleDisplayDoubleClick}
         >
-          {!isMessageDisplay && (
-            <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums pointer-events-none">
-              {expression}
-            </p>
+          {customDisplayContent !== undefined ? (
+            <div className="mt-auto w-full pointer-events-none">{customDisplayContent}</div>
+          ) : (
+            <>
+              {!isMessageDisplay && (
+                <p className="text-[19px] text-[#8E8E93] font-light min-h-[26px] truncate tabular-nums pointer-events-none">
+                  {expression}
+                </p>
+              )}
+              <p
+                className={`${displaySizeClass} ${
+                  isMessageDisplay
+                    ? 'font-bold tracking-wide leading-[1.22] break-words whitespace-normal text-center self-center my-auto px-1'
+                    : 'font-light tracking-tight leading-none tabular-nums break-all'
+                } text-white pointer-events-none transition-all duration-300`}
+              >
+                {formatted}
+              </p>
+            </>
           )}
-          <p
-            className={`${displaySizeClass} ${
-              isMessageDisplay
-                ? 'font-bold tracking-wide leading-[1.22] break-words whitespace-normal text-center self-center my-auto px-1'
-                : 'font-light tracking-tight leading-none tabular-nums break-all'
-            } text-white pointer-events-none transition-all duration-300`}
-          >
-            {formatted}
-          </p>
         </div>
 
         {/* iOS 4-Column Circular Keypad */}
