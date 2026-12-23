@@ -12,9 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import type { ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
-import type {
-  VoiceVanishConfig,
-  VoiceVanishPublicState,
+import {
+  computeVoiceVanishTimeline,
+  type VoiceVanishConfig,
+  type VoiceVanishPublicState,
 } from '../server/voiceVanishHub.ts';
 import {
   CalculatorFace,
@@ -386,49 +387,45 @@ export function MagicVoiceVanishMagician({
     setCapturedNumbers((prev) => (prev.length >= 12 ? prev : [...prev, clean]));
   }, []);
 
-  // Schedules the magician's pocket vibration cues matching the spectator's exact reveal timeline
+  // Schedules the magician's pocket vibration cues matching the spectator's exact reveal timeline:
+  //   longVibDelaySec (10s) -> LONG strong buzz [800, 150, 800]
+  //   + firstRevealDelaySec (4s) -> #1 appears on spectator phone
+  //   right after #1..#(n-1) -> short strong buzz [280] -> + perNumberIntervalSec (3s) -> next number appears
+  //   at breakStartMs -> double pulse [160, 90, 160]
+  //   at smokeStartMs -> triple pulse [95, 65, 95, 65, 95]
   const schedulePocketCues = useCallback(
     (count: number, cfg: VoiceVanishConfig) => {
       clearPocketTimers();
-      const longCueMs = Math.max(1000, cfg.longVibDelaySec * 1000);
-      const firstMs = Math.max(500, cfg.firstRevealDelaySec * 1000);
-      const stepMs = Math.max(500, cfg.perNumberIntervalSec * 1000);
-      const holdBreakMs = Math.max(500, cfg.holdBeforeBreakSec * 1000);
-      const breakStepMs = Math.max(400, cfg.breakIntervalSec * 1000);
+      const tl = computeVoiceVanishTimeline(count, cfg);
 
-      // Independent LONG pocket vibration cue (default 10s after long-press)
+      // LONG pocket vibration cue before the 1st number appears
       pocketTimersRef.current.push(
         setTimeout(() => {
-          vibratePocket([750, 150, 750]);
-        }, longCueMs)
+          vibratePocket([800, 150, 800]);
+        }, tl.longVibAtMs)
       );
 
-      // Short strong pocket buzz for each number reveal (skip duplicate if right on top of the long cue)
-      for (let i = 0; i < count; i++) {
-        const atMs = firstMs + i * stepMs;
-        if (Math.abs(atMs - longCueMs) < 900) continue;
+      // Short strong pocket buzz BEFORE each subsequent number reveals
+      for (const cueMs of tl.cueBeforeNextMs) {
         pocketTimersRef.current.push(
           setTimeout(() => {
-            vibratePocket([220]);
-          }, atMs)
+            vibratePocket([280]);
+          }, cueMs)
         );
       }
 
       // Double pulse right when numbers begin breaking one-by-one
-      const allShownMs = firstMs + Math.max(0, count - 1) * stepMs;
-      const breakStartMs = allShownMs + holdBreakMs;
       pocketTimersRef.current.push(
         setTimeout(() => {
-          vibratePocket([140, 90, 140]);
-        }, breakStartMs)
+          vibratePocket([160, 90, 160]);
+        }, tl.breakStartMs)
       );
 
       // Closing triple pulse when the whole calculator begins dissolving into smoke
-      const smokeStartMs = breakStartMs + count * breakStepMs;
       pocketTimersRef.current.push(
         setTimeout(() => {
-          vibratePocket([80, 60, 80, 60, 80]);
-        }, smokeStartMs)
+          vibratePocket([95, 65, 95, 65, 95]);
+        }, tl.smokeStartMs)
       );
     },
     [clearPocketTimers, vibratePocket]

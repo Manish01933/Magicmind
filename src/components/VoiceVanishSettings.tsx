@@ -45,11 +45,44 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
 
       {/* Exact Timeline Sliders */}
       <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
-        <p className="text-xs font-semibold text-slate-900">Sequence Timing (After Center Long-Press)</p>
+        <div className="space-y-1">
+          <p className="text-xs font-semibold text-slate-900">Sequence Timing (After Center Long-Press)</p>
+          <p className="text-[11px] text-slate-500 font-mono-tabular leading-relaxed">
+            Long buzz {config.longVibDelaySec}s → #1 at{' '}
+            {(config.longVibDelaySec + config.firstRevealDelaySec).toFixed(1).replace(/\.0$/, '')}s
+            → buzz → #2 at{' '}
+            {(
+              config.longVibDelaySec +
+              config.firstRevealDelaySec +
+              config.perNumberIntervalSec
+            )
+              .toFixed(1)
+              .replace(/\.0$/, '')}
+            s → Break +{config.holdBeforeBreakSec}s → Smoke
+          </p>
+        </div>
 
         <label className="block space-y-1">
           <div className="flex justify-between text-[11px] text-slate-600">
-            <span>1st number appears after</span>
+            <span>Pocket LONG vibration cue</span>
+            <span className="font-mono-tabular font-semibold text-slate-900">
+              {config.longVibDelaySec.toFixed(1)}s
+            </span>
+          </div>
+          <input
+            type="range"
+            min={2}
+            max={25}
+            step={0.5}
+            value={config.longVibDelaySec}
+            onChange={(e) => onUpdate({ longVibDelaySec: Number(e.target.value) })}
+            className="w-full accent-slate-900"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <div className="flex justify-between text-[11px] text-slate-600">
+            <span>1st number appears after long buzz</span>
             <span className="font-mono-tabular font-semibold text-slate-900">
               {config.firstRevealDelaySec.toFixed(1)}s
             </span>
@@ -67,7 +100,7 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
 
         <label className="block space-y-1">
           <div className="flex justify-between text-[11px] text-slate-600">
-            <span>Gap between each number appearing</span>
+            <span>Gap after short buzz for each next number</span>
             <span className="font-mono-tabular font-semibold text-slate-900">
               {config.perNumberIntervalSec.toFixed(1)}s
             </span>
@@ -79,24 +112,6 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
             step={0.5}
             value={config.perNumberIntervalSec}
             onChange={(e) => onUpdate({ perNumberIntervalSec: Number(e.target.value) })}
-            className="w-full accent-slate-900"
-          />
-        </label>
-
-        <label className="block space-y-1">
-          <div className="flex justify-between text-[11px] text-slate-600">
-            <span>Pocket LONG vibration cue</span>
-            <span className="font-mono-tabular font-semibold text-slate-900">
-              {config.longVibDelaySec.toFixed(1)}s
-            </span>
-          </div>
-          <input
-            type="range"
-            min={2}
-            max={25}
-            step={0.5}
-            value={config.longVibDelaySec}
-            onChange={(e) => onUpdate({ longVibDelaySec: Number(e.target.value) })}
             className="w-full accent-slate-900"
           />
         </label>

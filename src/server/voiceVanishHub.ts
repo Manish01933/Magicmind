@@ -65,6 +65,75 @@ function sanitizeNumberList(raw: unknown): string[] {
   return out;
 }
 
+export interface VoiceVanishTimeline {
+  /** Time after long-press when magician's pocket phone gives the LONG strong vibration */
+  longVibAtMs: number;
+  /** Exact timestamps (ms after long-press) when each number appears on spectator's phone */
+  revealTimesMs: number[];
+  /** Exact timestamps (ms after long-press) for magician's short strong vibration before each subsequent number */
+  cueBeforeNextMs: number[];
+  /** Time after long-press when numbers start breaking one by one */
+  breakStartMs: number;
+  /** Exact timestamps (ms after long-press) when each number begins cracking/shattering */
+  breakTimesMs: number[];
+  /** Time after long-press when full calculator starts dissolving into smoke */
+  smokeStartMs: number;
+}
+
+/**
+ * Single source of truth for both Magician pocket vibrations and Spectator visual stages:
+ *   0s -> activation confirmation buzz
+ *   longVibDelaySec (10s) -> LONG strong pocket buzz
+ *   + firstRevealDelaySec (4s) -> #1 appears smoothly on spectator calculator
+ *   after #1..#(n-1) -> short strong pocket buzz -> + perNumberIntervalSec (3s) -> next number appears
+ *   after all visible -> holdBeforeBreakSec (5s) -> numbers crack & shatter one-by-one every breakIntervalSec (1.2s)
+ *   after last number shatters -> full calculator dissolves into smoke -> Google exit
+ */
+export function computeVoiceVanishTimeline(
+  count: number,
+  cfg: VoiceVanishConfig
+): VoiceVanishTimeline {
+  const safeCount = Math.max(1, count);
+  const longVibAtMs = Math.max(1000, cfg.longVibDelaySec * 1000);
+  const firstGapMs = Math.max(1000, cfg.firstRevealDelaySec * 1000);
+  const stepMs = Math.max(1000, cfg.perNumberIntervalSec * 1000);
+  const holdBreakMs = Math.max(1500, cfg.holdBeforeBreakSec * 1000);
+  const breakStepMs = Math.max(700, cfg.breakIntervalSec * 1000);
+
+  const revealTimesMs: number[] = [];
+  const cueBeforeNextMs: number[] = [];
+
+  const firstRevealMs = longVibAtMs + firstGapMs;
+  for (let i = 0; i < safeCount; i++) {
+    const revAt = firstRevealMs + i * stepMs;
+    revealTimesMs.push(revAt);
+    if (i > 0) {
+      // Short strong pocket buzz right after previous number appeared, clearly before the next number reveals
+      const buzzAt = revAt - stepMs + 250;
+      cueBeforeNextMs.push(Math.max(firstRevealMs + 100, buzzAt));
+    }
+  }
+
+  const lastRevealMs = revealTimesMs[revealTimesMs.length - 1];
+  const breakStartMs = lastRevealMs + holdBreakMs;
+  const breakTimesMs: number[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    breakTimesMs.push(breakStartMs + i * breakStepMs);
+  }
+
+  // Give the last shattering number 900ms to finish breaking before the whole calculator dissolves into smoke
+  const smokeStartMs = breakTimesMs[breakTimesMs.length - 1] + 900;
+
+  return {
+    longVibAtMs,
+    revealTimesMs,
+    cueBeforeNextMs,
+    breakStartMs,
+    breakTimesMs,
+    smokeStartMs,
+  };
+}
+
 export class VoiceVanishHub {
   private config: VoiceVanishConfig = {
     theme: 'auto',
@@ -117,6 +186,7 @@ export class VoiceVanishHub {
       type: 'voice:ready',
       spectatorId: entry.id,
       joinedAt: entry.joinedAt,
+      elapsedMs: this.session ? Math.max(0, Date.now() - this.session.startedAt) : 0,
       routineLocked: this.routineLocked,
       config: { ...this.config },
       session: this.session,
@@ -193,9 +263,14 @@ export class VoiceVanishHub {
     this.session = nextSession;
 
     let delivered = 0;
+    const now = Date.now();
     for (const [ws] of this.spectators.entries()) {
       if (ws.readyState === 1) {
-        this.send(ws, { type: 'voice:start', session: nextSession });
+        this.send(ws, {
+          type: 'voice:start',
+          session: nextSession,
+          elapsedMs: Math.max(0, now - nextSession.startedAt),
+        });
         delivered += 1;
       }
     }
@@ -237,6 +312,7 @@ export class VoiceVanishHub {
   pollForSpectator(sinceTs: number): {
     routineLocked: boolean;
     config: VoiceVanishConfig;
+    elapsedMs?: number;
     session?: VoiceVanishSession;
   } {
     const now = Date.now();
@@ -246,11 +322,12 @@ export class VoiceVanishHub {
     };
     if (
       this.session &&
-      this.session.startedAt >= sinceTs - 2000 &&
+      (sinceTs <= 0 || this.session.startedAt >= sinceTs - 2000) &&
       now - this.session.startedAt <= 240_000
     ) {
       return {
         ...base,
+        elapsedMs: Math.max(0, now - this.session.startedAt),
         session: this.session,
       };
     }
