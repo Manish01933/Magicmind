@@ -60,6 +60,7 @@ export function MagicVoiceNotesSpectator({
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressPendingRef = useRef(false);
+  const hideLockUntilRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -274,6 +275,10 @@ export function MagicVoiceNotesSpectator({
           config?: VoiceNotesConfig;
           session?: VoiceNotesSession | null;
         };
+        // Ignore stale in-flight poll responses right after a local long-press hide
+        if (Date.now() < hideLockUntilRef.current && data.phase === 'revealed') {
+          return;
+        }
         applyServerState(data);
       } catch {
         // retry
@@ -348,6 +353,51 @@ export function MagicVoiceNotesSpectator({
     }
   }, [applyServerState, phase, showMagicContent, vibrateRevealSuccess]);
 
+  const triggerSpectatorLongPressHide = useCallback(async () => {
+    if (longPressPendingRef.current || !showMagicContent || smoking) {
+      return;
+    }
+    longPressPendingRef.current = true;
+    hideLockUntilRef.current = Date.now() + 2000;
+
+    // Instant local disappear for crisp illusion
+    if (typingTimerRef.current) {
+      clearInterval(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (vanishTimerRef.current) {
+      clearTimeout(vanishTimerRef.current);
+      vanishTimerRef.current = null;
+    }
+    buzzedRevealEventRef.current = null;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    setDisplayedMagicBody('');
+    setSession(null);
+    setPhase('idle');
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(110);
+      } catch {
+        // ignore
+      }
+    }
+
+    try {
+      if (wsRef.current && wsRef.current.readyState === 1) {
+        wsRef.current.send(JSON.stringify({ type: 'notes:spectator_hide' }));
+      }
+      await fetch('/api/notes/spectator-hide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch {
+      // silent
+    } finally {
+      longPressPendingRef.current = false;
+    }
+  }, [showMagicContent, smoking]);
+
   // Also buzz once if reveal arrives via WS right after long-press
   useEffect(() => {
     if (
@@ -366,12 +416,17 @@ export function MagicVoiceNotesSpectator({
       primeVanishSound();
       enforceLockGesture();
     }
-    if (showMagicContent || phase === 'vanished' || !e.isPrimary) return;
+    if (phase === 'vanished' || smoking || !e.isPrimary) return;
     clearLongPressTimer();
     pressOriginRef.current = { x: e.clientX, y: e.clientY };
+    const shouldHide = showMagicContent;
     longPressTimerRef.current = setTimeout(() => {
       clearLongPressTimer();
-      void triggerSpectatorLongPressReveal();
+      if (shouldHide) {
+        void triggerSpectatorLongPressHide();
+      } else {
+        void triggerSpectatorLongPressReveal();
+      }
     }, 650);
   };
 
@@ -437,7 +492,7 @@ export function MagicVoiceNotesSpectator({
       onPointerUp={clearLongPressTimer}
       onPointerCancel={clearLongPressTimer}
       onContextMenu={(e) => {
-        if (!showMagicContent) e.preventDefault();
+        e.preventDefault();
       }}
     >
       <VoiceNotesFace

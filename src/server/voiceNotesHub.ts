@@ -405,6 +405,22 @@ export class VoiceNotesHub {
     return { ok: true, hasContent: true, state };
   }
 
+  hideFromSpectatorLongPress(): { ok: boolean; state: VoiceNotesPublicState } {
+    if (this.phase === 'vanished') {
+      return { ok: true, state: this.getPublicState() };
+    }
+    this.phase = 'idle';
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, {
+        type: 'notes:sync',
+        phase: this.phase,
+        session: null,
+      });
+    }
+    this.broadcastMagicians();
+    return { ok: true, state: this.getPublicState() };
+  }
+
   markVanished(): VoiceNotesPublicState {
     this.phase = 'vanished';
     this.broadcastMagicians();

@@ -700,6 +700,10 @@ self.addEventListener('activate', (event) => {
     return res.json(voiceNotesHub.revealFromSpectatorLongPress());
   });
 
+  app.post('/api/notes/spectator-hide', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceNotesHub.hideFromSpectatorLongPress());
+  });
+
   app.post('/api/notes/spectator-typed', rateLimit(240, 60_000), (req, res) => {
     return res.json(voiceNotesHub.updateSpectatorTyped(req.body?.text));
   });
@@ -1762,6 +1766,11 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'notes:spectator_reveal') {
         voiceNotesHub.revealFromSpectatorLongPress();
+        return;
+      }
+
+      if (type === 'notes:spectator_hide') {
+        voiceNotesHub.hideFromSpectatorLongPress();
         return;
       }
 
