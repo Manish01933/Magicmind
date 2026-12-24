@@ -39,6 +39,7 @@ import {
   type DualityThrowDirection,
 } from './src/server/dualityHub.ts';
 import { VoiceVanishHub, type VoiceVanishConfig } from './src/server/voiceVanishHub.ts';
+import { VoiceNotesHub, type VoiceNotesConfig } from './src/server/voiceNotesHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -101,6 +102,7 @@ async function startServer() {
   const hmHub = new HypermnesiaHub();
   const dualityHub = new DualityHub();
   const voiceHub = new VoiceVanishHub();
+  const voiceNotesHub = new VoiceNotesHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -173,6 +175,7 @@ self.addEventListener('activate', (event) => {
       p === '/contacts' ||
       p === '/video' ||
       p === '/voice' ||
+      p === '/notes' ||
       p === '/s' ||
       p === '/m' ||
       p === '/c' ||
@@ -181,13 +184,15 @@ self.addEventListener('activate', (event) => {
       p === '/p' ||
       p === '/t' ||
       p === '/v' ||
+      p === '/n' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
       p.startsWith('/api/combo') ||
       p.startsWith('/api/hm') ||
       p.startsWith('/api/duality') ||
-      p.startsWith('/api/voice')
+      p.startsWith('/api/voice') ||
+      p.startsWith('/api/notes')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -654,6 +659,75 @@ self.addEventListener('activate', (event) => {
   app.get('/api/voice/poll', rateLimit(240, 60_000), (req, res) => {
     const since = Number(req.query.since) || Date.now();
     return res.json(voiceHub.pollForSpectator(since));
+  });
+
+  // ---------------------------------------------------------------------------
+  // LIVE VOICE NOTEPAD APIs (/notes <-> /n)
+  // ---------------------------------------------------------------------------
+  app.get('/api/notes/state', (_req, res) => {
+    return res.json(voiceNotesHub.getPublicState());
+  });
+
+  app.post('/api/notes/config', rateLimit(120, 60_000), (req, res) => {
+    const body = (req.body || {}) as Partial<VoiceNotesConfig>;
+    return res.json(voiceNotesHub.updateConfig(body));
+  });
+
+  app.post('/api/notes/listen', rateLimit(120, 60_000), (req, res) => {
+    const typed = typeof req.body?.spectatorTyped === 'string' ? req.body.spectatorTyped : undefined;
+    return res.json(voiceNotesHub.startListening(typed));
+  });
+
+  app.post('/api/notes/update', rateLimit(240, 60_000), (req, res) => {
+    return res.json(
+      voiceNotesHub.updateSpokenContent({
+        lines: req.body?.lines,
+        rawTranscript: req.body?.rawTranscript,
+      })
+    );
+  });
+
+  app.post('/api/notes/magician-note', rateLimit(240, 60_000), (req, res) => {
+    return res.json(
+      voiceNotesHub.updateMagicianTyped({
+        title: req.body?.title,
+        body: req.body?.body,
+      })
+    );
+  });
+
+  app.post('/api/notes/spectator-reveal', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceNotesHub.revealFromSpectatorLongPress());
+  });
+
+  app.post('/api/notes/spectator-typed', rateLimit(240, 60_000), (req, res) => {
+    return res.json(voiceNotesHub.updateSpectatorTyped(req.body?.text));
+  });
+
+  app.post('/api/notes/reveal', rateLimit(120, 60_000), (req, res) => {
+    return res.json(
+      voiceNotesHub.revealNow({
+        lines: req.body?.lines,
+        rawTranscript: req.body?.rawTranscript,
+      })
+    );
+  });
+
+  app.post('/api/notes/vanished', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceNotesHub.markVanished());
+  });
+
+  app.post('/api/notes/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceNotesHub.resetRoutine());
+  });
+
+  app.post('/api/notes/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(voiceNotesHub.setRoutineLocked(locked));
+  });
+
+  app.get('/api/notes/poll', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(voiceNotesHub.pollForSpectator());
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1654,6 +1728,68 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Live Voice Notepad WebSocket channel (/notes <-> /n)
+      if (type === 'notes:join') {
+        const nRole = String(msg.role || '');
+        if (nRole === 'magician') {
+          voiceNotesHub.registerMagician(ws);
+        } else if (nRole === 'spectator') {
+          voiceNotesHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'notes:config' && msg.config && typeof msg.config === 'object') {
+        voiceNotesHub.updateConfig(msg.config as Partial<VoiceNotesConfig>);
+        return;
+      }
+
+      if (type === 'notes:listen') {
+        const typed = typeof msg.spectatorTyped === 'string' ? msg.spectatorTyped : undefined;
+        voiceNotesHub.startListening(typed);
+        return;
+      }
+
+      if (type === 'notes:update') {
+        voiceNotesHub.updateSpokenContent({ lines: msg.lines, rawTranscript: msg.rawTranscript });
+        return;
+      }
+
+      if (type === 'notes:magician_note') {
+        voiceNotesHub.updateMagicianTyped({ title: msg.title, body: msg.body });
+        return;
+      }
+
+      if (type === 'notes:spectator_reveal') {
+        voiceNotesHub.revealFromSpectatorLongPress();
+        return;
+      }
+
+      if (type === 'notes:spectator_typed') {
+        voiceNotesHub.updateSpectatorTyped(msg.text);
+        return;
+      }
+
+      if (type === 'notes:reveal') {
+        voiceNotesHub.revealNow({ lines: msg.lines, rawTranscript: msg.rawTranscript });
+        return;
+      }
+
+      if (type === 'notes:vanished') {
+        voiceNotesHub.markVanished();
+        return;
+      }
+
+      if (type === 'notes:reset') {
+        voiceNotesHub.resetRoutine();
+        return;
+      }
+
+      if (type === 'notes:set_lock') {
+        voiceNotesHub.setRoutineLocked(typeof msg.locked === 'boolean' ? msg.locked : true);
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -1682,6 +1818,7 @@ self.addEventListener('activate', (event) => {
       hmHub.unregister(ws);
       dualityHub.unregister(ws);
       voiceHub.unregister(ws);
+      voiceNotesHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

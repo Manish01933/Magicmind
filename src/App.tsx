@@ -14,6 +14,8 @@ import { DualityVideoPlayer } from './components/DualityVideoPlayer.tsx';
 import { DualityTransmitter } from './components/DualityTransmitter.tsx';
 import { MagicVoiceVanishMagician } from './components/MagicVoiceVanishMagician.tsx';
 import { MagicVoiceVanishSpectator } from './components/MagicVoiceVanishSpectator.tsx';
+import { MagicVoiceNotesMagician } from './components/MagicVoiceNotesMagician.tsx';
+import { MagicVoiceNotesSpectator } from './components/MagicVoiceNotesSpectator.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -31,7 +33,9 @@ type AppRoute =
   | 'duality_player'
   | 'duality_tx'
   | 'voice_magician'
-  | 'voice_spectator';
+  | 'voice_spectator'
+  | 'notes_magician'
+  | 'notes_spectator';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -42,6 +46,7 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/p') return 'hm_peek';
   if (clean === '/t') return 'duality_tx';
   if (clean === '/v') return 'voice_spectator';
+  if (clean === '/n') return 'notes_spectator';
   if (clean === '/web') return 'web_magician';
   if (clean === '/calc') return 'calc_magician';
   if (clean === '/deck') return 'deck_magician';
@@ -49,6 +54,7 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/contacts') return 'hm_contacts';
   if (clean === '/video') return 'duality_player';
   if (clean === '/voice') return 'voice_magician';
+  if (clean === '/notes') return 'notes_magician';
   return 'launcher';
 }
 
@@ -140,6 +146,14 @@ function MagicSuiteRouter() {
     return <MagicVoiceVanishMagician onBackToLauncher={() => navigate('/')} />;
   }
 
+  if (route === 'notes_spectator') {
+    return <MagicVoiceNotesSpectator />;
+  }
+
+  if (route === 'notes_magician') {
+    return <MagicVoiceNotesMagician onBackToLauncher={() => navigate('/')} />;
+  }
+
   return (
     <TrickLauncherHome
       onSelectTrick={(trick) =>
@@ -156,6 +170,8 @@ function MagicSuiteRouter() {
             ? '/contacts'
             : trick === 'voice'
             ? '/voice'
+            : trick === 'notes'
+            ? '/notes'
             : '/video'
         )
       }

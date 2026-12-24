@@ -39,6 +39,7 @@ export interface VoiceVanishPublicState {
   phase: VoiceVanishPhase;
   draftCount: number;
   draftNumbers: string[];
+  lastRemoteTriggerAt: number | null;
   session: VoiceVanishSession | null;
 }
 
@@ -146,6 +147,7 @@ export class VoiceVanishHub {
   private phase: VoiceVanishPhase = 'idle';
   private session: VoiceVanishSession | null = null;
   private draftNumbers: string[] = [];
+  private lastRemoteTriggerAt: number | null = null;
   private triggerKey: string = (() => {
     const envKey = String(process.env.VOICE_TRIGGER_KEY || '').trim();
     if (envKey.length >= 8) return envKey;
@@ -162,6 +164,7 @@ export class VoiceVanishHub {
       phase: this.phase,
       draftCount: this.draftNumbers.length,
       draftNumbers: [...this.draftNumbers],
+      lastRemoteTriggerAt: this.lastRemoteTriggerAt,
       session: this.session
         ? {
             ...this.session,
@@ -331,6 +334,7 @@ export class VoiceVanishHub {
     const override = sanitizeNumberList(overrideNumbers);
     const useDraft = override.length === 0 && this.draftNumbers.length > 0;
     const source = override.length > 0 ? override : this.draftNumbers;
+    this.lastRemoteTriggerAt = Date.now();
     const result = this.activateSequence(source);
     return {
       session: result.session,

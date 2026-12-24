@@ -7,6 +7,7 @@ import {
   Film,
   Globe,
   Layers,
+  NotebookPen,
   Settings,
   Spade,
   Sparkles,
@@ -46,9 +47,17 @@ import type {
   VoiceVanishPublicState,
 } from '../server/voiceVanishHub.ts';
 import { VoiceVanishSettings } from './VoiceVanishSettings.tsx';
+import {
+  DEFAULT_VOICE_NOTES_CONFIG,
+  type VoiceNotesConfig,
+  type VoiceNotesPublicState,
+} from '../server/voiceNotesHub.ts';
+import { VoiceNotesSettings } from './VoiceNotesSettings.tsx';
 
 interface TrickLauncherHomeProps {
-  onSelectTrick: (trick: 'web' | 'calc' | 'deck' | 'combo' | 'contacts' | 'video' | 'voice') => void;
+  onSelectTrick: (
+    trick: 'web' | 'calc' | 'deck' | 'combo' | 'contacts' | 'video' | 'voice' | 'notes'
+  ) => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -182,8 +191,13 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
   const [voiceSpectators, setVoiceSpectators] = useState(0);
   const [voiceConfig, setVoiceConfig] = useState<VoiceVanishConfig>(DEFAULT_VOICE_CONFIG);
+  const [notesSettingsOpen, setNotesSettingsOpen] = useState(false);
+  const [notesSpectators, setNotesSpectators] = useState(0);
+  const [notesConfig, setNotesConfig] = useState<VoiceNotesConfig>({
+    ...DEFAULT_VOICE_NOTES_CONFIG,
+  });
   const [copiedId, setCopiedId] = useState<
-    'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | null
+    'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | null
   >(null);
 
   const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -196,6 +210,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const pendingDualityPatchRef = useRef<Partial<DualityConfig> | null>(null);
   const voiceSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingVoicePatchRef = useRef<Partial<VoiceVanishConfig> | null>(null);
+  const notesSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingNotesPatchRef = useRef<Partial<VoiceNotesConfig> | null>(null);
 
   useEffect(() => {
     document.title = 'Select Routine';
@@ -296,6 +312,17 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           }
         })
         .catch(() => {});
+
+      fetch('/api/notes/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: VoiceNotesPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.spectatorCount === 'number') setNotesSpectators(d.spectatorCount);
+          if (includeConfig && d.config) {
+            setNotesConfig((prev) => ({ ...prev, ...d.config }));
+          }
+        })
+        .catch(() => {});
     };
 
     fetchStates(true);
@@ -308,6 +335,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
       if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
       if (dualitySyncTimerRef.current) clearTimeout(dualitySyncTimerRef.current);
       if (voiceSyncTimerRef.current) clearTimeout(voiceSyncTimerRef.current);
+      if (notesSyncTimerRef.current) clearTimeout(notesSyncTimerRef.current);
     };
   }, []);
 
@@ -633,6 +661,54 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     });
   };
 
+  const flushPendingNotesConfig = useCallback(async () => {
+    if (notesSyncTimerRef.current) {
+      clearTimeout(notesSyncTimerRef.current);
+      notesSyncTimerRef.current = null;
+    }
+    const patch = pendingNotesPatchRef.current;
+    if (!patch) return;
+    pendingNotesPatchRef.current = null;
+    try {
+      const res = await fetch('/api/notes/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+        keepalive: true,
+      });
+      if (res.ok) {
+        const d = (await res.json()) as VoiceNotesPublicState;
+        if (d?.config) setNotesConfig((prev) => ({ ...prev, ...d.config }));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateNotesConfig = useCallback(
+    (patch: Partial<VoiceNotesConfig>) => {
+      setNotesConfig((prev) => ({ ...prev, ...patch }));
+      pendingNotesPatchRef.current = { ...(pendingNotesPatchRef.current ?? {}), ...patch };
+      if (notesSyncTimerRef.current) clearTimeout(notesSyncTimerRef.current);
+      notesSyncTimerRef.current = setTimeout(() => {
+        void flushPendingNotesConfig();
+      }, 120);
+    },
+    [flushPendingNotesConfig]
+  );
+
+  const launchNotesFullscreen = () => {
+    requestEdgeFullscreen();
+    fetch('/api/notes/lock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: true }),
+    }).catch(() => {});
+    void flushPendingNotesConfig().finally(() => {
+      onSelectTrick('notes');
+    });
+  };
+
   const baseHost = useMemo(
     () => publicOrigin.replace(/\/+$/, '').replace(/^https?:\/\//i, ''),
     [publicOrigin]
@@ -645,13 +721,14 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const hmPeekLink = `${publicOrigin.replace(/\/+$/, '')}/p`;
   const dualityTxLink = `${publicOrigin.replace(/\/+$/, '')}/t`;
   const voiceLink = `${publicOrigin.replace(/\/+$/, '')}/v`;
+  const notesLink = `${publicOrigin.replace(/\/+$/, '')}/n`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
   const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
   const hmForceContact = hmContacts.find((c) => c.id === hmConfig.forceContactId) ?? null;
 
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice',
+    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes',
     url: string
   ) => {
     e.stopPropagation();
@@ -1207,6 +1284,100 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               </div>
             </div>
           </div>
+
+          {/* Trick 8: Live Voice Notepad (/notes <-> /n) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left md:col-span-2">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center">
+                  <NotebookPen className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {notesSpectators > 0 ? `${notesSpectators} live` : '08'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Live Voice Notepad
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
+                  Opens an authentic phone-matched Notepad (Samsung Notes, iPhone Notes, Xiaomi,
+                  OnePlus, or Keep). Long-press to silently capture spoken words or numbers — they
+                  ghost-type live or appear as a prediction saved{' '}
+                  <span className="font-semibold text-slate-800">
+                    {notesConfig.backdateMinutes} mins ago
+                  </span>{' '}
+                  on the spectator&apos;s Notepad.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  Lang:{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {notesConfig.language}
+                  </span>{' '}
+                  · Mode:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {notesConfig.captureMode === 'numbers_only'
+                      ? 'Numbers Only'
+                      : notesConfig.captureMode === 'short_lines'
+                      ? 'Short Lines'
+                      : 'All Spoken Words'}
+                  </span>{' '}
+                  · Reveal:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {notesConfig.revealMode === 'long_press_spectator'
+                      ? 'Long-Press /n'
+                      : notesConfig.revealMode === 'live_typewriter'
+                      ? 'Live Ghost Typing'
+                      : 'After Stop'}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Spectator Notepad Link</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/n
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'notes', notesLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'notes' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'notes' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNotesSettingsOpen(true)}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={launchNotesFullscreen}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Notepad</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
         </main>
       </div>
 
@@ -1661,6 +1832,61 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 <span>Save &amp; Open Calculator</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Voice Notepad Settings Sheet */}
+      {notesSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setNotesSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Live Voice Notepad Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure Notepad brand style, voice capture language, reveal mode &amp; backdated timestamp
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotesSettingsOpen(false)}
+                aria-label="Close voice notes settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <VoiceNotesSettings config={notesConfig} onUpdate={updateNotesConfig} />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setNotesSettingsOpen(false)}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotesSettingsOpen(false);
+                  launchNotesFullscreen();
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Notepad</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

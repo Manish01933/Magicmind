@@ -1,0 +1,470 @@
+import crypto from 'crypto';
+import type { WebSocket } from 'ws';
+import { isValidCalcTheme, type CalcTheme } from './calcTeleportHub.ts';
+
+export type VoiceNotesLang = 'en-IN' | 'hi-IN' | 'en-US';
+export type VoiceNotesCaptureMode = 'all_words' | 'numbers_only' | 'short_lines';
+export type VoiceNotesRevealMode = 'live_typewriter' | 'reveal_on_stop' | 'long_press_spectator';
+export type VoiceNotesAfterAction = 'stay' | 'smoke_google';
+
+export interface VoiceNotesConfig {
+  theme: CalcTheme;
+  language: VoiceNotesLang;
+  captureMode: VoiceNotesCaptureMode;
+  revealMode: VoiceNotesRevealMode;
+  /** Note title shown inside the authentic Notepad (blank hides title) */
+  noteTitle: string;
+  /** How many minutes earlier the prediction note pretends to be saved (0 = current time) */
+  backdateMinutes: number;
+  /** Optional prefix line above captured words (e.g. "My Prediction:") */
+  predictionHeader: string;
+  /** Strong pocket vibration cues on magician's phone */
+  vibrationEnabled: boolean;
+  /** Optional vanish finale after reveal */
+  afterRevealAction: VoiceNotesAfterAction;
+  /** Seconds before smoke vanish triggers when afterRevealAction === 'smoke_google' */
+  vanishDelaySec: number;
+}
+
+export type VoiceNotesPhase = 'idle' | 'listening' | 'revealed' | 'vanished';
+
+export interface VoiceNotesSession {
+  eventId: string;
+  lines: string[];
+  rawTranscript: string;
+  spectatorTyped: string;
+  magicianPeakTitle: string;
+  magicianPeakNote: string;
+  startedAt: number;
+  revealedAt: number | null;
+  config: VoiceNotesConfig;
+}
+
+export interface VoiceNotesPublicState {
+  config: VoiceNotesConfig;
+  spectatorCount: number;
+  routineLocked: boolean;
+  phase: VoiceNotesPhase;
+  session: VoiceNotesSession | null;
+}
+
+interface NotesSpectatorEntry {
+  id: string;
+  ws: WebSocket;
+  joinedAt: number;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function sanitizeLines(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = sanitizeText(item, 180);
+    if (clean) out.push(clean);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+export const DEFAULT_VOICE_NOTES_CONFIG: VoiceNotesConfig = {
+  theme: 'auto',
+  language: 'en-IN',
+  captureMode: 'all_words',
+  revealMode: 'live_typewriter',
+  noteTitle: 'Prediction',
+  backdateMinutes: 20,
+  predictionHeader: '',
+  vibrationEnabled: true,
+  afterRevealAction: 'stay',
+  vanishDelaySec: 8,
+};
+
+export class VoiceNotesHub {
+  private config: VoiceNotesConfig = { ...DEFAULT_VOICE_NOTES_CONFIG };
+  private routineLocked = true;
+  private phase: VoiceNotesPhase = 'idle';
+  private session: VoiceNotesSession | null = null;
+  private magicians = new Set<WebSocket>();
+  private spectators = new Map<WebSocket, NotesSpectatorEntry>();
+
+  getPublicState(): VoiceNotesPublicState {
+    return {
+      config: { ...this.config },
+      spectatorCount: this.spectators.size,
+      routineLocked: this.routineLocked,
+      phase: this.phase,
+      session: this.session
+        ? {
+            ...this.session,
+            lines: [...this.session.lines],
+            config: { ...this.session.config },
+          }
+        : null,
+    };
+  }
+
+  registerMagician(ws: WebSocket) {
+    this.magicians.add(ws);
+    this.send(ws, { type: 'notes:state', state: this.getPublicState() });
+  }
+
+  registerSpectator(ws: WebSocket): NotesSpectatorEntry {
+    const entry: NotesSpectatorEntry = {
+      id: `nsp_${crypto.randomBytes(4).toString('hex')}`,
+      ws,
+      joinedAt: Date.now(),
+    };
+    this.spectators.set(ws, entry);
+
+    this.send(ws, {
+      type: 'notes:ready',
+      spectatorId: entry.id,
+      joinedAt: entry.joinedAt,
+      routineLocked: this.routineLocked,
+      phase: this.phase,
+      config: { ...this.config },
+      session: this.session,
+    });
+
+    this.broadcastMagicians();
+    return entry;
+  }
+
+  unregister(ws: WebSocket) {
+    const rmMag = this.magicians.delete(ws);
+    const rmSpec = this.spectators.delete(ws);
+    if (rmMag || rmSpec) {
+      this.broadcastMagicians();
+    }
+  }
+
+  updateConfig(patch: Partial<VoiceNotesConfig>): VoiceNotesPublicState {
+    if (isValidCalcTheme(patch.theme)) {
+      this.config.theme = patch.theme;
+    }
+    if (patch.language === 'en-IN' || patch.language === 'hi-IN' || patch.language === 'en-US') {
+      this.config.language = patch.language;
+    }
+    if (
+      patch.captureMode === 'all_words' ||
+      patch.captureMode === 'numbers_only' ||
+      patch.captureMode === 'short_lines'
+    ) {
+      this.config.captureMode = patch.captureMode;
+    }
+    if (
+      patch.revealMode === 'live_typewriter' ||
+      patch.revealMode === 'reveal_on_stop' ||
+      patch.revealMode === 'long_press_spectator'
+    ) {
+      this.config.revealMode = patch.revealMode;
+    }
+    if (typeof patch.noteTitle === 'string') {
+      this.config.noteTitle = sanitizeText(patch.noteTitle, 60);
+    }
+    if (typeof patch.predictionHeader === 'string') {
+      this.config.predictionHeader = sanitizeText(patch.predictionHeader, 80);
+    }
+    if (typeof patch.backdateMinutes === 'number') {
+      this.config.backdateMinutes = Math.round(clamp(patch.backdateMinutes, 0, 240));
+    }
+    if (typeof patch.vibrationEnabled === 'boolean') {
+      this.config.vibrationEnabled = patch.vibrationEnabled;
+    }
+    if (patch.afterRevealAction === 'stay' || patch.afterRevealAction === 'smoke_google') {
+      this.config.afterRevealAction = patch.afterRevealAction;
+    }
+    if (typeof patch.vanishDelaySec === 'number') {
+      this.config.vanishDelaySec = Number(clamp(patch.vanishDelaySec, 3, 30).toFixed(1));
+    }
+
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, {
+        type: 'notes:config_sync',
+        config: { ...this.config },
+      });
+    }
+
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  startListening(spectatorTyped?: string): VoiceNotesPublicState {
+    const nextSession: VoiceNotesSession = {
+      eventId: `vn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      lines: [],
+      rawTranscript: '',
+      spectatorTyped:
+        typeof spectatorTyped === 'string'
+          ? sanitizeText(spectatorTyped, 500)
+          : this.session?.spectatorTyped || '',
+      magicianPeakTitle: this.session?.magicianPeakTitle || '',
+      magicianPeakNote: this.session?.magicianPeakNote || '',
+      startedAt: Date.now(),
+      revealedAt: this.config.revealMode === 'live_typewriter' ? Date.now() : null,
+      config: { ...this.config },
+    };
+
+    this.routineLocked = true;
+    this.phase = 'listening';
+    this.session = nextSession;
+
+    if (this.config.revealMode !== 'long_press_spectator') {
+      for (const [ws] of this.spectators.entries()) {
+        this.send(ws, {
+          type: 'notes:sync',
+          phase: this.phase,
+          session: nextSession,
+        });
+      }
+    }
+
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  updateSpokenContent(payload: {
+    lines?: unknown;
+    rawTranscript?: unknown;
+  }): VoiceNotesPublicState {
+    if (!this.session) {
+      this.session = {
+        eventId: `vn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        lines: [],
+        rawTranscript: '',
+        spectatorTyped: '',
+        magicianPeakTitle: '',
+        magicianPeakNote: '',
+        startedAt: Date.now(),
+        revealedAt: this.config.revealMode === 'live_typewriter' ? Date.now() : null,
+        config: { ...this.config },
+      };
+    }
+
+    if (payload.lines !== undefined) {
+      this.session.lines = sanitizeLines(payload.lines);
+    }
+    if (payload.rawTranscript !== undefined) {
+      this.session.rawTranscript = sanitizeText(payload.rawTranscript, 1200);
+    }
+
+    // Keep phase live for typewriter mode; keep completely hidden on spectator /n in reveal_on_stop & long_press_spectator modes!
+    const visibleToSpectator =
+      this.phase === 'revealed' || this.session.config.revealMode === 'live_typewriter';
+
+    if (visibleToSpectator) {
+      for (const [ws] of this.spectators.entries()) {
+        this.send(ws, {
+          type: 'notes:sync',
+          phase: this.phase,
+          session: this.session,
+        });
+      }
+    }
+
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  /**
+   * Silently saves what the spectator types on Magician's phone (/notes).
+   * Even if the spectator deletes/erases everything to blank afterwards, the saved peak text stays preserved!
+   */
+  updateMagicianTyped(payload: { title?: unknown; body?: unknown }): VoiceNotesPublicState {
+    if (!this.session) {
+      this.session = {
+        eventId: `vn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        lines: [],
+        rawTranscript: '',
+        spectatorTyped: '',
+        magicianPeakTitle: '',
+        magicianPeakNote: '',
+        startedAt: Date.now(),
+        revealedAt: null,
+        config: { ...this.config },
+      };
+    }
+
+    if (payload.title !== undefined) {
+      const cleanTitle = sanitizeText(payload.title, 80);
+      if (cleanTitle.length > 0 && cleanTitle.length >= this.session.magicianPeakTitle.length) {
+        this.session.magicianPeakTitle = cleanTitle;
+      }
+    }
+
+    if (payload.body !== undefined) {
+      const cleanBody = sanitizeText(payload.body, 1200);
+      // Preserve erased text: never shrink/overwrite when spectator backspaces or clears!
+      if (cleanBody.length > 0) {
+        const prev = this.session.magicianPeakNote;
+        if (!prev || cleanBody.length >= prev.length || !prev.startsWith(cleanBody)) {
+          // Wait: if someone backspaces inside a sentence (e.g. "Mumbai" -> "Mumba"), prev.startsWith(cleanBody) is TRUE -> keep "Mumbai"!
+          // If someone edits a character at the end ("Delhi 4" -> "Delhi 8") or adds more text -> update!
+          if (!prev || cleanBody.length >= prev.length - 1 || !prev.includes(cleanBody)) {
+            this.session.magicianPeakNote = cleanBody;
+          }
+        }
+      }
+    }
+
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  updateSpectatorTyped(text: unknown): VoiceNotesPublicState {
+    const clean = sanitizeText(text, 500);
+    if (!this.session) {
+      this.session = {
+        eventId: `vn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        lines: [],
+        rawTranscript: '',
+        spectatorTyped: clean,
+        magicianPeakTitle: '',
+        magicianPeakNote: '',
+        startedAt: Date.now(),
+        revealedAt: null,
+        config: { ...this.config },
+      };
+    } else {
+      this.session.spectatorTyped = clean;
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  revealNow(override?: { lines?: unknown; rawTranscript?: unknown }): VoiceNotesPublicState {
+    if (!this.session) {
+      this.session = {
+        eventId: `vn_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        lines: [],
+        rawTranscript: '',
+        spectatorTyped: '',
+        magicianPeakTitle: '',
+        magicianPeakNote: '',
+        startedAt: Date.now(),
+        revealedAt: Date.now(),
+        config: { ...this.config },
+      };
+    }
+    if (override?.lines !== undefined) {
+      this.session.lines = sanitizeLines(override.lines);
+    }
+    if (override?.rawTranscript !== undefined) {
+      this.session.rawTranscript = sanitizeText(override.rawTranscript, 1200);
+    }
+
+    // Combine spectator's erased typed note with any captured voice lines (deduplicated)
+    const typedLines = this.session.magicianPeakNote
+      ? this.session.magicianPeakNote
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    if (typedLines.length > 0) {
+      const seen = new Set(typedLines.map((l) => l.toLowerCase()));
+      const extraVoiceLines = this.session.lines.filter(
+        (l) => !seen.has(l.trim().toLowerCase())
+      );
+      this.session.lines = [...typedLines, ...extraVoiceLines].slice(0, 40);
+    }
+
+    this.session.config = { ...this.config };
+    this.session.revealedAt = Date.now();
+    this.phase = 'revealed';
+
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, {
+        type: 'notes:sync',
+        phase: this.phase,
+        session: this.session,
+      });
+    }
+
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  revealFromSpectatorLongPress(): { ok: boolean; hasContent: boolean; state: VoiceNotesPublicState } {
+    const hasTyped = Boolean(this.session?.magicianPeakNote);
+    const hasVoice = Boolean(this.session?.lines && this.session.lines.length > 0);
+    if (!hasTyped && !hasVoice) {
+      return { ok: true, hasContent: false, state: this.getPublicState() };
+    }
+    const state = this.revealNow();
+    return { ok: true, hasContent: true, state };
+  }
+
+  markVanished(): VoiceNotesPublicState {
+    this.phase = 'vanished';
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  setRoutineLocked(locked: boolean): VoiceNotesPublicState {
+    this.routineLocked = Boolean(locked);
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, { type: 'notes:lock_state', routineLocked: this.routineLocked });
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  resetRoutine(): VoiceNotesPublicState {
+    this.routineLocked = true;
+    this.phase = 'idle';
+    this.session = null;
+    for (const [ws] of this.spectators.entries()) {
+      this.send(ws, {
+        type: 'notes:reset',
+        routineLocked: true,
+        config: { ...this.config },
+      });
+    }
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
+  pollForSpectator(): {
+    routineLocked: boolean;
+    phase: VoiceNotesPhase;
+    config: VoiceNotesConfig;
+    session: VoiceNotesSession | null;
+  } {
+    const canShowContent =
+      this.session !== null &&
+      (this.phase === 'revealed' ||
+        this.phase === 'vanished' ||
+        this.session.config.revealMode === 'live_typewriter');
+
+    return {
+      routineLocked: this.routineLocked,
+      phase: this.phase,
+      config: { ...this.config },
+      session: canShowContent ? this.session : null,
+    };
+  }
+
+  private broadcastMagicians() {
+    const state = this.getPublicState();
+    for (const ws of this.magicians) {
+      this.send(ws, { type: 'notes:state', state });
+    }
+  }
+
+  private send(ws: WebSocket, payload: unknown) {
+    if (ws.readyState === 1) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+}

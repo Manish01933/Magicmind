@@ -14,7 +14,11 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
   const [triggerError, setTriggerError] = useState(false);
   const [triggerCopied, setTriggerCopied] = useState(false);
   const [triggerRotating, setTriggerRotating] = useState(false);
+  const [testStatus, setTestStatus] = useState<string | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isDevPreviewHost =
+    typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-');
 
   useEffect(() => {
     let active = true;
@@ -56,6 +60,22 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
     if (ok) {
       setTriggerCopied(true);
       setTimeout(() => setTriggerCopied(false), 1800);
+    }
+  };
+
+  const handleTestTrigger = async () => {
+    if (!remoteTriggerUrl) return;
+    setTestStatus('Testing...');
+    try {
+      const res = await fetch(remoteTriggerUrl, { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { deliveredCount?: number };
+        setTestStatus(`OK · Sent to ${data.deliveredCount ?? 0} spectator`);
+      } else {
+        setTestStatus(`Failed (HTTP ${res.status})`);
+      }
+    } catch {
+      setTestStatus('Network error');
     }
   };
 
@@ -103,6 +123,15 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
           )}
         </div>
 
+        {isDevPreviewHost && (
+          <div className="rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-2 text-[11px] text-amber-100 leading-relaxed">
+            <span className="font-semibold text-amber-200">Important:</span> Yeh{' '}
+            <span className="font-mono-tabular">ais-dev</span> link MacroDroid ko block karta hai (login redirect). Pehle app ko{' '}
+            <span className="font-semibold text-white">Publish / Share</span> karo, phir{' '}
+            <span className="font-mono-tabular">ais-pre-...</span> (ya apne live domain) se yeh URL copy karo!
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
           <input
             ref={urlInputRef}
@@ -131,13 +160,20 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
           </button>
         </div>
 
-        <p className="text-[11px] text-slate-300 leading-relaxed">
-          <span className="font-semibold text-white">MacroDroid setup:</span> Trigger{' '}
-          <span className="font-medium text-white">Volume Down (Long Press)</span> → Action{' '}
-          <span className="font-medium text-white">HTTP Request (GET)</span> with this URL → Action{' '}
-          <span className="font-medium text-white">Vibrate</span>.
-          {triggerFixedByEnv ? ' Key is fixed by server settings.' : ''}
-        </p>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <p className="text-[11px] text-slate-300 leading-relaxed flex-1 min-w-[180px]">
+            <span className="font-semibold text-white">MacroDroid:</span> Volume Down (Long Press) → HTTP GET → Vibrate.
+            {triggerFixedByEnv ? ' Key is fixed by server settings.' : ''}
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleTestTrigger()}
+            disabled={!remoteTriggerUrl}
+            className="min-h-[30px] px-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-medium text-white shrink-0 disabled:opacity-50"
+          >
+            {testStatus || 'Test URL'}
+          </button>
+        </div>
       </div>
       {/* Calculator Theme */}
       <div className="space-y-2">

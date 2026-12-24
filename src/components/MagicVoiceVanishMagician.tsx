@@ -74,6 +74,7 @@ export function MagicVoiceVanishMagician({
     phase: 'idle',
     draftCount: 0,
     draftNumbers: [],
+    lastRemoteTriggerAt: null,
     session: null,
   });
 
