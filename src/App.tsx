@@ -16,6 +16,10 @@ import { MagicVoiceVanishMagician } from './components/MagicVoiceVanishMagician.
 import { MagicVoiceVanishSpectator } from './components/MagicVoiceVanishSpectator.tsx';
 import { MagicVoiceNotesMagician } from './components/MagicVoiceNotesMagician.tsx';
 import { MagicVoiceNotesSpectator } from './components/MagicVoiceNotesSpectator.tsx';
+import { MagicStrangerMagician } from './components/MagicStrangerMagician.tsx';
+import { MagicStrangerSpectator } from './components/MagicStrangerSpectator.tsx';
+import { StrangerCueScreen } from './components/StrangerCueScreen.tsx';
+import { StrangerDoodlePad } from './components/StrangerDoodlePad.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -35,7 +39,11 @@ type AppRoute =
   | 'voice_magician'
   | 'voice_spectator'
   | 'notes_magician'
-  | 'notes_spectator';
+  | 'notes_spectator'
+  | 'stranger_magician'
+  | 'stranger_spectator'
+  | 'stranger_doodle'
+  | 'stranger_cue';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -55,6 +63,10 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/video') return 'duality_player';
   if (clean === '/voice') return 'voice_magician';
   if (clean === '/notes') return 'notes_magician';
+  if (clean === '/stranger') return 'stranger_magician';
+  if (clean === '/call') return 'stranger_spectator';
+  if (clean === '/doodle') return 'stranger_doodle';
+  if (clean === '/sc') return 'stranger_cue';
   return 'launcher';
 }
 
@@ -154,6 +166,32 @@ function MagicSuiteRouter() {
     return <MagicVoiceNotesMagician onBackToLauncher={() => navigate('/')} />;
   }
 
+  if (route === 'stranger_spectator') {
+    return (
+      <MagicStrangerSpectator
+        onOpenStudio={() => navigate('/stranger')}
+        onBackToLauncher={() => navigate('/')}
+      />
+    );
+  }
+
+  if (route === 'stranger_doodle') {
+    return (
+      <StrangerDoodlePad
+        onBackToLauncher={() => navigate('/')}
+        onOpenDialer={() => navigate('/call')}
+      />
+    );
+  }
+
+  if (route === 'stranger_cue') {
+    return <StrangerCueScreen />;
+  }
+
+  if (route === 'stranger_magician') {
+    return <MagicStrangerMagician onBackToLauncher={() => navigate('/')} />;
+  }
+
   return (
     <TrickLauncherHome
       onSelectTrick={(trick) =>
@@ -172,6 +210,12 @@ function MagicSuiteRouter() {
             ? '/voice'
             : trick === 'notes'
             ? '/notes'
+            : trick === 'stranger'
+            ? '/stranger'
+            : trick === 'stranger_dialer'
+            ? '/call'
+            : trick === 'stranger_doodle'
+            ? '/doodle'
             : '/video'
         )
       }

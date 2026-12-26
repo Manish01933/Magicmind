@@ -8,6 +8,7 @@ import {
   Globe,
   Layers,
   NotebookPen,
+  PhoneCall,
   Settings,
   Spade,
   Sparkles,
@@ -53,10 +54,30 @@ import {
   type VoiceNotesPublicState,
 } from '../server/voiceNotesHub.ts';
 import { VoiceNotesSettings } from './VoiceNotesSettings.tsx';
+import {
+  DEFAULT_STRANGER_CONFIG,
+  DEFAULT_STRANGER_REVEAL,
+  type StrangerConfig,
+  type StrangerDoodleData,
+  type StrangerPublicState,
+  type StrangerRevealKind,
+} from '../server/strangerHub.ts';
+import { StrangerSettings } from './StrangerSettings.tsx';
 
 interface TrickLauncherHomeProps {
   onSelectTrick: (
-    trick: 'web' | 'calc' | 'deck' | 'combo' | 'contacts' | 'video' | 'voice' | 'notes'
+    trick:
+      | 'web'
+      | 'calc'
+      | 'deck'
+      | 'combo'
+      | 'contacts'
+      | 'video'
+      | 'voice'
+      | 'notes'
+      | 'stranger'
+      | 'stranger_dialer'
+      | 'stranger_doodle'
   ) => void;
 }
 
@@ -196,8 +217,16 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [notesConfig, setNotesConfig] = useState<VoiceNotesConfig>({
     ...DEFAULT_VOICE_NOTES_CONFIG,
   });
+  const [strangerSettingsOpen, setStrangerSettingsOpen] = useState(false);
+  const [strangerSpectators, setStrangerSpectators] = useState(0);
+  const [strangerCueCount, setStrangerCueCount] = useState(0);
+  const [strangerConfig, setStrangerConfig] = useState<StrangerConfig>({
+    ...DEFAULT_STRANGER_CONFIG,
+  });
+  const [strangerReveal, setStrangerReveal] = useState(DEFAULT_STRANGER_REVEAL);
+  const [strangerDoodle, setStrangerDoodle] = useState<StrangerDoodleData | null>(null);
   const [copiedId, setCopiedId] = useState<
-    'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | null
+    'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | null
   >(null);
 
   const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -321,6 +350,18 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           if (includeConfig && d.config) {
             setNotesConfig((prev) => ({ ...prev, ...d.config }));
           }
+        })
+        .catch(() => {});
+
+      fetch('/api/stranger/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: StrangerPublicState | null) => {
+          if (!active || !d) return;
+          if (typeof d.spectatorCount === 'number') setStrangerSpectators(d.spectatorCount);
+          if (typeof d.cueCount === 'number') setStrangerCueCount(d.cueCount);
+          if (includeConfig && d.config) setStrangerConfig(d.config);
+          if (d.activeReveal) setStrangerReveal(d.activeReveal);
+          if (d.doodle !== undefined) setStrangerDoodle(d.doodle);
         })
         .catch(() => {});
     };
@@ -722,13 +763,50 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const dualityTxLink = `${publicOrigin.replace(/\/+$/, '')}/t`;
   const voiceLink = `${publicOrigin.replace(/\/+$/, '')}/v`;
   const notesLink = `${publicOrigin.replace(/\/+$/, '')}/n`;
+  const strangerLink = `${publicOrigin.replace(/\/+$/, '')}/call`;
   const resolvedPreview = resolveActivePresetValue(calcConfig);
   const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
   const hmForceContact = hmContacts.find((c) => c.id === hmConfig.forceContactId) ?? null;
 
+  const updateStrangerConfig = useCallback((patch: Partial<StrangerConfig>) => {
+    setStrangerConfig((prev) => ({ ...prev, ...patch }));
+    fetch('/api/stranger/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).catch(() => {});
+  }, []);
+
+  const setStrangerRevealTarget = useCallback(
+    (
+      kind: StrangerRevealKind,
+      label: string,
+      source: 'manual' | 'deck' | 'calc' | 'notes' | 'doodle' = 'manual'
+    ) => {
+      if (!label.trim()) return;
+      setStrangerReveal({ kind, label: label.trim(), source, updatedAt: Date.now() });
+      fetch('/api/stranger/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, label: label.trim(), source }),
+      }).catch(() => {});
+    },
+    []
+  );
+
+  const clearStrangerDoodle = useCallback(() => {
+    setStrangerDoodle(null);
+    try {
+      window.localStorage.removeItem('stranger_last_doodle_v1');
+    } catch {
+      // ignore
+    }
+    fetch('/api/stranger/doodle/clear', { method: 'POST' }).catch(() => {});
+  }, []);
+
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes',
+    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger',
     url: string
   ) => {
     e.stopPropagation();
@@ -1378,6 +1456,106 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               </div>
             </div>
           </div>
+
+          {/* Trick 9: Stranger Dialer (/stranger <-> /call <-> /sc) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left md:col-span-2">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center">
+                  <PhoneCall className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">
+                  {strangerSpectators > 0 || strangerCueCount > 0
+                    ? `${strangerSpectators} dialer · ${strangerCueCount} cue`
+                    : '09'}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Stranger Dialer
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
+                  Spectator types any random phone number on a native phone-matched dialer (iPhone,
+                  Samsung, Pixel) — rings realistically and connects to your live Stranger (with
+                  Auto-Advance backup queue &amp; live cue screen) or plays your offline recorded
+                  conversation revealing{' '}
+                  <span className="font-semibold text-slate-800">{strangerReveal.label}</span>.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  Mode:{' '}
+                  <span className="font-semibold text-slate-800">
+                    {strangerConfig.mode === 'live_stranger'
+                      ? 'Live Stranger'
+                      : strangerConfig.mode === 'auto_advance'
+                      ? 'Auto-Advance Queue'
+                      : 'Borrowed Phone Offline'}
+                  </span>{' '}
+                  · Cue Link:{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-800">
+                    {baseHost}/sc
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Borrowed Phone / NFC Dialer Link</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/call
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'stranger', strangerLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'stranger' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'stranger' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <button
+                  type="button"
+                  onClick={() => setStrangerSettingsOpen(true)}
+                  className="min-h-[46px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span>Settings</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestEdgeFullscreen();
+                    onSelectTrick('stranger_doodle');
+                  }}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-sm font-semibold inline-flex items-center justify-center shrink-0 whitespace-nowrap transition-colors"
+                >
+                  Doodle
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestEdgeFullscreen();
+                    onSelectTrick('stranger_dialer');
+                  }}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Dialer</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
         </main>
       </div>
 
@@ -1887,6 +2065,72 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                 className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 <span>Save &amp; Open Notepad</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stranger Dialer Settings Sheet */}
+      {strangerSettingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
+          onClick={() => setStrangerSettingsOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Stranger Dialer Settings
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure borrowed phone mode, card/value target, offline recordings &amp; stranger queue
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStrangerSettingsOpen(false)}
+                aria-label="Close stranger settings"
+                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <StrangerSettings
+              config={strangerConfig}
+              activeReveal={strangerReveal}
+              doodle={strangerDoodle}
+              onClearDoodle={clearStrangerDoodle}
+              onUpdateConfig={updateStrangerConfig}
+              onSetReveal={setStrangerRevealTarget}
+            />
+
+            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStrangerSettingsOpen(false);
+                  onSelectTrick('stranger');
+                }}
+                className="min-h-[46px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold shrink-0"
+              >
+                Studio &amp; Cue
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStrangerSettingsOpen(false);
+                  requestEdgeFullscreen();
+                  onSelectTrick('stranger_dialer');
+                }}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                <span>Save &amp; Open Dialer</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

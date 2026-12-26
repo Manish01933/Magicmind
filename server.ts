@@ -40,6 +40,7 @@ import {
 } from './src/server/dualityHub.ts';
 import { VoiceVanishHub, type VoiceVanishConfig } from './src/server/voiceVanishHub.ts';
 import { VoiceNotesHub, type VoiceNotesConfig } from './src/server/voiceNotesHub.ts';
+import { StrangerHub, type StrangerConfig } from './src/server/strangerHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -103,6 +104,7 @@ async function startServer() {
   const dualityHub = new DualityHub();
   const voiceHub = new VoiceVanishHub();
   const voiceNotesHub = new VoiceNotesHub();
+  const strangerHub = new StrangerHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -176,6 +178,10 @@ self.addEventListener('activate', (event) => {
       p === '/video' ||
       p === '/voice' ||
       p === '/notes' ||
+      p === '/stranger' ||
+      p === '/call' ||
+      p === '/doodle' ||
+      p === '/sc' ||
       p === '/s' ||
       p === '/m' ||
       p === '/c' ||
@@ -192,7 +198,8 @@ self.addEventListener('activate', (event) => {
       p.startsWith('/api/hm') ||
       p.startsWith('/api/duality') ||
       p.startsWith('/api/voice') ||
-      p.startsWith('/api/notes')
+      p.startsWith('/api/notes') ||
+      p.startsWith('/api/stranger')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -732,6 +739,79 @@ self.addEventListener('activate', (event) => {
 
   app.get('/api/notes/poll', rateLimit(240, 60_000), (_req, res) => {
     return res.json(voiceNotesHub.pollForSpectator());
+  });
+
+  // =========================================================================
+  // STRANGER DIALER APIs (/stranger <-> /call <-> /sc)
+  // =========================================================================
+  app.get('/api/stranger/state', (_req, res) => {
+    return res.json(strangerHub.getPublicState());
+  });
+
+  app.post('/api/stranger/config', rateLimit(120, 60_000), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? (req.body as Partial<StrangerConfig>) : {};
+    return res.json(strangerHub.updateConfig(body));
+  });
+
+  app.post('/api/stranger/reveal', rateLimit(120, 60_000), (req, res) => {
+    return res.json(
+      strangerHub.setReveal({
+        kind: req.body?.kind,
+        label: req.body?.label,
+        source: req.body?.source,
+      })
+    );
+  });
+
+  app.post('/api/stranger/doodle', rateLimit(180, 60_000), (req, res) => {
+    return res.json(
+      strangerHub.setDoodle({
+        imageDataUrl: req.body?.imageDataUrl,
+        strokesCount: req.body?.strokesCount,
+        detectedLabel: req.body?.detectedLabel,
+        customLabel: req.body?.customLabel,
+      })
+    );
+  });
+
+  app.post('/api/stranger/doodle/clear', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(strangerHub.clearDoodle());
+  });
+
+  app.post('/api/stranger/start-call', rateLimit(120, 60_000), (req, res) => {
+    return res.json(
+      strangerHub.startCall({
+        dialedNumber: req.body?.dialedNumber,
+        modeUsed: req.body?.modeUsed,
+        strangerName: req.body?.strangerName,
+        strangerPhone: req.body?.strangerPhone,
+      })
+    );
+  });
+
+  app.post('/api/stranger/call-status', rateLimit(120, 60_000), (req, res) => {
+    return res.json(strangerHub.updateCallStatus(req.body?.status));
+  });
+
+  app.post('/api/stranger/advance', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(strangerHub.advanceStranger());
+  });
+
+  app.post('/api/stranger/lock', rateLimit(120, 60_000), (req, res) => {
+    const locked = typeof req.body?.locked === 'boolean' ? req.body.locked : true;
+    return res.json(strangerHub.setRoutineLocked(locked));
+  });
+
+  app.post('/api/stranger/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(strangerHub.resetRoutine());
+  });
+
+  app.get('/api/stranger/poll', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(strangerHub.pollForSpectator());
+  });
+
+  app.get('/api/stranger/cue', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(strangerHub.pollForCue());
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1799,6 +1879,71 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      // Stranger Dialer WebSocket channel (/stranger <-> /call <-> /sc)
+      if (type === 'stranger:join') {
+        const sRole = String(msg.role || '');
+        if (sRole === 'magician' || sRole === 'cue') {
+          strangerHub.register(ws, sRole);
+        } else {
+          strangerHub.register(ws, 'spectator');
+        }
+        return;
+      }
+
+      if (type === 'stranger:config' && msg.patch && typeof msg.patch === 'object') {
+        strangerHub.updateConfig(msg.patch as Partial<StrangerConfig>);
+        return;
+      }
+
+      if (type === 'stranger:set_reveal') {
+        strangerHub.setReveal({
+          kind: msg.kind,
+          label: msg.label,
+          source: msg.source,
+        });
+        return;
+      }
+
+      if (type === 'stranger:set_doodle') {
+        strangerHub.setDoodle({
+          imageDataUrl: msg.imageDataUrl,
+          strokesCount: msg.strokesCount,
+          detectedLabel: msg.detectedLabel,
+          customLabel: msg.customLabel,
+        });
+        return;
+      }
+
+      if (type === 'stranger:clear_doodle') {
+        strangerHub.clearDoodle();
+        return;
+      }
+
+      if (type === 'stranger:start_call') {
+        strangerHub.startCall({
+          dialedNumber: msg.dialedNumber,
+          modeUsed: msg.modeUsed,
+          strangerName: msg.strangerName,
+          strangerPhone: msg.strangerPhone,
+        });
+        return;
+      }
+
+      if (type === 'stranger:call_status') {
+        strangerHub.updateCallStatus(msg.status);
+        return;
+      }
+
+      if (type === 'stranger:advance') {
+        strangerHub.advanceStranger();
+        return;
+      }
+
+      if (type === 'stranger:reset') {
+        strangerHub.resetRoutine();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -1828,6 +1973,7 @@ self.addEventListener('activate', (event) => {
       dualityHub.unregister(ws);
       voiceHub.unregister(ws);
       voiceNotesHub.unregister(ws);
+      strangerHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }
