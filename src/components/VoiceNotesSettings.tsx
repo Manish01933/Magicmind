@@ -16,6 +16,37 @@ interface VoiceNotesSettingsProps {
 export function VoiceNotesSettings({ config, onUpdate }: VoiceNotesSettingsProps) {
   return (
     <div className="space-y-4">
+      {/* Spectator Screen Mode (/n) */}
+      <div className="space-y-2">
+        <div>
+          <p className="text-xs font-semibold text-slate-800">Spectator Screen on /n</p>
+          <p className="text-[11px] text-slate-500">
+            Color Pencil Doodle whispers drawn shapes, colors &amp; written words into your headphones
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl">
+          {(
+            [
+              { id: 'doodle', label: 'Color Doodle Pad' },
+              { id: 'notepad', label: 'Classic Notepad' },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => onUpdate({ spectatorMode: m.id })}
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                (config.spectatorMode || 'doodle') === m.id
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Notepad Brand Style */}
       <div className="space-y-2">
         <div>

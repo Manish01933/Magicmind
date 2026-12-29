@@ -1625,16 +1625,14 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
               <div className="space-y-1.5">
                 <h2 className="text-lg font-semibold text-slate-900">
-                  Live Voice Notepad
+                  Live Voice Doodle &amp; Notepad
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
-                  Opens an authentic phone-matched Notepad (Samsung Notes, iPhone Notes, Xiaomi,
-                  OnePlus, or Keep). Long-press to silently capture spoken words or numbers — they
-                  ghost-type live or appear as a prediction saved{' '}
-                  <span className="font-semibold text-slate-800">
-                    {notesConfig.backdateMinutes} mins ago
-                  </span>{' '}
-                  on the spectator&apos;s Notepad.
+                  Spectator opens <span className="font-mono font-semibold text-slate-800">/n</span> for a{' '}
+                  <span className="font-semibold text-slate-800">Color Pencil Doodle Pad</span> (10 colors,
+                  brushes &amp; text tool) or classic Notepad. Every drawn shape, pencil color, and written
+                  word/number whispers word by word into your wired, Bluetooth headphones or earbuds (and
+                  syncs live with <span className="font-mono font-semibold text-slate-800">/magic-air</span>).
                 </p>
                 <p className="text-xs text-slate-500 pt-0.5">
                   Lang:{' '}

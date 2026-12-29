@@ -6,12 +6,29 @@ export type VoiceNotesLang = 'en-IN' | 'hi-IN' | 'en-US';
 export type VoiceNotesCaptureMode = 'all_words' | 'numbers_only' | 'short_lines';
 export type VoiceNotesRevealMode = 'live_typewriter' | 'reveal_on_stop' | 'long_press_spectator';
 export type VoiceNotesAfterAction = 'stay' | 'smoke_google';
+export type VoiceNotesSpectatorMode = 'doodle' | 'notepad';
+export type VoiceNotesEarpieceTrigger = 'on_pause_and_erase' | 'erase_only' | 'live_every_stroke';
+export type VoiceNotesSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 'natural';
 
 export interface VoiceNotesConfig {
   theme: CalcTheme;
+  /** Default spectator interface on /n: Color Pencil Doodle Pad or classic Notepad */
+  spectatorMode: VoiceNotesSpectatorMode;
   language: VoiceNotesLang;
   captureMode: VoiceNotesCaptureMode;
   revealMode: VoiceNotesRevealMode;
+  /** Earpiece whisper trigger mode for doodle drawing/writing/erasing */
+  earpieceTriggerMode: VoiceNotesEarpieceTrigger;
+  /** Earpiece spoken delivery mode */
+  speakMode: VoiceNotesSpeakMode;
+  /** Preferred browser/OS natural human voice URI (blank = auto best neural/Google voice) */
+  selectedVoiceURI: string;
+  /** Speech speed (0.65 - 1.35) */
+  speechRate: number;
+  /** Speech volume (0.15 - 1.0) */
+  speechVolume: number;
+  /** Soft lead-in chime so Bluetooth/earbuds never clip first word */
+  leadChime: boolean;
   /** Note title shown inside the authentic Notepad (blank hides title) */
   noteTitle: string;
   /** How many minutes earlier the prediction note pretends to be saved (0 = current time) */
@@ -24,6 +41,27 @@ export interface VoiceNotesConfig {
   afterRevealAction: VoiceNotesAfterAction;
   /** Seconds before smoke vanish triggers when afterRevealAction === 'smoke_google' */
   vanishDelaySec: number;
+}
+
+export interface VoiceNotesDoodleState {
+  imageDataUrl: string;
+  spokenSummary: string;
+  primaryLabel: string;
+  colorsUsed: string[];
+  writtenText: string;
+  writtenColor: string;
+  strokesCount: number;
+  trigger: 'draw' | 'text' | 'erase';
+  updatedAt: number;
+}
+
+export interface VoiceNotesWhisperEvent {
+  id: string;
+  text: string;
+  rawDetail?: string;
+  trigger: 'draw' | 'text' | 'erase';
+  colorsUsed: string[];
+  timestamp: number;
 }
 
 export type VoiceNotesPhase = 'idle' | 'listening' | 'revealed' | 'vanished';
@@ -46,6 +84,8 @@ export interface VoiceNotesPublicState {
   routineLocked: boolean;
   phase: VoiceNotesPhase;
   session: VoiceNotesSession | null;
+  doodle: VoiceNotesDoodleState | null;
+  whisperLog: VoiceNotesWhisperEvent[];
 }
 
 interface NotesSpectatorEntry {
@@ -79,9 +119,16 @@ function sanitizeLines(raw: unknown): string[] {
 
 export const DEFAULT_VOICE_NOTES_CONFIG: VoiceNotesConfig = {
   theme: 'auto',
+  spectatorMode: 'doodle',
   language: 'en-IN',
   captureMode: 'all_words',
   revealMode: 'live_typewriter',
+  earpieceTriggerMode: 'on_pause_and_erase',
+  speakMode: 'word_by_word',
+  selectedVoiceURI: '',
+  speechRate: 0.9,
+  speechVolume: 0.92,
+  leadChime: true,
   noteTitle: 'Prediction',
   backdateMinutes: 20,
   predictionHeader: '',
@@ -95,6 +142,8 @@ export class VoiceNotesHub {
   private routineLocked = true;
   private phase: VoiceNotesPhase = 'idle';
   private session: VoiceNotesSession | null = null;
+  private doodle: VoiceNotesDoodleState | null = null;
+  private whisperLog: VoiceNotesWhisperEvent[] = [];
   private magicians = new Set<WebSocket>();
   private spectators = new Map<WebSocket, NotesSpectatorEntry>();
 
@@ -111,6 +160,8 @@ export class VoiceNotesHub {
             config: { ...this.session.config },
           }
         : null,
+      doodle: this.doodle ? { ...this.doodle, colorsUsed: [...this.doodle.colorsUsed] } : null,
+      whisperLog: this.whisperLog.slice(0, 30),
     };
   }
 
@@ -153,8 +204,38 @@ export class VoiceNotesHub {
     if (isValidCalcTheme(patch.theme)) {
       this.config.theme = patch.theme;
     }
+    if (patch.spectatorMode === 'doodle' || patch.spectatorMode === 'notepad') {
+      this.config.spectatorMode = patch.spectatorMode;
+    }
     if (patch.language === 'en-IN' || patch.language === 'hi-IN' || patch.language === 'en-US') {
       this.config.language = patch.language;
+    }
+    if (
+      patch.earpieceTriggerMode === 'on_pause_and_erase' ||
+      patch.earpieceTriggerMode === 'erase_only' ||
+      patch.earpieceTriggerMode === 'live_every_stroke'
+    ) {
+      this.config.earpieceTriggerMode = patch.earpieceTriggerMode;
+    }
+    if (
+      patch.speakMode === 'word_by_word' ||
+      patch.speakMode === 'spell_letters' ||
+      patch.speakMode === 'digits' ||
+      patch.speakMode === 'natural'
+    ) {
+      this.config.speakMode = patch.speakMode;
+    }
+    if (typeof patch.selectedVoiceURI === 'string') {
+      this.config.selectedVoiceURI = patch.selectedVoiceURI.slice(0, 160);
+    }
+    if (typeof patch.speechRate === 'number') {
+      this.config.speechRate = clamp(patch.speechRate, 0.65, 1.35);
+    }
+    if (typeof patch.speechVolume === 'number') {
+      this.config.speechVolume = clamp(patch.speechVolume, 0.15, 1.0);
+    }
+    if (typeof patch.leadChime === 'boolean') {
+      this.config.leadChime = patch.leadChime;
     }
     if (
       patch.captureMode === 'all_words' ||
@@ -436,10 +517,87 @@ export class VoiceNotesHub {
     return this.getPublicState();
   }
 
+  pushDoodle(input: {
+    imageDataUrl?: unknown;
+    spokenSummary?: unknown;
+    primaryLabel?: unknown;
+    colorsUsed?: unknown;
+    writtenText?: unknown;
+    writtenColor?: unknown;
+    strokesCount?: unknown;
+    trigger?: unknown;
+  }): { event: VoiceNotesWhisperEvent | null; state: VoiceNotesPublicState } {
+    const rawImg = typeof input.imageDataUrl === 'string' ? input.imageDataUrl : '';
+    const safeImg =
+      /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(rawImg) &&
+      rawImg.length <= 280_000
+        ? rawImg
+        : this.doodle?.imageDataUrl || '';
+
+    const spokenSummary = sanitizeText(input.spokenSummary, 160);
+    const primaryLabel = sanitizeText(input.primaryLabel, 80);
+    const writtenText = sanitizeText(input.writtenText, 120);
+    const writtenColor = sanitizeText(input.writtenColor, 20) || 'Black';
+    const colorsUsed = Array.isArray(input.colorsUsed)
+      ? input.colorsUsed
+          .map((c) => sanitizeText(c, 24))
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+    const strokesCount =
+      typeof input.strokesCount === 'number' && Number.isFinite(input.strokesCount)
+        ? Math.max(0, Math.min(500, Math.round(input.strokesCount)))
+        : 0;
+    const trigger: 'draw' | 'text' | 'erase' =
+      input.trigger === 'erase' || input.trigger === 'text' ? input.trigger : 'draw';
+
+    const now = Date.now();
+    this.doodle = {
+      imageDataUrl: safeImg,
+      spokenSummary,
+      primaryLabel: primaryLabel || spokenSummary || 'Drawing',
+      colorsUsed,
+      writtenText,
+      writtenColor,
+      strokesCount,
+      trigger,
+      updatedAt: now,
+    };
+
+    let whisperEvent: VoiceNotesWhisperEvent | null = null;
+    if (spokenSummary) {
+      whisperEvent = {
+        id: `vnd_${now.toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+        text: spokenSummary,
+        rawDetail: colorsUsed.length ? colorsUsed.join(', ') : undefined,
+        trigger,
+        colorsUsed,
+        timestamp: now,
+      };
+      this.whisperLog.unshift(whisperEvent);
+      if (this.whisperLog.length > 30) this.whisperLog.length = 30;
+    }
+
+    const state = this.getPublicState();
+    for (const ws of this.magicians) {
+      this.send(ws, { type: 'notes:doodle_event', event: whisperEvent, state });
+    }
+    return { event: whisperEvent, state };
+  }
+
+  clearDoodle(): VoiceNotesPublicState {
+    this.doodle = null;
+    this.whisperLog = [];
+    this.broadcastMagicians();
+    return this.getPublicState();
+  }
+
   resetRoutine(): VoiceNotesPublicState {
     this.routineLocked = true;
     this.phase = 'idle';
     this.session = null;
+    this.doodle = null;
+    this.whisperLog = [];
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
         type: 'notes:reset',

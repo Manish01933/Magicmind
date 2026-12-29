@@ -6,11 +6,15 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  Headphones,
   Mic,
   MicOff,
+  Play,
+  QrCode,
   RotateCcw,
   Smartphone,
-  QrCode,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { isValidCalcTheme, type ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
@@ -18,8 +22,22 @@ import {
   DEFAULT_VOICE_NOTES_CONFIG,
   type VoiceNotesCaptureMode,
   type VoiceNotesConfig,
+  type VoiceNotesEarpieceTrigger,
   type VoiceNotesPublicState,
+  type VoiceNotesSpeakMode,
+  type VoiceNotesWhisperEvent,
 } from '../server/voiceNotesHub.ts';
+import {
+  buildEarpieceChunks,
+  earpiecePauseMs,
+  fetchHumanTtsUrl,
+  pickBestEarpieceVoice,
+  playEarpieceLeadChime,
+  playHumanAudioClip,
+  primeHumanAudioElement,
+  scoreEarpieceVoice,
+  startEarpieceKeepAlive,
+} from '../lib/earpieceVoice.ts';
 import {
   detectDeviceCalcThemeAsync,
   detectDeviceCalcThemeSync,
@@ -106,6 +124,8 @@ export function MagicVoiceNotesMagician({
     routineLocked: true,
     phase: 'idle',
     session: null,
+    doodle: null,
+    whisperLog: [],
   });
 
   const [controlsUnlocked, setControlsUnlocked] = useState(false);
@@ -114,6 +134,8 @@ export function MagicVoiceNotesMagician({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [showPreview, setShowPreview] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [earpieceArmed, setEarpieceArmed] = useState(false);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [localDeviceTheme, setLocalDeviceTheme] = useState<ResolvedCalcTheme>(() =>
     detectDeviceCalcThemeSync()
   );
@@ -146,6 +168,17 @@ export function MagicVoiceNotesMagician({
   const configDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLineCountRef = useRef(0);
   const speechSupported = useMemo(() => Boolean(getSpeechCtor()), []);
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const keepAliveOscRef = useRef<OscillatorNode | null>(null);
+  const humanAudioRef = useRef<HTMLAudioElement | null>(null);
+  const spokenIdsRef = useRef<Set<string>>(new Set());
+  const queueTokenRef = useRef<number>(0);
+  const queueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const earpieceArmedRef = useRef<boolean>(earpieceArmed);
+  earpieceArmedRef.current = earpieceArmed;
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  voicesRef.current = availableVoices;
 
   const vibratePocket = useCallback(
     (pattern: number | number[], force = false) => {
@@ -217,6 +250,167 @@ export function MagicVoiceNotesMagician({
     requestEdgeFullscreen();
   }, []);
 
+  // Reactive human/neural browser voices for wired, Bluetooth & earbuds whisper
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const refresh = () => {
+      const list = synth.getVoices();
+      if (list.length > 0) {
+        const sorted = [...list].sort(
+          (a, b) =>
+            scoreEarpieceVoice(b, configRef.current.language) -
+            scoreEarpieceVoice(a, configRef.current.language)
+        );
+        setAvailableVoices(sorted);
+      }
+    };
+    refresh();
+    synth.onvoiceschanged = refresh;
+    return () => {
+      if (synth.onvoiceschanged === refresh) synth.onvoiceschanged = null;
+    };
+  }, []);
+
+  const speakWhisperText = useCallback(
+    (rawText: string, overrideMode?: VoiceNotesSpeakMode) => {
+      const cfg = configRef.current;
+      const mode = overrideMode || cfg.speakMode || 'word_by_word';
+      const chunks = buildEarpieceChunks(rawText, mode);
+      if (chunks.length === 0) return;
+
+      const myToken = ++queueTokenRef.current;
+      if (queueTimerRef.current) {
+        clearTimeout(queueTimerRef.current);
+        queueTimerRef.current = null;
+      }
+
+      try {
+        humanAudioRef.current?.pause();
+      } catch {
+        // ignore
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        } catch {
+          // ignore
+        }
+      }
+
+      if (cfg.leadChime !== false) {
+        audioCtxRef.current = playEarpieceLeadChime(audioCtxRef.current, cfg.speechVolume ?? 0.92);
+      }
+
+      const pauseMs = earpiecePauseMs(mode);
+      const prefetchedUrls = chunks.map((chunk) => fetchHumanTtsUrl(chunk, cfg.language));
+
+      const waitMs = (ms: number) =>
+        new Promise<void>((resolve) => {
+          queueTimerRef.current = setTimeout(resolve, ms);
+        });
+
+      const speakFallback = (chunk: string) =>
+        new Promise<void>((resolve) => {
+          if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+            resolve();
+            return;
+          }
+          try {
+            const voices = voicesRef.current.length
+              ? voicesRef.current
+              : window.speechSynthesis.getVoices();
+            const voice = pickBestEarpieceVoice(voices, cfg.language, cfg.selectedVoiceURI || '');
+            const u = new SpeechSynthesisUtterance(chunk);
+            u.lang = voice?.lang || cfg.language;
+            if (voice) u.voice = voice;
+            u.rate = cfg.speechRate || 0.94;
+            u.pitch = 1.0;
+            u.volume = cfg.speechVolume ?? 0.92;
+            u.onend = () => resolve();
+            u.onerror = () => resolve();
+            window.speechSynthesis.speak(u);
+          } catch {
+            resolve();
+          }
+        });
+
+      const runQueue = async () => {
+        if (cfg.leadChime !== false) await waitMs(180);
+        for (let idx = 0; idx < chunks.length; idx++) {
+          if (queueTokenRef.current !== myToken) return;
+          const mp3Url = await prefetchedUrls[idx];
+          if (queueTokenRef.current !== myToken) return;
+          let playedHd = false;
+          if (mp3Url) {
+            humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+            playedHd = await playHumanAudioClip(
+              humanAudioRef.current,
+              mp3Url,
+              cfg.speechRate || 0.94,
+              cfg.speechVolume ?? 0.92
+            );
+          }
+          if (queueTokenRef.current !== myToken) return;
+          if (!playedHd) {
+            await speakFallback(chunks[idx]);
+          }
+          if (queueTokenRef.current !== myToken) return;
+          if (idx + 1 < chunks.length) await waitMs(pauseMs);
+        }
+      };
+
+      void runQueue();
+    },
+    []
+  );
+
+  const handleIncomingDoodleWhisper = useCallback(
+    (ev: VoiceNotesWhisperEvent | null | undefined) => {
+      if (!ev || !ev.id || !ev.text) return;
+      if (spokenIdsRef.current.has(ev.id)) return;
+      spokenIdsRef.current.add(ev.id);
+      if (!earpieceArmedRef.current) return;
+
+      const trigMode = configRef.current.earpieceTriggerMode || 'on_pause_and_erase';
+      if (trigMode === 'erase_only' && ev.trigger !== 'erase') return;
+
+      speakWhisperText(ev.text);
+    },
+    [speakWhisperText]
+  );
+
+  const toggleEarpieceArmed = useCallback(() => {
+    if (earpieceArmed) {
+      setEarpieceArmed(false);
+      queueTokenRef.current += 1;
+      if (queueTimerRef.current) {
+        clearTimeout(queueTimerRef.current);
+        queueTimerRef.current = null;
+      }
+      if (keepAliveOscRef.current) {
+        try {
+          keepAliveOscRef.current.stop();
+        } catch {
+          // ignore
+        }
+        keepAliveOscRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      return;
+    }
+
+    setEarpieceArmed(true);
+    earpieceArmedRef.current = true;
+    const { ctx, osc } = startEarpieceKeepAlive(audioCtxRef.current);
+    audioCtxRef.current = ctx;
+    if (osc) keepAliveOscRef.current = osc;
+    speakWhisperText('Doodle earpiece ready', 'natural');
+  }, [earpieceArmed, speakWhisperText]);
+
   // WebSocket + initial HTTP state sync
   useEffect(() => {
     let cancelled = false;
@@ -226,7 +420,10 @@ export function MagicVoiceNotesMagician({
     fetch('/api/notes/state', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: VoiceNotesPublicState | null) => {
-        if (!cancelled && d?.config) setHubState(d);
+        if (!cancelled && d?.config) {
+          d.whisperLog?.forEach((e) => spokenIdsRef.current.add(e.id));
+          setHubState(d);
+        }
       })
       .catch(() => {});
 
@@ -246,8 +443,19 @@ export function MagicVoiceNotesMagician({
           const msg = JSON.parse(String(ev.data)) as {
             type?: string;
             state?: VoiceNotesPublicState;
+            event?: VoiceNotesWhisperEvent | null;
           };
-          if (msg.type === 'notes:state' && msg.state) {
+          if (msg.type === 'notes:doodle_event') {
+            if (msg.state) {
+              setHubState((prev) => ({
+                ...msg.state!,
+                config: isValidCalcTheme(msg.state?.config?.theme)
+                  ? msg.state!.config
+                  : prev.config,
+              }));
+            }
+            handleIncomingDoodleWhisper(msg.event);
+          } else if (msg.type === 'notes:state' && msg.state) {
             setHubState((prev) => ({
               ...msg.state!,
               config: isValidCalcTheme(msg.state?.config?.theme)
@@ -269,6 +477,8 @@ export function MagicVoiceNotesMagician({
 
     return () => {
       cancelled = true;
+      queueTokenRef.current += 1;
+      if (queueTimerRef.current) clearTimeout(queueTimerRef.current);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (configDebounceRef.current) clearTimeout(configDebounceRef.current);
       listeningRef.current = false;
@@ -277,9 +487,17 @@ export function MagicVoiceNotesMagician({
       } catch {
         // ignore
       }
+      if (keepAliveOscRef.current) {
+        try {
+          keepAliveOscRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      audioCtxRef.current?.close().catch(() => {});
       ws?.close();
     };
-  }, []);
+  }, [handleIncomingDoodleWhisper]);
 
   const updateConfig = useCallback((patch: Partial<VoiceNotesConfig>) => {
     setHubState((prev) => ({ ...prev, config: { ...prev.config, ...patch } }));
@@ -615,11 +833,11 @@ export function MagicVoiceNotesMagician({
             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Live Voice Notepad
+                  Live Voice Doodle &amp; Notepad
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {hubState.spectatorCount > 0
-                    ? `${hubState.spectatorCount} Spectator Notepad Connected on /n`
+                    ? `${hubState.spectatorCount} Spectator Connected on /n`
                     : 'Waiting for spectator phone on /n'}
                 </p>
               </div>
@@ -658,21 +876,191 @@ export function MagicVoiceNotesMagician({
               </button>
             </div>
 
+            {/* Wired / Bluetooth / Earbuds Doodle Whisper Panel */}
+            <div className="rounded-2xl bg-slate-900 text-white p-3.5 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      earpieceArmed
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    {earpieceArmed ? (
+                      <Headphones className="w-4 h-4" />
+                    ) : (
+                      <VolumeX className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-white">
+                      {earpieceArmed
+                        ? 'Earbuds Whisper Live'
+                        : 'Connect Headphones / Earbuds'}
+                    </p>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      Wired, Bluetooth headphones &amp; earbuds speak color + shape + words one by one.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={toggleEarpieceArmed}
+                  className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition ${
+                    earpieceArmed
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-emerald-400 text-slate-950'
+                  }`}
+                >
+                  {earpieceArmed ? 'Stop Whisper' : 'Start Earbuds'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => speakWhisperText('Red Heart, Blue 458')}
+                  className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Test Voice</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <label className="space-y-1">
+                  <span className="text-slate-300">When to Whisper</span>
+                  <select
+                    value={hubState.config.earpieceTriggerMode || 'on_pause_and_erase'}
+                    onChange={(e) =>
+                      updateConfig({
+                        earpieceTriggerMode: e.target.value as VoiceNotesEarpieceTrigger,
+                      })
+                    }
+                    className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
+                  >
+                    <option value="on_pause_and_erase">After Pause &amp; On Erase</option>
+                    <option value="erase_only">Erase Only (After Clear)</option>
+                    <option value="live_every_stroke">Live Every Stroke</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-slate-300">Delivery Style</span>
+                  <select
+                    value={hubState.config.speakMode || 'word_by_word'}
+                    onChange={(e) =>
+                      updateConfig({ speakMode: e.target.value as VoiceNotesSpeakMode })
+                    }
+                    className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
+                  >
+                    <option value="word_by_word">Word by Word</option>
+                    <option value="spell_letters">Spell Letters</option>
+                    <option value="digits">Digits One by One</option>
+                    <option value="natural">Natural Phrase</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1 text-[11px]">
+                <span className="text-slate-300">Human Voice</span>
+                <select
+                  value={hubState.config.selectedVoiceURI || ''}
+                  onChange={(e) => updateConfig({ selectedVoiceURI: e.target.value })}
+                  className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
+                >
+                  <option value="">Auto (Best Natural Voice)</option>
+                  {[...availableVoices]
+                    .sort(
+                      (a, b) =>
+                        scoreEarpieceVoice(b, hubState.config.language) -
+                        scoreEarpieceVoice(a, hubState.config.language)
+                    )
+                    .slice(0, 25)
+                    .map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                </select>
+              </label>
+
+              {/* Live Doodle Thumbnail & Detected Color/Shape */}
+              {hubState.doodle && (
+                <div className="rounded-xl bg-white text-slate-900 p-2.5 flex items-center gap-3">
+                  {hubState.doodle.imageDataUrl && (
+                    <img
+                      src={hubState.doodle.imageDataUrl}
+                      alt="Spectator doodle preview"
+                      className="w-16 h-16 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {hubState.doodle.spokenSummary || hubState.doodle.primaryLabel}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {hubState.doodle.colorsUsed.length
+                        ? `Colors: ${hubState.doodle.colorsUsed.join(', ')}`
+                        : 'Drawing'}
+                      {hubState.doodle.trigger === 'erase' ? ' · Erased' : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      speakWhisperText(
+                        hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || ''
+                      )
+                    }
+                    className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0"
+                    aria-label="Replay doodle whisper"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {hubState.whisperLog.length > 0 && (
+                <div className="max-h-28 overflow-y-auto space-y-1 pt-1 border-t border-white/10">
+                  {hubState.whisperLog.slice(0, 6).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 text-[11px] text-slate-200 bg-white/5 rounded-lg px-2.5 py-1.5"
+                    >
+                      <span className="truncate">
+                        {item.text}
+                        {item.trigger === 'erase' ? ' (Erased)' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => speakWhisperText(item.text)}
+                        className="text-emerald-300 hover:underline shrink-0"
+                      >
+                        Play
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Mic Permission & Live Voice Controls */}
-            <div className="rounded-2xl bg-slate-900 text-white p-3.5 space-y-2.5">
+            <div className="rounded-2xl bg-slate-100 text-slate-900 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-white">
+                  <p className="text-xs font-semibold text-slate-900">
                     Secret Microphone Capture
                   </p>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
+                  <p className="text-[11px] text-slate-600 mt-0.5">
                     {speechSupported ? micStatus : 'Browser speech API unavailable — use manual line'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handlePrimeMic()}
-                  className="min-h-[34px] px-3 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-medium text-white shrink-0"
+                  className="min-h-[34px] px-3 rounded-lg bg-slate-900 text-xs font-medium text-white shrink-0"
                 >
                   Allow Mic
                 </button>
@@ -683,7 +1071,7 @@ export function MagicVoiceNotesMagician({
                   type="button"
                   onClick={toggleVoiceCapture}
                   className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
-                    isListening ? 'bg-rose-500 text-white' : 'bg-white text-slate-900'
+                    isListening ? 'bg-rose-500 text-white' : 'bg-white text-slate-900 border border-slate-200'
                   }`}
                 >
                   {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -692,7 +1080,7 @@ export function MagicVoiceNotesMagician({
                 <button
                   type="button"
                   onClick={() => stopListeningAndReveal(true)}
-                  className="min-h-[42px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  className="min-h-[42px] px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                 >
                   <Eye className="w-4 h-4" />
                   <span>Reveal Now</span>
@@ -700,7 +1088,7 @@ export function MagicVoiceNotesMagician({
               </div>
 
               {liveTranscript && (
-                <div className="rounded-xl bg-white/10 p-2.5 text-[11px] text-slate-100 leading-relaxed max-h-24 overflow-y-auto">
+                <div className="rounded-xl bg-white border border-slate-200 p-2.5 text-[11px] text-slate-800 leading-relaxed max-h-24 overflow-y-auto">
                   {liveTranscript}
                 </div>
               )}
@@ -711,11 +1099,11 @@ export function MagicVoiceNotesMagician({
                   value={manualLine}
                   onChange={(e) => setManualLine(e.target.value)}
                   placeholder="Optional backup line / word..."
-                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder:text-slate-400 focus:outline-none"
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="min-h-[38px] px-3 rounded-xl bg-white text-slate-900 text-xs font-semibold shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0"
                 >
                   Send
                 </button>
@@ -726,7 +1114,7 @@ export function MagicVoiceNotesMagician({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-700">
-                  Spectator Notepad Link (/n)
+                  Spectator Doodle / Notepad Link (/n)
                 </span>
                 <span
                   className={`text-xs font-medium inline-flex items-center gap-1.5 ${

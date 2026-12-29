@@ -7,8 +7,12 @@ export type MagicAirEventKind =
   | 'calc_typing'
   | 'search_submit'
   | 'search_typing'
-  | 'erase_reveal';
+  | 'erase_reveal'
+  | 'doodle_reveal';
 export type MagicAirSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 'natural';
+export type MagicAirWordsMode = 'letter_by_letter' | 'word_by_word' | 'full_word';
+export type MagicAirNumbersMode = 'digits' | 'natural';
+export type MagicAirVoiceEngine = 'human_hd' | 'device';
 export type MagicAirTriggerMode = 'erase_only' | 'submit_and_erase' | 'live_typing';
 export type MagicAirLanguage = 'en-IN' | 'hi-IN' | 'en-US';
 
@@ -16,6 +20,10 @@ export interface MagicAirConfig {
   spectatorMode: MagicAirSpectatorMode;
   triggerMode: MagicAirTriggerMode;
   speakMode: MagicAirSpeakMode;
+  wordsSpeakMode: MagicAirWordsMode;
+  numbersSpeakMode: MagicAirNumbersMode;
+  voiceEngine: MagicAirVoiceEngine;
+  chunkPauseMs: number;
   speakTyping: boolean;
   language: MagicAirLanguage;
   selectedVoiceURI: string;
@@ -46,11 +54,15 @@ export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
   spectatorMode: 'browser',
   triggerMode: 'submit_and_erase',
   speakMode: 'word_by_word',
+  wordsSpeakMode: 'letter_by_letter',
+  numbersSpeakMode: 'digits',
+  voiceEngine: 'human_hd',
+  chunkPauseMs: 380,
   speakTyping: false,
   language: 'en-IN',
   selectedVoiceURI: '',
-  speechRate: 0.9,
-  speechVolume: 0.92,
+  speechRate: 0.94,
+  speechVolume: 0.95,
   repeatCount: 1,
   leadChime: true,
   showRealisticResults: true,
@@ -105,6 +117,22 @@ export class MagicAirHub {
       patch.speakMode === 'natural'
     ) {
       this.config.speakMode = patch.speakMode;
+    }
+    if (
+      patch.wordsSpeakMode === 'letter_by_letter' ||
+      patch.wordsSpeakMode === 'word_by_word' ||
+      patch.wordsSpeakMode === 'full_word'
+    ) {
+      this.config.wordsSpeakMode = patch.wordsSpeakMode;
+    }
+    if (patch.numbersSpeakMode === 'digits' || patch.numbersSpeakMode === 'natural') {
+      this.config.numbersSpeakMode = patch.numbersSpeakMode;
+    }
+    if (patch.voiceEngine === 'human_hd' || patch.voiceEngine === 'device') {
+      this.config.voiceEngine = patch.voiceEngine;
+    }
+    if (typeof patch.chunkPauseMs === 'number' && Number.isFinite(patch.chunkPauseMs)) {
+      this.config.chunkPauseMs = Math.round(Math.max(150, Math.min(1200, patch.chunkPauseMs)));
     }
     if (typeof patch.selectedVoiceURI === 'string') {
       this.config.selectedVoiceURI = patch.selectedVoiceURI.slice(0, 160);

@@ -11,6 +11,10 @@ import {
   detectDeviceCalcThemeSync,
 } from './CalculatorFace.tsx';
 import { VoiceNotesFace } from './VoiceNotesFace.tsx';
+import {
+  VoiceNotesDoodlePad,
+  type DoodleEmitPayload,
+} from './VoiceNotesDoodlePad.tsx';
 import { VoiceVanishSmokeCanvas } from './VoiceVanishSmokeCanvas.tsx';
 import {
   exitEdgeFullscreen,
@@ -72,21 +76,23 @@ export function MagicVoiceNotesSpectator({
     };
   }, []);
 
+  const isDoodleMode = config.spectatorMode !== 'notepad';
+
   useEffect(() => {
     if (simulated || typeof document === 'undefined') return;
     const prevTitle = document.title;
     const prevBg = document.body.style.backgroundColor;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     const prevMeta = themeMeta?.getAttribute('content') || '#FFFFFF';
-    document.title = 'Notes';
-    document.body.style.backgroundColor = '#121212';
-    themeMeta?.setAttribute('content', '#121212');
+    document.title = isDoodleMode ? 'Doodle' : 'Notes';
+    document.body.style.backgroundColor = isDoodleMode ? '#FFFFFF' : '#121212';
+    themeMeta?.setAttribute('content', isDoodleMode ? '#FFFFFF' : '#121212');
     return () => {
       document.title = prevTitle;
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevMeta);
     };
-  }, [simulated]);
+  }, [simulated, isDoodleMode]);
 
   const { enforceLockGesture } = useRoutineScreenLock({
     locked: !simulated && phase !== 'vanished',
@@ -454,6 +460,19 @@ export function MagicVoiceNotesSpectator({
     }, 180);
   };
 
+  const handleEmitDoodle = useCallback((payload: DoodleEmitPayload) => {
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'notes:doodle', ...payload }));
+    } else {
+      fetch('/api/notes/doodle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    }
+  }, []);
+
   const containerClass = simulated
     ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-[#121212] border border-slate-800'
     : 'fixed inset-0 w-full h-[100dvh] overflow-hidden bg-[#121212]';
@@ -480,6 +499,31 @@ export function MagicVoiceNotesSpectator({
             </button>
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (isDoodleMode && !showMagicContent) {
+    return (
+      <div
+        className={
+          simulated
+            ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-white border border-slate-200'
+            : 'fixed inset-0 w-full h-[100dvh] overflow-hidden bg-white'
+        }
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <VoiceNotesDoodlePad
+          compact={simulated}
+          triggerMode={config.earpieceTriggerMode}
+          onEmitDoodle={handleEmitDoodle}
+          onPointerInteract={() => {
+            if (!simulated) {
+              primeVanishSound();
+              enforceLockGesture();
+            }
+          }}
+        />
       </div>
     );
   }

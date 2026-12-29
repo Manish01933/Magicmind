@@ -101,9 +101,105 @@ function countTopDipsForHeart(stroke: DoodleStroke, cy: number, height: number):
   return topPeaks >= 2 && leftPeak && rightPeak && (sawMiddleDip || bottomNarrow) && stroke[0].y < upperBand + height * 0.45;
 }
 
+export interface DoodlePencilColor {
+  hex: string;
+  name: string;
+}
+
+export const DOODLE_PENCIL_COLORS: DoodlePencilColor[] = [
+  { hex: '#111827', name: 'Black' },
+  { hex: '#EF4444', name: 'Red' },
+  { hex: '#2563EB', name: 'Blue' },
+  { hex: '#16A34A', name: 'Green' },
+  { hex: '#EAB308', name: 'Yellow' },
+  { hex: '#F97316', name: 'Orange' },
+  { hex: '#9333EA', name: 'Purple' },
+  { hex: '#EC4899', name: 'Pink' },
+  { hex: '#92400E', name: 'Brown' },
+  { hex: '#06B6D4', name: 'Cyan' },
+];
+
+export function getPencilColorName(hex?: string): string {
+  if (!hex) return 'Black';
+  const normalized = hex.trim().toLowerCase();
+  const exact = DOODLE_PENCIL_COLORS.find((c) => c.hex.toLowerCase() === normalized);
+  if (exact) return exact.name;
+
+  // Map legacy Stranger colors or arbitrary hex codes by closest RGB distance
+  const legacy: Record<string, string> = {
+    '#dc2626': 'Red',
+    '#ff0000': 'Red',
+    '#0000ff': 'Blue',
+    '#00ff00': 'Green',
+    '#000000': 'Black',
+    '#ffffff': 'White',
+  };
+  if (legacy[normalized]) return legacy[normalized];
+
+  const m = normalized.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/);
+  if (!m) return 'Black';
+  const r = parseInt(m[1], 16);
+  const g = parseInt(m[2], 16);
+  const b = parseInt(m[3], 16);
+
+  let best = 'Black';
+  let bestDist = Infinity;
+  for (const c of DOODLE_PENCIL_COLORS) {
+    const cm = c.hex.toLowerCase().match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/);
+    if (!cm) continue;
+    const dr = r - parseInt(cm[1], 16);
+    const dg = g - parseInt(cm[2], 16);
+    const db = b - parseInt(cm[3], 16);
+    const d = dr * dr + dg * dg + db * db;
+    if (d < bestDist) {
+      bestDist = d;
+      best = c.name;
+    }
+  }
+  return best;
+}
+
+function isMostlyStraight(stroke: DoodleStroke): boolean {
+  if (stroke.length < 2) return false;
+  const chord = dist(stroke[0], stroke[stroke.length - 1]);
+  const len = strokeLength(stroke);
+  return len > 12 && chord / len > 0.86;
+}
+
+function isCheckmark(stroke: DoodleStroke): boolean {
+  if (stroke.length < 5) return false;
+  const box = getBBox([stroke]);
+  let minYIdx = 0;
+  for (let i = 1; i < stroke.length; i++) {
+    if (stroke[i].y > stroke[minYIdx].y) minYIdx = i; // lowest visual point
+  }
+  if (minYIdx < 1 || minYIdx >= stroke.length - 1) return false;
+  const start = stroke[0];
+  const dip = stroke[minYIdx];
+  const end = stroke[stroke.length - 1];
+  const goesDownLeft = dip.y - start.y > box.height * 0.35 && dip.x >= start.x - box.width * 0.1;
+  const goesUpRight = dip.y - end.y > box.height * 0.65 && end.x - dip.x > box.width * 0.35;
+  return goesDownLeft && goesUpRight && end.y < start.y + box.height * 0.25;
+}
+
+function isDiamond(stroke: DoodleStroke, box: ReturnType<typeof getBBox>): boolean {
+  if (stroke.length < 8) return false;
+  const nearTop = stroke.some((p) => p.y < box.minY + box.height * 0.16 && Math.abs(p.x - box.cx) < box.width * 0.2);
+  const nearBot = stroke.some((p) => p.y > box.maxY - box.height * 0.16 && Math.abs(p.x - box.cx) < box.width * 0.2);
+  const nearLeft = stroke.some((p) => p.x < box.minX + box.width * 0.16 && Math.abs(p.y - box.cy) < box.height * 0.2);
+  const nearRight = stroke.some((p) => p.x > box.maxX - box.width * 0.16 && Math.abs(p.y - box.cy) < box.height * 0.2);
+  const cornersEmpty = !stroke.some(
+    (p) =>
+      (p.x < box.minX + box.width * 0.18 && p.y < box.minY + box.height * 0.18) ||
+      (p.x > box.maxX - box.width * 0.18 && p.y > box.maxY - box.height * 0.18)
+  );
+  return nearTop && nearBot && nearLeft && nearRight && cornersEmpty;
+}
+
 /**
  * Fast offline geometric doodle recognizer for common mentalism drawings:
- * Circle, Square, Triangle, Heart, Star, House/Hut, Line, or Writing/Number.
+ * Circle, Oval, Square, Rectangle, Diamond, Triangle, Heart, Star, House,
+ * Sun, Smiley Face, Cross/Plus, Checkmark, Line/Arrow, or Writing/Number.
  */
 export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
   const valid = strokes.filter((s) => s.length >= 2);
@@ -112,6 +208,59 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
   const box = getBBox(valid);
   const diag = Math.hypot(box.width, box.height);
   const aspect = box.width / box.height;
+
+  // Cross / Plus: 2 intersecting straight strokes (one horizontal, one vertical)
+  if (valid.length === 2 && isMostlyStraight(valid[0]) && isMostlyStraight(valid[1])) {
+    const b0 = getBBox([valid[0]]);
+    const b1 = getBBox([valid[1]]);
+    const s0Horiz = b0.width > b0.height * 1.8;
+    const s0Vert = b0.height > b0.width * 1.8;
+    const s1Horiz = b1.width > b1.height * 1.8;
+    const s1Vert = b1.height > b1.width * 1.8;
+    if ((s0Horiz && s1Vert) || (s0Vert && s1Horiz)) {
+      return { label: 'Plus Cross', confidence: 0.84 };
+    }
+    const diag0 = Math.abs(b0.width - b0.height) < Math.max(b0.width, b0.height) * 0.45;
+    const diag1 = Math.abs(b1.width - b1.height) < Math.max(b1.width, b1.height) * 0.45;
+    if (diag0 && diag1) {
+      return { label: 'X Cross', confidence: 0.8 };
+    }
+  }
+
+  // Smiley face or Sun (dominant outer loop + multiple small inner/outer strokes)
+  if (valid.length >= 3 && valid.length <= 16) {
+    const main = valid.reduce((a, b) => (strokeLength(a) >= strokeLength(b) ? a : b));
+    const mb = getBBox([main]);
+    const mainRadii = main.map((p) => dist(p, { x: mb.cx, y: mb.cy }));
+    const mMean = mainRadii.reduce((a, b) => a + b, 0) / mainRadii.length;
+    const mStd = Math.sqrt(mainRadii.reduce((a, r) => a + (r - mMean) ** 2, 0) / mainRadii.length) / Math.max(1, mMean);
+    const closedMain = dist(main[0], main[main.length - 1]) < Math.hypot(mb.width, mb.height) * 0.34;
+
+    if (mStd < 0.25 && closedMain) {
+      const others = valid.filter((s) => s !== main);
+      const insideCount = others.filter((s) => {
+        const sb = getBBox([s]);
+        return (
+          sb.cx > mb.minX + mb.width * 0.12 &&
+          sb.cx < mb.maxX - mb.width * 0.12 &&
+          sb.cy > mb.minY + mb.height * 0.12 &&
+          sb.cy < mb.maxY - mb.height * 0.12
+        );
+      }).length;
+      const outsideRayCount = others.filter((s) => {
+        const sb = getBBox([s]);
+        const dCenter = Math.hypot(sb.cx - mb.cx, sb.cy - mb.cy);
+        return dCenter > mMean * 0.9 && isMostlyStraight(s);
+      }).length;
+
+      if (insideCount >= 2 && insideCount <= 5 && others.length <= 6) {
+        return { label: 'Smiley Face', confidence: 0.8 };
+      }
+      if (outsideRayCount >= 4) {
+        return { label: 'Sun', confidence: 0.82 };
+      }
+    }
+  }
 
   // Multiple separated small strokes usually indicate handwritten text or numbers
   if (valid.length >= 4) {
@@ -122,7 +271,7 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
     }
   }
 
-  // House / Hut heuristic: 2-5 strokes where a triangular roof sits above a square/rect base
+  // House / Hut heuristic: 2-6 strokes where a triangular roof sits above a square/rect base
   if (valid.length >= 2 && valid.length <= 6 && aspect > 0.65 && aspect < 1.5) {
     const hasTopPeak = valid.some((s) => {
       const sb = getBBox([s]);
@@ -140,13 +289,17 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
   // Analyze primary dominant stroke (or merged contour)
   const main = valid.reduce((a, b) => (strokeLength(a) >= strokeLength(b) ? a : b));
   const len = strokeLength(main);
-  if (len < 20) return { label: 'Dot / Mark', confidence: 0.5 };
+  if (len < 16) return { label: 'Dot / Mark', confidence: 0.5 };
+
+  if (valid.length === 1 && isCheckmark(main)) {
+    return { label: 'Checkmark', confidence: 0.78 };
+  }
 
   const closedGap = dist(main[0], main[main.length - 1]);
   const isClosed = closedGap < diag * 0.32 || valid.length === 2;
 
   if (!isClosed && len < diag * 1.2) {
-    return { label: 'Line / Arrow', confidence: 0.62 };
+    return { label: valid.length >= 2 ? 'Arrow' : 'Line', confidence: 0.66 };
   }
 
   if (countTopDipsForHeart(main, box.cy, box.height) && valid.length <= 2) {
@@ -156,15 +309,19 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
     }
   }
 
-  // Check radial variance around center to identify Circle / Round
+  // Check radial variance around center to identify Circle / Oval
   const radii = main.map((p) => dist(p, { x: box.cx, y: box.cy }));
   const meanR = radii.reduce((a, b) => a + b, 0) / radii.length;
   const variance = radii.reduce((a, r) => a + (r - meanR) ** 2, 0) / radii.length;
   const relStd = Math.sqrt(variance) / Math.max(1, meanR);
   const corners = countSharpCorners(main, 58);
 
-  if (valid.length === 1 && relStd < 0.22 && aspect > 0.68 && aspect < 1.48 && corners <= 2) {
+  if (valid.length === 1 && relStd < 0.22 && aspect > 0.72 && aspect < 1.38 && corners <= 2) {
     return { label: 'Circle', confidence: 0.88 };
+  }
+
+  if (valid.length === 1 && relStd < 0.3 && isClosed && corners <= 2 && (aspect <= 0.72 || aspect >= 1.38)) {
+    return { label: 'Oval', confidence: 0.76 };
   }
 
   if (corners >= 7 && corners <= 12 && isClosed) {
@@ -176,6 +333,9 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
   }
 
   if (corners >= 4 && corners <= 6 && isClosed && aspect > 0.55 && aspect < 1.8) {
+    if (isDiamond(main, box)) {
+      return { label: 'Diamond', confidence: 0.79 };
+    }
     return { label: aspect > 1.32 || aspect < 0.74 ? 'Rectangle' : 'Square', confidence: 0.8 };
   }
 
@@ -184,6 +344,102 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
   }
 
   return { label: 'Drawing', confidence: 0.55 };
+}
+
+export interface ColoredDoodleItem {
+  color: string;
+  label: string;
+}
+
+export interface ColoredDoodleAnalysis {
+  items: ColoredDoodleItem[];
+  colorsUsed: string[];
+  primaryLabel: string;
+  spokenSummary: string;
+}
+
+/**
+ * Analyzes strokes grouped by pencil color + optional typed word/value so the magician
+ * hears both the exact pencil color AND the shape/word (e.g. "Red Heart", "Blue Lion").
+ */
+export function analyzeColoredDoodle(
+  strokes: DoodleStroke[],
+  strokeColors: string[],
+  writtenText = '',
+  writtenColor = '#111827'
+): ColoredDoodleAnalysis {
+  const byColor = new Map<string, DoodleStroke[]>();
+  const colorOrder: string[] = [];
+
+  for (let i = 0; i < strokes.length; i++) {
+    const s = strokes[i];
+    if (!s || s.length < 2) continue;
+    const cName = getPencilColorName(strokeColors[i]);
+    if (!byColor.has(cName)) {
+      byColor.set(cName, []);
+      colorOrder.push(cName);
+    }
+    byColor.get(cName)!.push(s);
+  }
+
+  const items: ColoredDoodleItem[] = [];
+  for (const cName of colorOrder) {
+    const group = byColor.get(cName) || [];
+    const rec = recognizeDoodle(group);
+    if (rec.label) {
+      items.push({ color: cName, label: rec.label });
+    }
+  }
+
+  // If multiple colors collaborated on a single cohesive drawing (like House/Sun/Smiley), check overall shape too
+  let overallLabel = '';
+  if (strokes.length >= 2 && colorOrder.length >= 2) {
+    const allRec = recognizeDoodle(strokes);
+    if (
+      allRec.label === 'House' ||
+      allRec.label === 'Sun' ||
+      allRec.label === 'Smiley Face' ||
+      allRec.label === 'Plus Cross' ||
+      allRec.label === 'X Cross' ||
+      allRec.label === 'Star'
+    ) {
+      overallLabel = allRec.label;
+    }
+  }
+
+  const cleanText = writtenText.trim();
+  const colorsUsed = [...colorOrder];
+  if (cleanText) {
+    const textColorName = getPencilColorName(writtenColor);
+    if (!colorsUsed.includes(textColorName)) colorsUsed.push(textColorName);
+  }
+
+  const parts: string[] = [];
+  if (cleanText) {
+    const textColorName = getPencilColorName(writtenColor);
+    parts.push(`${textColorName} ${cleanText}`);
+  }
+
+  if (overallLabel && items.length >= 2) {
+    parts.push(`${colorOrder.slice(0, 2).join(' and ')} ${overallLabel}`);
+  } else {
+    for (const item of items.slice(0, 4)) {
+      parts.push(`${item.color} ${item.label}`);
+    }
+  }
+
+  const primaryLabel =
+    cleanText ||
+    overallLabel ||
+    items[items.length - 1]?.label ||
+    (strokes.length > 0 ? 'Drawing' : '');
+
+  return {
+    items,
+    colorsUsed,
+    primaryLabel,
+    spokenSummary: parts.join(', '),
+  };
 }
 
 export function formatDoodleSpeechLine(

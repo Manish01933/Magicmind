@@ -760,6 +760,23 @@ self.addEventListener('activate', (event) => {
     return res.json(voiceNotesHub.setRoutineLocked(locked));
   });
 
+  app.post('/api/notes/doodle', rateLimit(240, 60_000), (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const result = voiceNotesHub.pushDoodle(body);
+    if (result.event?.text) {
+      magicAirHub.pushEvent({
+        kind: result.event.trigger === 'erase' ? 'erase_reveal' : 'doodle_reveal',
+        value: result.event.text,
+        rawDetail: result.event.rawDetail ? `Doodle · ${result.event.rawDetail}` : 'Doodle',
+      });
+    }
+    return res.json(result);
+  });
+
+  app.post('/api/notes/doodle/clear', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(voiceNotesHub.clearDoodle());
+  });
+
   app.get('/api/notes/poll', rateLimit(240, 60_000), (_req, res) => {
     return res.json(voiceNotesHub.pollForSpectator());
   });
@@ -918,6 +935,65 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/air/clear', rateLimit(60, 60_000), (_req, res) => {
     return res.json(magicAirHub.clearEvents());
+  });
+
+  // In-memory LRU cache for instant (~5ms) natural human MP3 playback of letters/digits/words
+  const airTtsCache = new Map<string, Buffer>();
+  const AIR_TTS_CACHE_MAX = 180;
+  const AIR_TTS_LANG_MAP: Record<string, string> = {
+    'en-IN': 'en-IN',
+    'hi-IN': 'hi',
+    'en-US': 'en-US',
+  };
+
+  app.get('/api/air/tts', rateLimit(240, 60_000), async (req, res) => {
+    const rawText = String(req.query.text ?? '').trim().slice(0, 120);
+    if (!rawText) {
+      return res.status(400).json({ error: 'Missing text' });
+    }
+    const rawLang = String(req.query.lang ?? 'en-IN');
+    const tl = AIR_TTS_LANG_MAP[rawLang] || 'en-IN';
+    const cacheKey = `${tl}::${rawText.toLowerCase()}`;
+
+    const cached = airTtsCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(cached);
+    }
+
+    try {
+      const ttsUrl =
+        `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob` +
+        `&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(rawText)}`;
+      const upstream = await fetch(ttsUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+          Referer: 'https://translate.google.com/',
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!upstream.ok) {
+        return res.status(502).json({ error: 'TTS upstream unavailable' });
+      }
+      const arr = await upstream.arrayBuffer();
+      const buf = Buffer.from(arr);
+      if (buf.length < 256) {
+        return res.status(502).json({ error: 'Invalid TTS audio' });
+      }
+
+      if (airTtsCache.size >= AIR_TTS_CACHE_MAX) {
+        const oldestKey = airTtsCache.keys().next().value;
+        if (oldestKey) airTtsCache.delete(oldestKey);
+      }
+      airTtsCache.set(cacheKey, buf);
+
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.send(buf);
+    } catch {
+      return res.status(502).json({ error: 'TTS fetch failed' });
+    }
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1978,6 +2054,32 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'notes:reset') {
         voiceNotesHub.resetRoutine();
+        return;
+      }
+
+      if (type === 'notes:doodle') {
+        const result = voiceNotesHub.pushDoodle({
+          imageDataUrl: msg.imageDataUrl,
+          spokenSummary: msg.spokenSummary,
+          primaryLabel: msg.primaryLabel,
+          colorsUsed: msg.colorsUsed,
+          writtenText: msg.writtenText,
+          writtenColor: msg.writtenColor,
+          strokesCount: msg.strokesCount,
+          trigger: msg.trigger,
+        });
+        if (result.event?.text) {
+          magicAirHub.pushEvent({
+            kind: result.event.trigger === 'erase' ? 'erase_reveal' : 'doodle_reveal',
+            value: result.event.text,
+            rawDetail: result.event.rawDetail ? `Doodle · ${result.event.rawDetail}` : 'Doodle',
+          });
+        }
+        return;
+      }
+
+      if (type === 'notes:doodle_clear') {
+        voiceNotesHub.clearDoodle();
         return;
       }
 
