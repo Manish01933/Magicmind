@@ -35,6 +35,11 @@ import {
   scoreEarpieceVoice,
   startEarpieceKeepAlive,
 } from '../lib/earpieceVoice.ts';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useRoutineScreenLock,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface MagicAirStudioProps {
   onBackToLauncher?: () => void;
@@ -463,11 +468,29 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     };
   }, [handleIncomingEvent]);
 
+  const { enforceLockGesture } = useRoutineScreenLock({
+    locked: pocketMode,
+    historyKey: 'airMagicianLocked',
+  });
+
   useEffect(() => {
     if (!pocketMode) return;
     setLockClock(new Date());
+    const prevBg = document.body.style.backgroundColor;
+    const prevHtmlBg = document.documentElement.style.backgroundColor;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const prevMeta = themeMeta?.getAttribute('content') || '#090B10';
+    document.body.style.backgroundColor = '#000000';
+    document.documentElement.style.backgroundColor = '#000000';
+    themeMeta?.setAttribute('content', '#000000');
+    requestEdgeFullscreen();
     const t = setInterval(() => setLockClock(new Date()), 15_000);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      document.body.style.backgroundColor = prevBg;
+      document.documentElement.style.backgroundColor = prevHtmlBg;
+      themeMeta?.setAttribute('content', prevMeta);
+    };
   }, [pocketMode]);
 
   const clearHoldFinish = useCallback(() => {
@@ -491,6 +514,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       // ignore
     }
     setPocketMode(false);
+    exitEdgeFullscreen();
     setFinishBanner('Trick finished · Spectator sent to Google.com');
     if (finishBannerTimerRef.current) clearTimeout(finishBannerTimerRef.current);
     finishBannerTimerRef.current = setTimeout(() => setFinishBanner(null), 3200);
@@ -542,6 +566,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       <div
         className="fixed inset-0 z-50 bg-black text-zinc-700 flex flex-col items-center justify-between py-20 px-6 select-none touch-none"
         onPointerDown={(e) => {
+          enforceLockGesture();
           if (!e.isPrimary) return;
           clearHoldFinish();
           holdOriginRef.current = { x: e.clientX, y: e.clientY };
@@ -675,7 +700,10 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               </button>
               <button
                 type="button"
-                onClick={() => setPocketMode(true)}
+                onClick={() => {
+                  requestEdgeFullscreen();
+                  setPocketMode(true);
+                }}
                 className="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-600 text-xs font-semibold text-white hover:bg-slate-800 inline-flex items-center gap-1.5 transition"
               >
                 <Lock className="w-3.5 h-3.5 text-amber-300" />
