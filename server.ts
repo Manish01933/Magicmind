@@ -43,6 +43,7 @@ import { VoiceNotesHub, type VoiceNotesConfig } from './src/server/voiceNotesHub
 import { StrangerHub, type StrangerConfig } from './src/server/strangerHub.ts';
 import { MasterLinkHub } from './src/server/masterLinkHub.ts';
 import { VesperHub, type VesperConfig } from './src/server/vesperHub.ts';
+import { MagicAirHub, type MagicAirConfig } from './src/server/magicAirHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -109,6 +110,7 @@ async function startServer() {
   const strangerHub = new StrangerHub();
   const masterHub = new MasterLinkHub();
   const vesperHub = new VesperHub();
+  const magicAirHub = new MagicAirHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -204,6 +206,9 @@ self.addEventListener('activate', (event) => {
       p === '/vdeck' ||
       p.startsWith('/vdeck/') ||
       p === '/vp' ||
+      p === '/air' ||
+      p.startsWith('/air/') ||
+      p === '/magic-air' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
@@ -214,7 +219,8 @@ self.addEventListener('activate', (event) => {
       p.startsWith('/api/notes') ||
       p.startsWith('/api/stranger') ||
       p.startsWith('/api/master') ||
-      p.startsWith('/api/vesper')
+      p.startsWith('/api/vesper') ||
+      p.startsWith('/api/air')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -886,6 +892,32 @@ self.addEventListener('activate', (event) => {
 
   app.delete('/api/vesper/lists/:id', rateLimit(60, 60_000), (req, res) => {
     return res.json(vesperHub.deleteCustomList(req.params.id));
+  });
+
+  // ---------------------------------------------------------------------------
+  // MAGIC IN THE AIR — SPECTATOR CALC/SEARCH → BLUETOOTH EARPIECE WHISPER
+  // ---------------------------------------------------------------------------
+  app.get('/api/air/state', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(magicAirHub.getPublicState());
+  });
+
+  app.post('/api/air/config', rateLimit(120, 60_000), (req, res) => {
+    const patch = (req.body && typeof req.body === 'object' ? req.body : {}) as Partial<MagicAirConfig>;
+    return res.json(magicAirHub.updateConfig(patch));
+  });
+
+  app.post('/api/air/event', rateLimit(300, 60_000), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const ev = magicAirHub.pushEvent({
+      kind: body.kind,
+      value: body.value,
+      rawDetail: body.rawDetail,
+    });
+    return res.json({ event: ev, state: magicAirHub.getPublicState() });
+  });
+
+  app.post('/api/air/clear', rateLimit(60, 60_000), (_req, res) => {
+    return res.json(magicAirHub.clearEvents());
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -2069,6 +2101,38 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'air:join') {
+        magicAirHub.register(ws, msg.role === 'magician' ? 'magician' : 'spectator');
+        return;
+      }
+
+      if (type === 'air:config' && msg.patch && typeof msg.patch === 'object') {
+        magicAirHub.updateConfig(msg.patch as Partial<MagicAirConfig>);
+        return;
+      }
+
+      if (type === 'air:event') {
+        const rawKind = msg.kind;
+        magicAirHub.pushEvent({
+          kind:
+            rawKind === 'calc_equals' ||
+            rawKind === 'calc_expr' ||
+            rawKind === 'calc_typing' ||
+            rawKind === 'search_submit' ||
+            rawKind === 'search_typing'
+              ? rawKind
+              : 'search_submit',
+          value: typeof msg.value === 'string' ? msg.value : '',
+          rawDetail: typeof msg.rawDetail === 'string' ? msg.rawDetail : undefined,
+        });
+        return;
+      }
+
+      if (type === 'air:clear') {
+        magicAirHub.clearEvents();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -2101,6 +2165,7 @@ self.addEventListener('activate', (event) => {
       strangerHub.unregister(ws);
       masterHub.unregister(ws);
       vesperHub.unregister(ws);
+      magicAirHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

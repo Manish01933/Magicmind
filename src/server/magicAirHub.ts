@@ -1,0 +1,196 @@
+import type { WebSocket } from 'ws';
+
+export type MagicAirSpectatorMode = 'calc' | 'browser';
+export type MagicAirEventKind = 'calc_equals' | 'calc_expr' | 'calc_typing' | 'search_submit' | 'search_typing';
+export type MagicAirSpeakMode = 'digits' | 'natural';
+export type MagicAirLanguage = 'en-IN' | 'hi-IN' | 'en-US';
+
+export interface MagicAirConfig {
+  spectatorMode: MagicAirSpectatorMode;
+  speakMode: MagicAirSpeakMode;
+  speakTyping: boolean;
+  language: MagicAirLanguage;
+  speechRate: number; // 0.65 - 1.35
+  speechVolume: number; // 0.15 - 1.0
+  repeatCount: 1 | 2;
+  leadChime: boolean;
+  showRealisticResults: boolean;
+}
+
+export interface MagicAirEvent {
+  id: string;
+  kind: MagicAirEventKind;
+  value: string; // e.g. "4582", "12 + 34 = 46", "Lion"
+  rawDetail?: string; // e.g. "12 + 34"
+  timestamp: number;
+}
+
+export interface MagicAirPublicState {
+  config: MagicAirConfig;
+  latestEvent: MagicAirEvent | null;
+  events: MagicAirEvent[];
+  spectatorCount: number;
+  listenerCount: number;
+}
+
+export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
+  spectatorMode: 'calc',
+  speakMode: 'digits',
+  speakTyping: false,
+  language: 'en-IN',
+  speechRate: 0.92,
+  speechVolume: 0.9,
+  repeatCount: 1,
+  leadChime: true,
+  showRealisticResults: true,
+};
+
+export class MagicAirHub {
+  private config: MagicAirConfig = { ...DEFAULT_MAGIC_AIR_CONFIG };
+  private events: MagicAirEvent[] = [];
+  private listeners = new Set<WebSocket>();
+  private spectators = new Set<WebSocket>();
+
+  getPublicState(): MagicAirPublicState {
+    return {
+      config: { ...this.config },
+      latestEvent: this.events[0] ?? null,
+      events: this.events.slice(0, 40),
+      spectatorCount: this.spectators.size,
+      listenerCount: this.listeners.size,
+    };
+  }
+
+  register(ws: WebSocket, role: 'magician' | 'spectator'): void {
+    if (role === 'magician') {
+      this.listeners.add(ws);
+    } else {
+      this.spectators.add(ws);
+    }
+    this.send(ws, { type: 'air:state', state: this.getPublicState() });
+    this.broadcastCounts();
+  }
+
+  unregister(ws: WebSocket): void {
+    const changed = this.listeners.delete(ws) || this.spectators.delete(ws);
+    if (changed) this.broadcastCounts();
+  }
+
+  updateConfig(patch: Partial<MagicAirConfig>): MagicAirPublicState {
+    if (patch.spectatorMode === 'calc' || patch.spectatorMode === 'browser') {
+      this.config.spectatorMode = patch.spectatorMode;
+    }
+    if (patch.speakMode === 'digits' || patch.speakMode === 'natural') {
+      this.config.speakMode = patch.speakMode;
+    }
+    if (typeof patch.speakTyping === 'boolean') {
+      this.config.speakTyping = patch.speakTyping;
+    }
+    if (
+      patch.language === 'en-IN' ||
+      patch.language === 'hi-IN' ||
+      patch.language === 'en-US'
+    ) {
+      this.config.language = patch.language;
+    }
+    if (typeof patch.speechRate === 'number' && Number.isFinite(patch.speechRate)) {
+      this.config.speechRate = Math.max(0.65, Math.min(1.4, patch.speechRate));
+    }
+    if (typeof patch.speechVolume === 'number' && Number.isFinite(patch.speechVolume)) {
+      this.config.speechVolume = Math.max(0.15, Math.min(1.0, patch.speechVolume));
+    }
+    if (patch.repeatCount === 1 || patch.repeatCount === 2) {
+      this.config.repeatCount = patch.repeatCount;
+    }
+    if (typeof patch.leadChime === 'boolean') {
+      this.config.leadChime = patch.leadChime;
+    }
+    if (typeof patch.showRealisticResults === 'boolean') {
+      this.config.showRealisticResults = patch.showRealisticResults;
+    }
+
+    const state = this.getPublicState();
+    this.broadcastAll({ type: 'air:state', state });
+    return state;
+  }
+
+  pushEvent(input: {
+    kind: MagicAirEventKind;
+    value: string;
+    rawDetail?: string;
+  }): MagicAirEvent | null {
+    const cleanVal = String(input.value ?? '').trim().slice(0, 140);
+    if (!cleanVal) return null;
+
+    const validKind: MagicAirEventKind =
+      input.kind === 'calc_equals' ||
+      input.kind === 'calc_expr' ||
+      input.kind === 'calc_typing' ||
+      input.kind === 'search_submit' ||
+      input.kind === 'search_typing'
+        ? input.kind
+        : 'search_submit';
+
+    const ev: MagicAirEvent = {
+      id: `air-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: validKind,
+      value: cleanVal,
+      rawDetail: input.rawDetail ? String(input.rawDetail).trim().slice(0, 140) : undefined,
+      timestamp: Date.now(),
+    };
+
+    // Replace consecutive typing events so the feed stays super clean & readable
+    const isTyping = validKind === 'calc_typing' || validKind === 'search_typing';
+    if (
+      isTyping &&
+      this.events.length > 0 &&
+      this.events[0].kind === validKind
+    ) {
+      this.events[0] = ev;
+    } else {
+      this.events.unshift(ev);
+    }
+    if (this.events.length > 40) this.events.length = 40;
+
+    this.broadcastListeners({
+      type: 'air:event',
+      event: ev,
+      state: this.getPublicState(),
+    });
+    return ev;
+  }
+
+  clearEvents(): MagicAirPublicState {
+    this.events = [];
+    const state = this.getPublicState();
+    this.broadcastListeners({ type: 'air:state', state });
+    return state;
+  }
+
+  private broadcastCounts(): void {
+    this.broadcastAll({
+      type: 'air:counts',
+      spectatorCount: this.spectators.size,
+      listenerCount: this.listeners.size,
+    });
+  }
+
+  private broadcastListeners(payload: unknown): void {
+    for (const ws of this.listeners) this.send(ws, payload);
+  }
+
+  private broadcastAll(payload: unknown): void {
+    for (const ws of this.listeners) this.send(ws, payload);
+    for (const ws of this.spectators) this.send(ws, payload);
+  }
+
+  private send(ws: WebSocket, payload: unknown): void {
+    if (ws.readyState === 1) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {
+        // ignore broken socket
+      }
+    }
+  }
+}

@@ -8,7 +8,17 @@ import type {
   SearchWebResult,
 } from '../types/magic.ts';
 
+let geminiCooldownUntil = 0;
+
+function isQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /429|RESOURCE_EXHAUSTED|quota|rate[- ]limit/i.test(msg);
+}
+
 function getGeminiClient(): GoogleGenAI | null {
+  if (Date.now() < geminiCooldownUntil) {
+    return null;
+  }
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return null;
@@ -93,7 +103,11 @@ export async function searchWeb(rawQuery: string): Promise<{ results: SearchWebR
         }
       }
     } catch (err) {
-      console.warn('Gemini search grounding fallback triggered:', err instanceof Error ? err.message : err);
+      if (isQuotaError(err)) {
+        geminiCooldownUntil = Date.now() + 10 * 60_000;
+      } else {
+        console.warn('Gemini search grounding fallback triggered:', err instanceof Error ? err.message : err);
+      }
     }
   }
 
@@ -281,7 +295,11 @@ export async function searchVideos(rawQuery: string): Promise<SearchVideoResult[
         }
       }
     } catch (err) {
-      console.warn('Video grounding warning:', err instanceof Error ? err.message : err);
+      if (isQuotaError(err)) {
+        geminiCooldownUntil = Date.now() + 10 * 60_000;
+      } else {
+        console.warn('Video grounding warning:', err instanceof Error ? err.message : err);
+      }
     }
   }
 

@@ -29,6 +29,10 @@ import { VesperDisguisePeek } from './components/VesperDisguisePeek.tsx';
 import { VesperInceptionReveal } from './components/VesperInceptionReveal.tsx';
 import { VesperFocusReveal } from './components/VesperFocusReveal.tsx';
 import { VesperCognitoReveal } from './components/VesperCognitoReveal.tsx';
+import { MagicAirStudio } from './components/MagicAirStudio.tsx';
+import { MagicAirSpectator } from './components/MagicAirSpectator.tsx';
+import { MagicAirCalculator } from './components/MagicAirCalculator.tsx';
+import { MagicAirBrowser } from './components/MagicAirBrowser.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -61,7 +65,11 @@ type AppRoute =
   | 'vesper_peek'
   | 'vesper_inception'
   | 'vesper_focus'
-  | 'vesper_cognito';
+  | 'vesper_cognito'
+  | 'air_studio'
+  | 'air_spectator'
+  | 'air_calc'
+  | 'air_web';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -94,6 +102,10 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/g') return 'vesper_google';
   if (clean === '/vdeck' || clean.startsWith('/vdeck/')) return 'vesper_deck';
   if (clean === '/vp') return 'vesper_peek';
+  if (clean === '/magic-air' || clean === '/air/studio') return 'air_studio';
+  if (clean === '/air/calc') return 'air_calc';
+  if (clean === '/air/web') return 'air_web';
+  if (clean === '/air') return 'air_spectator';
   return 'launcher';
 }
 
@@ -160,6 +172,22 @@ function MagicSuiteRouter() {
 
   if (route === 'vesper_cognito') {
     return <VesperCognitoReveal onBack={() => navigate('/vesper')} />;
+  }
+
+  if (route === 'air_studio') {
+    return <MagicAirStudio onBackToLauncher={() => navigate('/')} onNavigate={navigate} />;
+  }
+
+  if (route === 'air_spectator') {
+    return <MagicAirSpectator />;
+  }
+
+  if (route === 'air_calc') {
+    return <MagicAirCalculator />;
+  }
+
+  if (route === 'air_web') {
+    return <MagicAirBrowser />;
   }
 
   if (route === 'web_spectator') {
@@ -298,6 +326,10 @@ function MagicSuiteRouter() {
             ? '/stats'
             : trick === 'vesper_deck'
             ? '/vdeck'
+            : trick === 'air_studio'
+            ? '/magic-air'
+            : trick === 'air_spectator'
+            ? '/air'
             : '/video'
         )
       }

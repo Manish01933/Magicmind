@@ -13,6 +13,7 @@ import { StrangerDoodlePad } from './StrangerDoodlePad.tsx';
 import { VesperStatsSpectator } from './VesperStatsSpectator.tsx';
 import { VesperGoogleBridge } from './VesperGoogleBridge.tsx';
 import { VesperDeckSpectator } from './VesperDeckSpectator.tsx';
+import { MagicAirSpectator } from './MagicAirSpectator.tsx';
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -35,6 +36,7 @@ const VALID_TARGETS: MasterTargetPath[] = [
   '/stats',
   '/g',
   '/vdeck',
+  '/air',
 ];
 
 function isMasterTarget(v: unknown): v is MasterTargetPath {
@@ -135,5 +137,6 @@ export function MasterLinkView() {
   if (target === '/stats') return <VesperStatsSpectator />;
   if (target === '/g') return <VesperGoogleBridge />;
   if (target === '/vdeck') return <VesperDeckSpectator />;
+  if (target === '/air') return <MagicAirSpectator />;
   return <MagicCalculatorSpectator />;
 }

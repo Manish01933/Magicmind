@@ -19,16 +19,65 @@ export function VesperFocusReveal({ onBack }: VesperFocusRevealProps) {
 
   useEffect(() => {
     document.title = 'Focus';
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
     fetch('/api/vesper/state', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { config?: Partial<VesperConfig>; activePeek?: VesperPeekEntry | null } | null) => {
-        if (d?.activePeek?.topItem) setText(d.activePeek.topItem);
-        if (typeof d?.config?.focusContrast === 'number') setContrast(d.config.focusContrast);
-        if (typeof d?.config?.focusStripeWidth === 'number') setStripeWidth(d.config.focusStripeWidth);
-        if (typeof d?.config?.focusAngleDeg === 'number') setAngleDeg(d.config.focusAngleDeg);
-        if (typeof d?.config?.focusInvert === 'boolean') setInvert(d.config.focusInvert);
+        if (cancelled || !d) return;
+        if (d.activePeek?.topItem) setText(d.activePeek.topItem);
+        if (typeof d.config?.focusContrast === 'number') setContrast(d.config.focusContrast);
+        if (typeof d.config?.focusStripeWidth === 'number') setStripeWidth(d.config.focusStripeWidth);
+        if (typeof d.config?.focusAngleDeg === 'number') setAngleDeg(d.config.focusAngleDeg);
+        if (typeof d.config?.focusInvert === 'boolean') setInvert(d.config.focusInvert);
       })
       .catch(() => {});
+
+    const connect = () => {
+      if (cancelled) return;
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        if (cancelled) {
+          ws?.close();
+          return;
+        }
+        ws?.send(JSON.stringify({ type: 'vesper:join', role: 'magician' }));
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            entry?: VesperPeekEntry;
+            state?: { activePeek?: VesperPeekEntry | null };
+          };
+          if (msg.type === 'vesper:peek' && msg.entry?.topItem) {
+            setText(msg.entry.topItem);
+          } else if (msg.type === 'vesper:state' && msg.state?.activePeek?.topItem) {
+            setText(msg.state.activePeek.topItem);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      ws.onclose = () => {
+        if (!cancelled) reconnectTimer = setTimeout(connect, 2500);
+      };
+      ws.onerror = () => ws?.close();
+    };
+    connect();
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+    };
   }, []);
 
   useEffect(() => {
