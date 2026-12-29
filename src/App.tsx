@@ -21,6 +21,14 @@ import { MagicStrangerSpectator } from './components/MagicStrangerSpectator.tsx'
 import { StrangerCueScreen } from './components/StrangerCueScreen.tsx';
 import { StrangerDoodlePad } from './components/StrangerDoodlePad.tsx';
 import { MasterLinkView } from './components/MasterLinkView.tsx';
+import { VesperMagicianStudio } from './components/VesperMagicianStudio.tsx';
+import { VesperStatsSpectator } from './components/VesperStatsSpectator.tsx';
+import { VesperGoogleBridge } from './components/VesperGoogleBridge.tsx';
+import { VesperDeckSpectator } from './components/VesperDeckSpectator.tsx';
+import { VesperDisguisePeek } from './components/VesperDisguisePeek.tsx';
+import { VesperInceptionReveal } from './components/VesperInceptionReveal.tsx';
+import { VesperFocusReveal } from './components/VesperFocusReveal.tsx';
+import { VesperCognitoReveal } from './components/VesperCognitoReveal.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -45,7 +53,15 @@ type AppRoute =
   | 'stranger_spectator'
   | 'stranger_doodle'
   | 'stranger_cue'
-  | 'master_go';
+  | 'master_go'
+  | 'vesper_studio'
+  | 'vesper_stats'
+  | 'vesper_google'
+  | 'vesper_deck'
+  | 'vesper_peek'
+  | 'vesper_inception'
+  | 'vesper_focus'
+  | 'vesper_cognito';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -70,7 +86,23 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/doodle') return 'stranger_doodle';
   if (clean === '/sc') return 'stranger_cue';
   if (clean === '/go') return 'master_go';
+  if (clean === '/vesper') return 'vesper_studio';
+  if (clean === '/vesper/inception') return 'vesper_inception';
+  if (clean === '/vesper/focus') return 'vesper_focus';
+  if (clean === '/vesper/cognito') return 'vesper_cognito';
+  if (clean === '/stats' || clean.startsWith('/stats/')) return 'vesper_stats';
+  if (clean === '/g') return 'vesper_google';
+  if (clean === '/vdeck' || clean.startsWith('/vdeck/')) return 'vesper_deck';
+  if (clean === '/vp') return 'vesper_peek';
   return 'launcher';
+}
+
+function extractSlug(pathname: string, prefix: string): string {
+  const clean = pathname.toLowerCase().replace(/\/+$/, '');
+  if (clean.startsWith(`${prefix}/`)) {
+    return clean.slice(prefix.length + 1).split('/')[0] || '';
+  }
+  return '';
 }
 
 function MagicSuiteRouter() {
@@ -91,6 +123,43 @@ function MagicSuiteRouter() {
 
   if (route === 'master_go') {
     return <MasterLinkView />;
+  }
+
+  if (route === 'vesper_studio') {
+    return (
+      <VesperMagicianStudio
+        onBackToLauncher={() => navigate('/')}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  if (route === 'vesper_stats') {
+    return <VesperStatsSpectator slug={extractSlug(window.location.pathname, '/stats')} />;
+  }
+
+  if (route === 'vesper_google') {
+    return <VesperGoogleBridge onNavigate={navigate} />;
+  }
+
+  if (route === 'vesper_deck') {
+    return <VesperDeckSpectator slug={extractSlug(window.location.pathname, '/vdeck')} />;
+  }
+
+  if (route === 'vesper_peek') {
+    return <VesperDisguisePeek onOpenStudio={() => navigate('/vesper')} />;
+  }
+
+  if (route === 'vesper_inception') {
+    return <VesperInceptionReveal onBack={() => navigate('/vesper')} />;
+  }
+
+  if (route === 'vesper_focus') {
+    return <VesperFocusReveal onBack={() => navigate('/vesper')} />;
+  }
+
+  if (route === 'vesper_cognito') {
+    return <VesperCognitoReveal onBack={() => navigate('/vesper')} />;
   }
 
   if (route === 'web_spectator') {
@@ -223,6 +292,12 @@ function MagicSuiteRouter() {
             ? '/call'
             : trick === 'stranger_doodle'
             ? '/doodle'
+            : trick === 'vesper'
+            ? '/vesper'
+            : trick === 'vesper_stats'
+            ? '/stats'
+            : trick === 'vesper_deck'
+            ? '/vdeck'
             : '/video'
         )
       }

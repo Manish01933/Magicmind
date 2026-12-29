@@ -10,6 +10,9 @@ import { MagicVoiceVanishSpectator } from './MagicVoiceVanishSpectator.tsx';
 import { MagicVoiceNotesSpectator } from './MagicVoiceNotesSpectator.tsx';
 import { MagicStrangerSpectator } from './MagicStrangerSpectator.tsx';
 import { StrangerDoodlePad } from './StrangerDoodlePad.tsx';
+import { VesperStatsSpectator } from './VesperStatsSpectator.tsx';
+import { VesperGoogleBridge } from './VesperGoogleBridge.tsx';
+import { VesperDeckSpectator } from './VesperDeckSpectator.tsx';
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -29,6 +32,9 @@ const VALID_TARGETS: MasterTargetPath[] = [
   '/n',
   '/call',
   '/doodle',
+  '/stats',
+  '/g',
+  '/vdeck',
 ];
 
 function isMasterTarget(v: unknown): v is MasterTargetPath {
@@ -126,5 +132,8 @@ export function MasterLinkView() {
   if (target === '/n') return <MagicVoiceNotesSpectator />;
   if (target === '/call') return <MagicStrangerSpectator />;
   if (target === '/doodle') return <StrangerDoodlePad />;
+  if (target === '/stats') return <VesperStatsSpectator />;
+  if (target === '/g') return <VesperGoogleBridge />;
+  if (target === '/vdeck') return <VesperDeckSpectator />;
   return <MagicCalculatorSpectator />;
 }

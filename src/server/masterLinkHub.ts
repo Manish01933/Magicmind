@@ -10,7 +10,10 @@ export type MasterTargetPath =
   | '/v'
   | '/n'
   | '/call'
-  | '/doodle';
+  | '/doodle'
+  | '/stats'
+  | '/g'
+  | '/vdeck';
 
 export interface MasterTargetOption {
   path: MasterTargetPath;
@@ -29,6 +32,9 @@ export const MASTER_TARGET_OPTIONS: MasterTargetOption[] = [
   { path: '/n', code: '08', label: 'Voice Notepad' },
   { path: '/call', code: '09', label: 'Stranger Dialer' },
   { path: '/doodle', code: '09+', label: 'Doodle Pad' },
+  { path: '/stats', code: '10', label: 'Vesper Stats' },
+  { path: '/g', code: '10G', label: 'Google Bridge' },
+  { path: '/vdeck', code: '10D', label: 'Virtual Deck' },
 ];
 
 const VALID_PATHS = new Set<string>(MASTER_TARGET_OPTIONS.map((o) => o.path));

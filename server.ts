@@ -42,6 +42,7 @@ import { VoiceVanishHub, type VoiceVanishConfig } from './src/server/voiceVanish
 import { VoiceNotesHub, type VoiceNotesConfig } from './src/server/voiceNotesHub.ts';
 import { StrangerHub, type StrangerConfig } from './src/server/strangerHub.ts';
 import { MasterLinkHub } from './src/server/masterLinkHub.ts';
+import { VesperHub, type VesperConfig } from './src/server/vesperHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -107,6 +108,7 @@ async function startServer() {
   const voiceNotesHub = new VoiceNotesHub();
   const strangerHub = new StrangerHub();
   const masterHub = new MasterLinkHub();
+  const vesperHub = new VesperHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -194,6 +196,14 @@ self.addEventListener('activate', (event) => {
       p === '/v' ||
       p === '/n' ||
       p === '/go' ||
+      p === '/vesper' ||
+      p.startsWith('/vesper/') ||
+      p === '/stats' ||
+      p.startsWith('/stats/') ||
+      p === '/g' ||
+      p === '/vdeck' ||
+      p.startsWith('/vdeck/') ||
+      p === '/vp' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
@@ -203,7 +213,8 @@ self.addEventListener('activate', (event) => {
       p.startsWith('/api/voice') ||
       p.startsWith('/api/notes') ||
       p.startsWith('/api/stranger') ||
-      p.startsWith('/api/master')
+      p.startsWith('/api/master') ||
+      p.startsWith('/api/vesper')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -827,6 +838,54 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/master/target', rateLimit(120, 60_000), (req, res) => {
     return res.json(masterHub.setTarget(req.body?.target));
+  });
+
+  // ---------------------------------------------------------------------------
+  // VESPER — ZERO-PROCESS LIVE STATS, VIRTUAL DECK & REVEALS
+  // ---------------------------------------------------------------------------
+  app.get('/api/vesper/state', rateLimit(240, 60_000), (req, res) => {
+    const slug = typeof req.query.slug === 'string' ? req.query.slug : undefined;
+    return res.json(vesperHub.getPublicState(slug));
+  });
+
+  app.post('/api/vesper/config', rateLimit(120, 60_000), (req, res) => {
+    const patch = (req.body && typeof req.body === 'object' ? req.body : {}) as Partial<VesperConfig>;
+    return res.json(vesperHub.updateConfig(patch));
+  });
+
+  app.post('/api/vesper/peek', rateLimit(240, 60_000), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const entry = vesperHub.recordPeek({
+      source: body.source,
+      category: body.category,
+      slug: body.slug,
+      label: body.label,
+      topItem: body.topItem,
+      topSubtitle: body.topSubtitle,
+      candidates: body.candidates,
+      cardCode: body.cardCode,
+    });
+    return res.json({ entry, state: vesperHub.getPublicState() });
+  });
+
+  app.post('/api/vesper/clear', rateLimit(60, 60_000), (_req, res) => {
+    return res.json(vesperHub.clearFeed());
+  });
+
+  app.post('/api/vesper/lists', rateLimit(60, 60_000), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    return res.json(
+      vesperHub.upsertCustomList({
+        id: body.id,
+        name: body.name,
+        subtitle: body.subtitle,
+        items: body.items,
+      })
+    );
+  });
+
+  app.delete('/api/vesper/lists/:id', rateLimit(60, 60_000), (req, res) => {
+    return res.json(vesperHub.deleteCustomList(req.params.id));
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1970,6 +2029,46 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'vesper:join') {
+        vesperHub.register(ws, msg.role === 'magician' ? 'magician' : 'spectator');
+        return;
+      }
+
+      if (type === 'vesper:config' && msg.patch && typeof msg.patch === 'object') {
+        vesperHub.updateConfig(msg.patch as Partial<VesperConfig>);
+        return;
+      }
+
+      if (type === 'vesper:peek') {
+        vesperHub.recordPeek({
+          source:
+            msg.source === 'deck' || msg.source === 'manual' ? msg.source : 'stats',
+          category:
+            msg.category === 'movies' ||
+            msg.category === 'music' ||
+            msg.category === 'books' ||
+            msg.category === 'tv' ||
+            msg.category === 'custom' ||
+            msg.category === 'cards'
+              ? msg.category
+              : undefined,
+          slug: typeof msg.slug === 'string' ? msg.slug : undefined,
+          label: typeof msg.label === 'string' ? msg.label : undefined,
+          topItem: typeof msg.topItem === 'string' ? msg.topItem : '',
+          topSubtitle: typeof msg.topSubtitle === 'string' ? msg.topSubtitle : undefined,
+          candidates: Array.isArray(msg.candidates)
+            ? (msg.candidates as import('./src/server/vesperHub.ts').VesperCandidate[])
+            : undefined,
+          cardCode: typeof msg.cardCode === 'string' ? msg.cardCode : undefined,
+        });
+        return;
+      }
+
+      if (type === 'vesper:clear') {
+        vesperHub.clearFeed();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -2001,6 +2100,7 @@ self.addEventListener('activate', (event) => {
       voiceNotesHub.unregister(ws);
       strangerHub.unregister(ws);
       masterHub.unregister(ws);
+      vesperHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }
