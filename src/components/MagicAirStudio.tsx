@@ -6,7 +6,7 @@ import {
   Copy,
   Globe,
   Headphones,
-  Moon,
+  Lock,
   Play,
   Trash2,
   Volume2,
@@ -73,11 +73,18 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const [spectatorCount, setSpectatorCount] = useState(0);
   const [voiceArmed, setVoiceArmed] = useState(false);
   const [pocketMode, setPocketMode] = useState(false);
+  const [holdingUnlock, setHoldingUnlock] = useState(false);
+  const [lockClock, setLockClock] = useState(() => new Date());
+  const [finishBanner, setFinishBanner] = useState<string | null>(null);
   const [lastSpoken, setLastSpoken] = useState<string>('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [publicOrigin, setPublicOrigin] = useState(() => window.location.origin);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const wsRef = useRef<WebSocket | null>(null);
+  const holdFinishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const finishBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const keepAliveOscRef = useRef<OscillatorNode | null>(null);
   const humanAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -393,6 +400,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       if (cancelled) return;
       try {
         ws = new WebSocket(buildWsUrl());
+        wsRef.current = ws;
       } catch {
         return;
       }
@@ -435,11 +443,14 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       queueTokenRef.current += 1;
       if (queueTimerRef.current) clearTimeout(queueTimerRef.current);
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (holdFinishTimerRef.current) clearTimeout(holdFinishTimerRef.current);
+      if (finishBannerTimerRef.current) clearTimeout(finishBannerTimerRef.current);
       try {
         humanAudioRef.current?.pause();
       } catch {
         // ignore
       }
+      wsRef.current = null;
       ws?.close();
       if (keepAliveOscRef.current) {
         try {
@@ -451,6 +462,39 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       audioCtxRef.current?.close().catch(() => {});
     };
   }, [handleIncomingEvent]);
+
+  useEffect(() => {
+    if (!pocketMode) return;
+    setLockClock(new Date());
+    const t = setInterval(() => setLockClock(new Date()), 15_000);
+    return () => clearInterval(t);
+  }, [pocketMode]);
+
+  const clearHoldFinish = useCallback(() => {
+    if (holdFinishTimerRef.current) {
+      clearTimeout(holdFinishTimerRef.current);
+      holdFinishTimerRef.current = null;
+    }
+    holdOriginRef.current = null;
+    setHoldingUnlock(false);
+  }, []);
+
+  const triggerFinishSpectator = useCallback(() => {
+    clearHoldFinish();
+    if (wsRef.current && wsRef.current.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: 'air:finish' }));
+    }
+    fetch('/api/air/finish', { method: 'POST', keepalive: true }).catch(() => {});
+    try {
+      navigator.vibrate?.([60, 40, 90]);
+    } catch {
+      // ignore
+    }
+    setPocketMode(false);
+    setFinishBanner('Trick finished · Spectator sent to Google.com');
+    if (finishBannerTimerRef.current) clearTimeout(finishBannerTimerRef.current);
+    finishBannerTimerRef.current = setTimeout(() => setFinishBanner(null), 3200);
+  }, [clearHoldFinish]);
 
   const updateConfig = useCallback((patch: Partial<MagicAirConfig>) => {
     setConfig((prev) => ({ ...prev, ...patch }));
@@ -483,19 +527,64 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   };
 
   if (pocketMode) {
+    const timeStr = lockClock.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const dateStr = lockClock.toLocaleDateString([], {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+
     return (
       <div
-        className="fixed inset-0 z-50 bg-black text-zinc-900 flex flex-col items-center justify-center select-none touch-none"
-        onDoubleClick={() => setPocketMode(false)}
+        className="fixed inset-0 z-50 bg-black text-zinc-700 flex flex-col items-center justify-between py-20 px-6 select-none touch-none"
+        onPointerDown={(e) => {
+          if (!e.isPrimary) return;
+          clearHoldFinish();
+          holdOriginRef.current = { x: e.clientX, y: e.clientY };
+          setHoldingUnlock(true);
+          holdFinishTimerRef.current = setTimeout(() => {
+            triggerFinishSpectator();
+          }, 650);
+        }}
+        onPointerMove={(e) => {
+          if (!holdOriginRef.current) return;
+          if (Math.hypot(e.clientX - holdOriginRef.current.x, e.clientY - holdOriginRef.current.y) > 26) {
+            clearHoldFinish();
+          }
+        }}
+        onPointerUp={clearHoldFinish}
+        onPointerCancel={clearHoldFinish}
+        onContextMenu={(e) => e.preventDefault()}
       >
-        <p className="text-[11px] tracking-widest uppercase">
-          {voiceArmed ? 'Listening' : 'Paused'} · Double-tap to exit
-        </p>
-        {lastSpoken && (
-          <p className="text-[10px] text-zinc-800 mt-2 truncate max-w-[80%]">
-            {lastSpoken}
+        <div className="flex flex-col items-center gap-1.5 opacity-45">
+          <Lock className="w-4 h-4 text-zinc-500 mb-1" />
+          <p className="text-[64px] font-extralight tracking-tight leading-none text-zinc-400 font-mono-tabular">
+            {timeStr}
           </p>
-        )}
+          <p className="text-sm text-zinc-500 tracking-wide">{dateStr}</p>
+        </div>
+
+        <div className="flex flex-col items-center gap-2 opacity-40">
+          {holdingUnlock && (
+            <div className="w-24 h-1 rounded-full bg-zinc-800 overflow-hidden">
+              <div className="h-full bg-emerald-400 w-full animate-pulse" />
+            </div>
+          )}
+          <span
+            className={`w-1.5 h-1.5 rounded-full transition ${
+              holdingUnlock
+                ? 'bg-emerald-400 scale-150'
+                : voiceArmed
+                ? 'bg-zinc-700'
+                : 'bg-zinc-900'
+            }`}
+          />
+          {lastSpoken && <p className="sr-only">{lastSpoken}</p>}
+        </div>
       </div>
     );
   }
@@ -532,16 +621,22 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
 
           <button
             type="button"
-            onClick={() => setPocketMode(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-medium text-slate-200 hover:text-white"
+            onClick={triggerFinishSpectator}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/30 text-xs font-medium text-amber-200 hover:bg-amber-500/25 shrink-0"
           >
-            <Moon className="w-3.5 h-3.5" />
-            Pocket Mode
+            <Globe className="w-3.5 h-3.5" />
+            End → Google
           </button>
         </div>
       </header>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-20">
+        {finishBanner && (
+          <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400/30 px-4 py-3 text-xs font-medium text-emerald-200 flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{finishBanner}</span>
+          </div>
+        )}
         {/* Earpiece Master Control */}
         <section className="rounded-3xl bg-slate-900 border border-slate-800 p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -566,7 +661,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={toggleArmVoice}
@@ -577,6 +672,14 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 }`}
               >
                 {voiceArmed ? 'Stop Listening' : 'Start Listening'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPocketMode(true)}
+                className="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-600 text-xs font-semibold text-white hover:bg-slate-800 inline-flex items-center gap-1.5 transition"
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-300" />
+                Lock Screen
               </button>
               <button
                 type="button"

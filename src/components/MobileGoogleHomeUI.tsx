@@ -128,17 +128,15 @@ export function MobileGoogleHomeUI({
             <Grid3x3 className="w-[19px] h-[19px]" strokeWidth={1.8} />
           </button>
           <div
-            className="w-8 h-8 rounded-full p-[2px] shrink-0"
-            style={{
-              background:
-                'conic-gradient(#EA4335 0deg 95deg, #4285F4 95deg 205deg, #34A853 205deg 290deg, #FBBC05 290deg 360deg)',
-            }}
+            className="h-7 px-2 rounded-full bg-white flex items-center justify-center shrink-0 overflow-hidden shadow-sm"
+            aria-label="Google"
           >
-            <div className="w-full h-full rounded-full bg-[#202124] p-[1.5px]">
-              <div className="w-full h-full rounded-full bg-gradient-to-br from-[#34A853] via-[#1E8E3E] to-[#1A73E8] flex items-center justify-center text-[11px] font-semibold text-white">
-                G
-              </div>
-            </div>
+            <img
+              src="/assets/aistudio/images__1__91bc3537.png"
+              alt="Google"
+              className="h-6 w-auto object-contain scale-125 pointer-events-none select-none"
+              draggable={false}
+            />
           </div>
         </div>
       </header>

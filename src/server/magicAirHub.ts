@@ -48,6 +48,7 @@ export interface MagicAirPublicState {
   events: MagicAirEvent[];
   spectatorCount: number;
   listenerCount: number;
+  finishSeq: number;
 }
 
 export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
@@ -73,6 +74,7 @@ export class MagicAirHub {
   private events: MagicAirEvent[] = [];
   private listeners = new Set<WebSocket>();
   private spectators = new Set<WebSocket>();
+  private finishSeq = 0;
 
   getPublicState(): MagicAirPublicState {
     return {
@@ -81,6 +83,7 @@ export class MagicAirHub {
       events: this.events.slice(0, 40),
       spectatorCount: this.spectators.size,
       listenerCount: this.listeners.size,
+      finishSeq: this.finishSeq,
     };
   }
 
@@ -219,6 +222,18 @@ export class MagicAirHub {
     this.events = [];
     const state = this.getPublicState();
     this.broadcastListeners({ type: 'air:state', state });
+    return state;
+  }
+
+  triggerFinish(): MagicAirPublicState {
+    this.finishSeq += 1;
+    const state = this.getPublicState();
+    this.broadcastAll({
+      type: 'air:finish',
+      finishSeq: this.finishSeq,
+      timestamp: Date.now(),
+      state,
+    });
     return state;
   }
 

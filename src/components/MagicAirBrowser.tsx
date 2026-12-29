@@ -35,6 +35,7 @@ export function MagicAirBrowser() {
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitingRef = useRef(false);
   const peakTextRef = useRef<string>('');
+  const initialFinishSeqRef = useRef<number | null>(null);
 
   useRoutineScreenLock({
     locked: !exiting,
@@ -82,6 +83,28 @@ export function MagicAirBrowser() {
         }
         ws?.send(JSON.stringify({ type: 'air:join', role: 'spectator' }));
       };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            finishSeq?: number;
+            state?: { finishSeq?: number };
+          };
+          if (msg.type === 'air:finish') {
+            exitToGoogle(0);
+            return;
+          }
+          if (msg.type === 'air:state' && typeof msg.state?.finishSeq === 'number') {
+            if (initialFinishSeqRef.current === null) {
+              initialFinishSeqRef.current = msg.state.finishSeq;
+            } else if (msg.state.finishSeq > initialFinishSeqRef.current) {
+              exitToGoogle(0);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      };
       ws.onclose = () => {
         if (!cancelled) reconnectTimer = setTimeout(connect, 2200);
       };
@@ -89,8 +112,25 @@ export function MagicAirBrowser() {
     };
     connect();
 
+    // Resilient fallback poll so magician's remote finish works even if WS drops
+    const finishPoll = setInterval(() => {
+      if (cancelled || exitingRef.current) return;
+      fetch('/api/air/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { finishSeq?: number } | null) => {
+          if (!d || typeof d.finishSeq !== 'number') return;
+          if (initialFinishSeqRef.current === null) {
+            initialFinishSeqRef.current = d.finishSeq;
+          } else if (d.finishSeq > initialFinishSeqRef.current) {
+            exitToGoogle(0);
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+
     return () => {
       cancelled = true;
+      clearInterval(finishPoll);
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevMeta);
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -98,7 +138,7 @@ export function MagicAirBrowser() {
       if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
       ws?.close();
     };
-  }, []);
+  }, [exitToGoogle]);
 
   const sendEvent = useCallback((kind: MagicAirEventKind, value: string, forceHttpBackup = false) => {
     const clean = value.trim();
@@ -127,10 +167,9 @@ export function MagicAirBrowser() {
       }
       if (candidate.length >= 1) {
         sendEvent('erase_reveal', candidate, true);
-        exitToGoogle(950);
       }
     },
-    [exitToGoogle, sendEvent]
+    [sendEvent]
   );
 
   const handleChange = (val: string) => {

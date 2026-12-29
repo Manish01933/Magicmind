@@ -937,6 +937,10 @@ self.addEventListener('activate', (event) => {
     return res.json(magicAirHub.clearEvents());
   });
 
+  app.post('/api/air/finish', rateLimit(60, 60_000), (_req, res) => {
+    return res.json(magicAirHub.triggerFinish());
+  });
+
   // In-memory LRU cache for instant (~5ms) natural human MP3 playback of letters/digits/words
   const airTtsCache = new Map<string, Buffer>();
   const AIR_TTS_CACHE_MAX = 180;
@@ -2233,6 +2237,11 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'air:clear') {
         magicAirHub.clearEvents();
+        return;
+      }
+
+      if (type === 'air:finish') {
+        magicAirHub.triggerFinish();
         return;
       }
 
