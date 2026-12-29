@@ -7,23 +7,31 @@ interface VesperInceptionRevealProps {
   onBack?: () => void;
 }
 
+const DEFAULT_SONG_URL = '/assets/aistudio/_____1__0fc8d993.mp3';
+const DEFAULT_SONG_NAME = 'Woh Jaadugar Aaya Hai';
+const MIN_AUDIO_RATE = 0.14; // Safe minimum so Android/iOS Chrome stays audible while sounding ultra-slow & hypnotic
+
 export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
-  const [target, setTarget] = useState<string>(() => loadCachedPeek()?.topItem || 'Tum Hi Ho');
+  const [target, setTarget] = useState<string>(
+    () => loadCachedPeek()?.topItem || DEFAULT_SONG_NAME
+  );
   const [targetSub, setTargetSub] = useState<string>(
-    () => loadCachedPeek()?.topSubtitle || 'Arijit Singh'
+    () => loadCachedPeek()?.topSubtitle || 'Jaadugar Anthem'
   );
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speed, setSpeed] = useState(0.025); // 0.025 = 40x slow, 1.0 = normal
+  const [speed, setSpeed] = useState(MIN_AUDIO_RATE);
   const [autoRamping, setAutoRamping] = useState(false);
   const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
   const [customAudioName, setCustomAudioName] = useState('');
+  const [cueMode, setCueMode] = useState<'intro' | 'chorus'>('intro');
 
   const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const ctxRef = useRef<AudioContext | null>(null);
-  const droneRef = useRef<{ osc1: OscillatorNode; osc2: OscillatorNode; osc3: OscillatorNode; gain: GainNode; lfo: OscillatorNode; filter: BiquadFilterNode } | null>(null);
-  const spokenOnceRef = useRef(false);
   const rampRafRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeAudioUrl = customAudioUrl || DEFAULT_SONG_URL;
+  const activeTrackLabel = customAudioName || DEFAULT_SONG_NAME;
+  const isUsingDefault = !customAudioUrl;
 
   useEffect(() => {
     document.title = 'Audio Track';
@@ -39,145 +47,86 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
 
     return () => {
       if (rampRafRef.current) cancelAnimationFrame(rampRafRef.current);
-      if (droneRef.current) {
-        try {
-          droneRef.current.osc1.stop();
-          droneRef.current.osc2.stop();
-          droneRef.current.osc3.stop();
-          droneRef.current.lfo.stop();
-        } catch {
-          // ignore
-        }
-      }
-      ctxRef.current?.close().catch(() => {});
       if (customAudioUrl) URL.revokeObjectURL(customAudioUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update synth pitch/filter or custom audio playbackRate whenever speed changes
+  // Keep HTMLAudioElement playbackRate + preservesPitch synced cleanly
   const applyAudioSpeed = useCallback((spd: number) => {
-    const t = Math.max(0, Math.min(1, (spd - 0.025) / 0.975));
-    if (audioElRef.current && customAudioUrl) {
-      // HTMLAudioElement playbackRate supports ~0.0625 to 16 on modern browsers
-      audioElRef.current.playbackRate = Math.max(0.08, Math.min(1.0, spd));
-      audioElRef.current.preservesPitch = false;
-    }
-    if (droneRef.current && ctxRef.current) {
-      const now = ctxRef.current.currentTime;
-      const baseFreq = 48 + t * 213.6; // rises from eerie sub-drone (48Hz) to bright C4 chord
-      droneRef.current.osc1.frequency.setTargetAtTime(baseFreq, now, 0.06);
-      droneRef.current.osc2.frequency.setTargetAtTime(baseFreq * (1.25 + t * 0.25), now, 0.06);
-      droneRef.current.osc3.frequency.setTargetAtTime(baseFreq * (1.5 + t * 0.5), now, 0.06);
-      droneRef.current.filter.frequency.setTargetAtTime(160 + t * 2800, now, 0.08);
-      droneRef.current.lfo.frequency.setTargetAtTime(0.35 + t * 4.2, now, 0.08);
-      droneRef.current.gain.gain.setTargetAtTime(0.09 + t * 0.05, now, 0.08);
-    }
-
-    if (spd >= 0.88 && !spokenOnceRef.current && !customAudioUrl && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      spokenOnceRef.current = true;
-      try {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(targetSub ? `${target} — ${targetSub}` : target);
-        u.rate = 0.96;
-        u.volume = 1;
-        window.speechSynthesis.speak(u);
-      } catch {
-        // ignore
-      }
-    }
-    if (spd < 0.65) {
-      spokenOnceRef.current = false;
-    }
-  }, [customAudioUrl, target, targetSub]);
+    const el = audioElRef.current;
+    if (!el) return;
+    const safeRate = Math.max(MIN_AUDIO_RATE, Math.min(1.0, spd));
+    el.preservesPitch = false;
+    el.playbackRate = safeRate;
+    el.volume = 1;
+  }, []);
 
   useEffect(() => {
     applyAudioSpeed(speed);
   }, [speed, applyAudioSpeed]);
 
-  const startSynth = () => {
-    if (!ctxRef.current) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      ctxRef.current = new AC();
-    }
-    const ctx = ctxRef.current;
-    if (ctx.state === 'suspended') void ctx.resume();
-
-    if (!droneRef.current) {
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const osc3 = ctx.createOscillator();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-
-      osc1.type = 'sawtooth';
-      osc2.type = 'triangle';
-      osc3.type = 'sine';
-      lfo.type = 'sine';
-      lfo.frequency.value = 0.4;
-      lfoGain.gain.value = 90;
-
-      filter.type = 'lowpass';
-      filter.frequency.value = 180;
-      filter.Q.value = 3.2;
-
-      gain.gain.value = 0.09;
-
-      lfo.connect(lfoGain);
-      lfoGain.connect(filter.frequency);
-
-      osc1.connect(filter);
-      osc2.connect(filter);
-      osc3.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc1.start();
-      osc2.start();
-      osc3.start();
-      lfo.start();
-      droneRef.current = { osc1, osc2, osc3, gain, lfo, filter };
-    } else {
-      droneRef.current.gain.gain.setTargetAtTime(0.09, ctx.currentTime, 0.1);
-    }
-    applyAudioSpeed(speed);
-  };
+  const jumpToCue = useCallback(
+    (mode: 'intro' | 'chorus') => {
+      setCueMode(mode);
+      const el = audioElRef.current;
+      if (!el) return;
+      el.currentTime = mode === 'chorus' ? 58 : 0;
+    },
+    []
+  );
 
   const togglePlay = () => {
+    const el = audioElRef.current;
+    if (!el) return;
+
     if (isPlaying) {
       setIsPlaying(false);
       setAutoRamping(false);
       if (rampRafRef.current) cancelAnimationFrame(rampRafRef.current);
-      if (audioElRef.current) audioElRef.current.pause();
-      if (droneRef.current && ctxRef.current) {
-        droneRef.current.gain.gain.setTargetAtTime(0, ctxRef.current.currentTime, 0.08);
-      }
+      el.pause();
       return;
     }
 
-    setIsPlaying(true);
-    if (customAudioUrl && audioElRef.current) {
-      audioElRef.current.preservesPitch = false;
-      audioElRef.current.playbackRate = Math.max(0.08, speed);
-      void audioElRef.current.play().catch(() => {});
-    } else {
-      startSynth();
+    if (isUsingDefault && cueMode === 'chorus' && el.currentTime < 50) {
+      el.currentTime = 58;
     }
+    applyAudioSpeed(speed);
+    void el
+      .play()
+      .then(() => setIsPlaying(true))
+      .catch(() => setIsPlaying(false));
   };
 
   const startAutoRamp = () => {
-    if (!isPlaying) togglePlay();
+    const el = audioElRef.current;
+    if (!el) return;
+
+    const startSpd = speed >= 0.94 ? MIN_AUDIO_RATE : speed;
+    if (speed >= 0.94) {
+      setSpeed(MIN_AUDIO_RATE);
+      applyAudioSpeed(MIN_AUDIO_RATE);
+      if (isUsingDefault) el.currentTime = cueMode === 'chorus' ? 58 : 0;
+    }
+    if (!isPlaying) {
+      if (isUsingDefault && cueMode === 'chorus' && el.currentTime < 50) {
+        el.currentTime = 58;
+      }
+      applyAudioSpeed(startSpd);
+      void el
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {});
+    }
+
     setAutoRamping(true);
-    const startSpd = speed >= 0.95 ? 0.025 : speed;
     const startTime = performance.now();
-    const duration = 5500;
+    const duration = 6000;
 
     const tick = (now: number) => {
       const p = Math.min(1, (now - startTime) / duration);
-      // Ease-in curve feels dramatic (stays hypnotic then locks into song!)
-      const eased = Math.pow(p, 2.2);
+      // Smooth dramatic ramp: stays eerie & hypnotic, then locks sharply into real voice
+      const eased = Math.pow(p, 2.0);
       const next = startSpd + (1.0 - startSpd) * eased;
       setSpeed(next);
       if (p < 1) {
@@ -196,24 +145,39 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
     if (customAudioUrl) URL.revokeObjectURL(customAudioUrl);
     const url = URL.createObjectURL(file);
     setCustomAudioUrl(url);
-    setCustomAudioName(file.name);
-    setSpeed(0.08);
-    if (isPlaying) {
-      setIsPlaying(false);
-      if (droneRef.current && ctxRef.current) {
-        droneRef.current.gain.gain.setTargetAtTime(0, ctxRef.current.currentTime, 0.06);
-      }
-    }
+    setCustomAudioName(file.name.replace(/\.[^.]+$/, ''));
+    setCueMode('intro');
+    setSpeed(MIN_AUDIO_RATE);
+    setIsPlaying(false);
+    setAutoRamping(false);
+    if (rampRafRef.current) cancelAnimationFrame(rampRafRef.current);
   };
 
-  const slowFactor = Math.max(1, Math.round(1 / Math.max(0.025, speed)));
-  const revealOpacity = Math.max(0, Math.min(1, (speed - 0.55) / 0.35));
+  const resetToDefault = () => {
+    if (customAudioUrl) URL.revokeObjectURL(customAudioUrl);
+    setCustomAudioUrl(null);
+    setCustomAudioName('');
+    setCueMode('intro');
+    setSpeed(MIN_AUDIO_RATE);
+    setIsPlaying(false);
+    setAutoRamping(false);
+    if (rampRafRef.current) cancelAnimationFrame(rampRafRef.current);
+  };
+
+  const slowFactor = Math.max(1, Math.round(1 / Math.max(MIN_AUDIO_RATE, speed)));
+  const revealOpacity = Math.max(0, Math.min(1, (speed - 0.52) / 0.36));
 
   return (
     <div className="min-h-[100dvh] bg-[#06070B] text-white flex flex-col justify-between px-5 py-6">
-      {customAudioUrl && (
-        <audio ref={audioElRef} src={customAudioUrl} loop playsInline preload="auto" />
-      )}
+      <audio
+        ref={audioElRef}
+        src={activeAudioUrl}
+        loop
+        playsInline
+        preload="auto"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+      />
       <input
         ref={fileInputRef}
         type="file"
@@ -222,7 +186,7 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
         onChange={handleFileUpload}
       />
 
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
@@ -238,29 +202,40 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
           Back
         </button>
 
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          {customAudioName ? 'Change MP3' : 'Load Song MP3'}
-        </button>
+        <div className="flex items-center gap-2">
+          {!isUsingDefault && (
+            <button
+              type="button"
+              onClick={resetToDefault}
+              className="text-xs text-amber-300 hover:text-amber-200 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800"
+            >
+              Default Song
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {customAudioName ? 'Change MP3' : 'Other MP3'}
+          </button>
+        </div>
       </header>
 
-      <main className="flex-1 flex flex-col items-center justify-center text-center gap-8 max-w-md mx-auto w-full">
+      <main className="flex-1 flex flex-col items-center justify-center text-center gap-7 max-w-md mx-auto w-full">
         {/* Hypnotic pulsing vinyl/waveform circle */}
         <button
           type="button"
           onClick={togglePlay}
-          className="relative w-52 h-52 rounded-full flex items-center justify-center focus:outline-none"
+          className="relative w-48 h-48 sm:w-52 sm:h-52 rounded-full flex items-center justify-center focus:outline-none"
           aria-label={isPlaying ? 'Pause audio' : 'Play hypnotic audio'}
         >
           <span
-            className={`absolute inset-0 rounded-full border border-indigo-400/30 ${
+            className={`absolute inset-0 rounded-full border border-indigo-400/35 ${
               isPlaying ? 'animate-ping' : ''
             }`}
-            style={{ animationDuration: `${Math.max(0.7, 3.2 - speed * 2.4)}s` }}
+            style={{ animationDuration: `${Math.max(0.7, 3.0 - speed * 2.2)}s` }}
           />
           <span className="absolute inset-3 rounded-full bg-gradient-to-br from-indigo-950 via-slate-900 to-black border border-slate-700/80 shadow-2xl" />
           <span className="relative z-10 w-16 h-16 rounded-full bg-white text-slate-950 flex items-center justify-center shadow-lg">
@@ -274,26 +249,56 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
           </p>
           <h1
             className="text-2xl sm:text-3xl font-semibold tracking-tight transition-opacity duration-300"
-            style={{ opacity: Math.max(0.08, revealOpacity) }}
+            style={{ opacity: Math.max(0.1, revealOpacity) }}
           >
-            {revealOpacity > 0.15 ? target : 'Hypnotic Loop'}
+            {revealOpacity > 0.15 ? (isUsingDefault ? DEFAULT_SONG_NAME : target) : 'Hypnotic Loop'}
           </h1>
           <p
             className="text-sm text-slate-400 transition-opacity duration-300"
-            style={{ opacity: revealOpacity > 0.35 ? 1 : 0.65 }}
+            style={{ opacity: revealOpacity > 0.35 ? 1 : 0.7 }}
           >
             {revealOpacity > 0.35
-              ? targetSub || 'Playing the entire time'
-              : customAudioName || 'Ambient audio playing…'}
+              ? isUsingDefault
+                ? 'Jaadugar Anthem · Playing the entire time'
+                : targetSub || 'Playing the entire time'
+              : 'Ambient audio playing…'}
           </p>
         </div>
+
+        {/* Cue selector for built-in Jaadugar track */}
+        {isUsingDefault && (
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800">
+            <button
+              type="button"
+              onClick={() => jumpToCue('intro')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                cueMode === 'intro'
+                  ? 'bg-white text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Intro (0:00)
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToCue('chorus')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+                cueMode === 'chorus'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Chorus Drop (0:58)
+            </button>
+          </div>
+        )}
 
         {/* Speed scrubber */}
         <div className="w-full space-y-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-4">
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1">
               <Volume2 className="w-3.5 h-3.5" />
-              40× Slow
+              7× Slow
             </span>
             <span className="font-mono text-slate-200">
               {(speed * 100).toFixed(0)}%
@@ -303,9 +308,9 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
 
           <input
             type="range"
-            min={0.025}
+            min={MIN_AUDIO_RATE}
             max={1}
-            step={0.005}
+            step={0.01}
             value={speed}
             onChange={(e) => {
               if (rampRafRef.current) cancelAnimationFrame(rampRafRef.current);
@@ -322,15 +327,15 @@ export function VesperInceptionReveal({ onBack }: VesperInceptionRevealProps) {
           >
             {autoRamping
               ? 'Speeding Up…'
-              : speed >= 0.95
-              ? 'Replay from 40× Slow'
+              : speed >= 0.94
+              ? 'Replay from Slow'
               : 'Gradually Speed Up to Reveal'}
           </button>
         </div>
       </main>
 
       <footer className="text-center text-[11px] text-slate-500">
-        {customAudioName ? `Track: ${customAudioName}` : 'Tap play, then slide to speed up'}
+        {activeTrackLabel}
       </footer>
     </div>
   );

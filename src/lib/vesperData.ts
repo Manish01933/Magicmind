@@ -46,6 +46,7 @@ export const VESPER_DEFAULT_ITEMS: VesperItem[] = [
   { id: 'mv-24', category: 'movies', title: 'Harry Potter', subtitle: 'Philosopher\'s Stone', meta: '2001 · Fantasy', accent: '#581C87', metric: '93.7K watching' },
 
   // Music
+  { id: 'ms-0', category: 'music', title: 'Woh Jaadugar Aaya Hai', subtitle: 'Jaadugar Anthem', meta: 'Special Track', accent: '#4C1D95', metric: '176K listening' },
   { id: 'ms-1', category: 'music', title: 'Tum Hi Ho', subtitle: 'Arijit Singh', meta: 'Aashiqui 2', accent: '#7F1D1D', metric: '142K listening' },
   { id: 'ms-2', category: 'music', title: 'Blinding Lights', subtitle: 'The Weeknd', meta: 'After Hours', accent: '#991B1B', metric: '168K listening' },
   { id: 'ms-3', category: 'music', title: 'Shape of You', subtitle: 'Ed Sheeran', meta: 'Divide', accent: '#0369A1', metric: '154K listening' },
