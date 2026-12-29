@@ -19,6 +19,7 @@ import { VoiceVanishSmokeCanvas } from './VoiceVanishSmokeCanvas.tsx';
 import {
   exitEdgeFullscreen,
   useRoutineScreenLock,
+  useTripleTapDetector,
 } from '../hooks/useRoutineScreenLock.ts';
 import {
   playVanishSound,
@@ -50,6 +51,8 @@ export function MagicVoiceNotesSpectator({
   const [localTitle, setLocalTitle] = useState('');
   const [localNote, setLocalNote] = useState('');
   const [smoking, setSmoking] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const exitingRef = useRef(false);
 
   // Smooth typewriter reveal string for ghost-writing illusion
   const [displayedMagicBody, setDisplayedMagicBody] = useState('');
@@ -95,8 +98,26 @@ export function MagicVoiceNotesSpectator({
   }, [simulated, isDoodleMode]);
 
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !simulated && phase !== 'vanished',
+    locked: !simulated && phase !== 'vanished' && !exiting,
     historyKey: 'voiceNotesSpecLocked',
+  });
+
+  const exitToGoogleNow = useCallback(
+    (delayMs = 0) => {
+      if (simulated || exitingRef.current) return;
+      exitingRef.current = true;
+      setExiting(true);
+      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = setTimeout(() => {
+        exitEdgeFullscreen();
+        window.location.replace('https://www.google.com');
+      }, delayMs);
+    },
+    [simulated]
+  );
+
+  const { registerTap: registerDoodleExitTap } = useTripleTapDetector(() => {
+    exitToGoogleNow(0);
   });
 
   // Compute formatted note text delivered by the magician's voice capture
@@ -460,18 +481,31 @@ export function MagicVoiceNotesSpectator({
     }, 180);
   };
 
-  const handleEmitDoodle = useCallback((payload: DoodleEmitPayload) => {
-    if (wsRef.current && wsRef.current.readyState === 1) {
-      wsRef.current.send(JSON.stringify({ type: 'notes:doodle', ...payload }));
-    } else {
-      fetch('/api/notes/doodle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        keepalive: true,
-        body: JSON.stringify(payload),
-      }).catch(() => {});
-    }
-  }, []);
+  const handleEmitDoodle = useCallback(
+    (payload: DoodleEmitPayload) => {
+      const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === 1);
+      if (wsOpen) {
+        wsRef.current!.send(JSON.stringify({ type: 'notes:doodle', ...payload }));
+      }
+      if (!wsOpen || payload.trigger === 'erase') {
+        fetch('/api/notes/doodle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
+      if (
+        !simulated &&
+        payload.trigger === 'erase' &&
+        payload.spokenSummary.trim().length > 0 &&
+        config.afterRevealAction === 'smoke_google'
+      ) {
+        exitToGoogleNow(950);
+      }
+    },
+    [config.afterRevealAction, exitToGoogleNow, simulated]
+  );
 
   const containerClass = simulated
     ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-[#121212] border border-slate-800'
@@ -511,6 +545,14 @@ export function MagicVoiceNotesSpectator({
             ? 'relative w-full h-[460px] rounded-2xl overflow-hidden bg-white border border-slate-200'
             : 'fixed inset-0 w-full h-[100dvh] overflow-hidden bg-white'
         }
+        onPointerDown={(e) => {
+          if (!simulated && e.clientY < 64) {
+            const el = e.target as HTMLElement | null;
+            if (!el?.closest('button, input')) {
+              registerDoodleExitTap(e.clientX, e.clientY);
+            }
+          }
+        }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <VoiceNotesDoodlePad

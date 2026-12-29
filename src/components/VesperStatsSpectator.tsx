@@ -18,6 +18,11 @@ import type {
   VesperConfig,
   VesperPeekEntry,
 } from '../server/vesperHub.ts';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface VesperStatsSpectatorProps {
   slug?: string;
@@ -65,6 +70,11 @@ export function VesperStatsSpectator({ slug = '' }: VesperStatsSpectatorProps) {
   useEffect(() => {
     document.title = 'PulseStats — Live Streaming Trends';
   }, []);
+
+  const { registerTap: registerExitTap } = useTripleTapDetector(() => {
+    exitEdgeFullscreen();
+    window.location.replace('https://www.google.com');
+  });
 
   // Load config & custom lists + open WS
   useEffect(() => {
@@ -284,8 +294,17 @@ export function VesperStatsSpectator({ slug = '' }: VesperStatsSpectatorProps) {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#0B0F17] text-slate-100">
-      <header className="sticky top-0 z-20 bg-[#0B0F17]/95 backdrop-blur-md border-b border-slate-800/80 px-4 sm:px-6 py-3.5 space-y-3">
+    <div
+      className="min-h-[100dvh] bg-[#0B0F17] text-slate-100"
+      onPointerDown={() => requestEdgeFullscreen()}
+    >
+      <header
+        className="sticky top-0 z-20 bg-[#0B0F17]/95 backdrop-blur-md border-b border-slate-800/80 px-4 sm:px-6 py-3.5 space-y-3"
+        onPointerDown={(e) => {
+          const el = e.target as HTMLElement | null;
+          if (!el?.closest('button, a')) registerExitTap(e.clientX, e.clientY);
+        }}
+      >
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
           <div className="space-y-0.5">
             <h1 className="text-lg font-semibold tracking-tight text-white">

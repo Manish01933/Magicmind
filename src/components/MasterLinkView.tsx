@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { MasterTargetPath } from '../server/masterLinkHub.ts';
+import { requestEdgeFullscreen } from '../hooks/useRoutineScreenLock.ts';
 import { SyncSpectatorReceiver } from './SyncSpectatorReceiver.tsx';
 import { MagicCalculatorSpectator } from './MagicCalculatorSpectator.tsx';
 import { MagicDeckSpectator } from './MagicDeckSpectator.tsx';
@@ -115,12 +116,22 @@ export function MasterLinkView() {
     };
     connect();
 
+    const onFirstGesture = (ev: Event) => {
+      const el = ev.target instanceof Element ? ev.target : null;
+      if (el?.closest('input, textarea, select')) return;
+      requestEdgeFullscreen();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+    window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
+
     const poll = setInterval(fetchTarget, 3000);
 
     return () => {
       cancelled = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       clearInterval(poll);
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('click', onFirstGesture, true);
       ws?.close();
     };
   }, []);

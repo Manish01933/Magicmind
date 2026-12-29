@@ -26,6 +26,7 @@ import {
   type MasterLinkState,
   type MasterTargetPath,
 } from '../server/masterLinkHub.ts';
+import { requestEdgeFullscreen as enterEdgeFullscreen } from '../hooks/useRoutineScreenLock.ts';
 import {
   resolveActivePresetValue,
   type CalcConfig,
@@ -153,6 +154,233 @@ const DEFAULT_VOICE_CONFIG: VoiceVanishConfig = {
   afterVanishAction: 'google_replace',
 };
 
+async function copyTextSafely(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fallback below
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', 'true');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+interface QuickTrickItem {
+  code: string;
+  label: string;
+  path: string;
+  side: 'left' | 'right';
+  accent: string;
+}
+
+// Odd numbers on RIGHT, even numbers on LEFT as requested for fast blind muscle memory
+const QUICK_TRICK_ITEMS: QuickTrickItem[] = [
+  { code: '02', label: 'Calculator', path: '/c', side: 'left', accent: 'text-orange-600 bg-orange-50' },
+  { code: '01', label: 'Web Prediction', path: '/s', side: 'right', accent: 'text-blue-600 bg-blue-50' },
+  { code: '04', label: 'Combo Force', path: '/x', side: 'left', accent: 'text-emerald-600 bg-emerald-50' },
+  { code: '03', label: 'Magic Deck', path: '/d', side: 'right', accent: 'text-rose-600 bg-rose-50' },
+  { code: '06', label: 'Duality Video', path: '/t', side: 'left', accent: 'text-violet-600 bg-violet-50' },
+  { code: '05', label: 'Hypermnesia', path: '/p', side: 'right', accent: 'text-sky-600 bg-sky-50' },
+  { code: '08', label: 'Voice Doodle', path: '/n', side: 'left', accent: 'text-amber-600 bg-amber-50' },
+  { code: '07', label: 'Voice Vanish', path: '/v', side: 'right', accent: 'text-indigo-600 bg-indigo-50' },
+  { code: '10', label: 'Vesper Stats', path: '/stats', side: 'left', accent: 'text-teal-600 bg-teal-50' },
+  { code: '09', label: 'Stranger Call', path: '/call', side: 'right', accent: 'text-pink-600 bg-pink-50' },
+  { code: '12', label: 'Master Link', path: '/go', side: 'left', accent: 'text-slate-800 bg-slate-200' },
+  { code: '11', label: 'Magic in the Air', path: '/air', side: 'right', accent: 'text-cyan-600 bg-cyan-50' },
+];
+
+interface QuickTrickTileProps {
+  item: QuickTrickItem;
+  baseHost: string;
+  copied: boolean;
+  onOpen: (path: string) => void;
+  onCopy: (item: QuickTrickItem) => void;
+}
+
+function QuickTrickTile({ item, baseHost, copied, onOpen, onCopy }: QuickTrickTileProps) {
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const originRef = useRef<{ x: number; y: number } | null>(null);
+  const didCopyRef = useRef(false);
+
+  const clearHold = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    originRef.current = null;
+  };
+
+  useEffect(() => () => clearHold(), []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    didCopyRef.current = false;
+    originRef.current = { x: e.clientX, y: e.clientY };
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
+      didCopyRef.current = true;
+      onCopy(item);
+    }, 320);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!originRef.current) return;
+    if (Math.hypot(e.clientX - originRef.current.x, e.clientY - originRef.current.y) > 14) {
+      clearHold();
+    }
+  };
+
+  const handleClick = () => {
+    if (didCopyRef.current) {
+      didCopyRef.current = false;
+      return;
+    }
+    onOpen(item.path);
+  };
+
+  const isRight = item.side === 'right';
+
+  return (
+    <button
+      type="button"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={clearHold}
+      onPointerCancel={clearHold}
+      onPointerLeave={clearHold}
+      onClick={handleClick}
+      onContextMenu={(e) => e.preventDefault()}
+      className={`group relative rounded-2xl border px-3.5 py-3 min-h-[66px] flex items-center gap-2.5 transition-all select-none touch-manipulation active:scale-[0.97] cursor-pointer ${
+        isRight ? 'flex-row-reverse text-right' : 'text-left'
+      } ${
+        copied
+          ? 'bg-emerald-50 border-emerald-400 shadow-sm'
+          : 'bg-white border-slate-200/90 hover:border-slate-300 hover:bg-slate-50/70'
+      }`}
+    >
+      <span
+        className={`w-10 h-10 rounded-xl flex items-center justify-center font-mono-tabular text-sm font-bold shrink-0 transition-colors ${
+          copied ? 'bg-emerald-500 text-white' : item.accent
+        }`}
+      >
+        {copied ? <Check className="w-4 h-4" /> : item.code}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className={`text-[13px] font-semibold truncate ${copied ? 'text-emerald-800' : 'text-slate-900'}`}>
+          {copied ? 'Copied!' : item.label}
+        </p>
+        <p className={`text-[11px] font-mono truncate ${copied ? 'text-emerald-600' : 'text-slate-400'}`}>
+          {copied ? `${baseHost}${item.path}` : item.path}
+        </p>
+      </div>
+    </button>
+  );
+}
+
+interface MasterTargetChipProps {
+  code: string;
+  label: string;
+  path: MasterTargetPath;
+  isActive: boolean;
+  copied: boolean;
+  onSwitch: (path: MasterTargetPath) => void;
+  onCopy: (path: MasterTargetPath, label: string) => void;
+}
+
+function MasterTargetChip({
+  code,
+  label,
+  path,
+  isActive,
+  copied,
+  onSwitch,
+  onCopy,
+}: MasterTargetChipProps) {
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const originRef = useRef<{ x: number; y: number } | null>(null);
+  const didCopyRef = useRef(false);
+
+  const clearHold = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    originRef.current = null;
+  };
+
+  useEffect(() => () => clearHold(), []);
+
+  return (
+    <button
+      type="button"
+      onPointerDown={(e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        didCopyRef.current = false;
+        originRef.current = { x: e.clientX, y: e.clientY };
+        holdTimerRef.current = setTimeout(() => {
+          holdTimerRef.current = null;
+          didCopyRef.current = true;
+          onCopy(path, label);
+        }, 320);
+      }}
+      onPointerMove={(e) => {
+        if (!originRef.current) return;
+        if (Math.hypot(e.clientX - originRef.current.x, e.clientY - originRef.current.y) > 14) {
+          clearHold();
+        }
+      }}
+      onPointerUp={clearHold}
+      onPointerCancel={clearHold}
+      onPointerLeave={clearHold}
+      onClick={() => {
+        if (didCopyRef.current) {
+          didCopyRef.current = false;
+          return;
+        }
+        onSwitch(path);
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition active:scale-[0.98] cursor-pointer select-none touch-manipulation ${
+        copied
+          ? 'bg-emerald-500 text-white border-emerald-400'
+          : isActive
+          ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
+          : 'bg-slate-800/80 text-slate-200 border-slate-700/80 hover:bg-slate-700/80 hover:text-white'
+      }`}
+    >
+      {copied ? (
+        <>
+          <Check className="w-3 h-3" />
+          <span>Copied {path}</span>
+        </>
+      ) : (
+        <>
+          <span className={isActive ? 'text-slate-900/70' : 'text-slate-400'}>{code}</span>
+          <span>{label}</span>
+          <span className={`font-mono text-[10px] ${isActive ? 'text-slate-900/70' : 'text-slate-500'}`}>
+            {path}
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
+
 export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
     const h = window.location.hostname;
@@ -252,6 +480,9 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [copiedId, setCopiedId] = useState<
     'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | null
   >(null);
+  const [quickCopiedPath, setQuickCopiedPath] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWebPatchRef = useRef<Record<string, unknown> | null>(null);
@@ -602,12 +833,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   );
 
   const requestEdgeFullscreen = () => {
-    const el = document.documentElement;
-    if (typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
-      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-        el.requestFullscreen().catch(() => {});
-      });
-    }
+    enterEdgeFullscreen();
   };
 
   const lockHubSession = (ns: 'sync' | 'calc' | 'deck' | 'combo') => {
@@ -916,7 +1142,43 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
       .catch(() => {});
   }, []);
 
+  const openSpectatorFullscreen = useCallback((path: string) => {
+    enterEdgeFullscreen();
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, []);
+
+  const showCopyToast = useCallback((path: string, text: string) => {
+    setQuickCopiedPath(path);
+    setToastMsg(text);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setQuickCopiedPath(null);
+      setToastMsg(null);
+    }, 1800);
+  }, []);
+
+  const handleQuickCopy = useCallback(
+    (path: string, label?: string) => {
+      const cleanOrigin = publicOrigin.replace(/\/+$/, '');
+      const fullUrl = `${cleanOrigin}${path}`;
+      void copyTextSafely(fullUrl).then((ok) => {
+        if (!ok) return;
+        try {
+          navigator.vibrate?.(45);
+        } catch {
+          // ignore
+        }
+        showCopyToast(path, label ? `Copied ${label}: ${baseHost}${path}` : `Copied ${baseHost}${path}`);
+      });
+    },
+    [baseHost, publicOrigin, showCopyToast]
+  );
+
   const openMasterPreview = useCallback(() => {
+    enterEdgeFullscreen();
     if (window.location.pathname !== '/go') {
       window.history.pushState({}, '', '/go');
     }
@@ -941,15 +1203,34 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   return (
     <div className="min-h-[100dvh] bg-[#F7F8FA] text-[#111827] flex flex-col justify-center px-5 py-10 sm:px-8">
       <div className="w-full max-w-5xl mx-auto space-y-8">
-        <header className="space-y-2">
+        <header className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
             Choose Routine
           </h1>
-          <p className="text-sm text-slate-500 max-w-2xl">
-            Select which illusion to launch on your phone. Open spectator links in an Incognito tab
-            for zero Chrome history.
+          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl">
+            Tap any trick to open fullscreen immediately. Short-hold (press &amp; hold) to copy its link.
           </p>
         </header>
+
+        {/* Fast Right/Left Quick-Launch Grid (Odd = Right, Even = Left) */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <span>Left (Even)</span>
+            <span>Right (Odd)</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            {QUICK_TRICK_ITEMS.map((item) => (
+              <QuickTrickTile
+                key={item.code}
+                item={item}
+                baseHost={baseHost}
+                copied={quickCopiedPath === item.path}
+                onOpen={openSpectatorFullscreen}
+                onCopy={(it) => handleQuickCopy(it.path, it.label)}
+              />
+            ))}
+          </div>
+        </section>
 
         {/* Single Master Spectator Link (/go) */}
         <section className="bg-slate-900 text-white rounded-3xl p-5 sm:p-6 border border-slate-800 space-y-4">
@@ -1046,36 +1327,21 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
           <div className="pt-3 border-t border-slate-800 space-y-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              Switch /go Target (1-Tap Live)
+              Tap = Switch /go Live &middot; Hold = Copy Link
             </p>
             <div className="flex flex-wrap gap-2">
-              {MASTER_TARGET_OPTIONS.map((opt) => {
-                const isActive = masterState.target === opt.path;
-                return (
-                  <button
-                    key={opt.path}
-                    type="button"
-                    onClick={() => setMasterTarget(opt.path)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition active:scale-[0.98] cursor-pointer ${
-                      isActive
-                        ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
-                        : 'bg-slate-800/80 text-slate-200 border-slate-700/80 hover:bg-slate-700/80 hover:text-white'
-                    }`}
-                  >
-                    <span className={isActive ? 'text-slate-900/70' : 'text-slate-400'}>
-                      {opt.code}
-                    </span>
-                    <span>{opt.label}</span>
-                    <span
-                      className={`font-mono text-[10px] ${
-                        isActive ? 'text-slate-900/70' : 'text-slate-500'
-                      }`}
-                    >
-                      {opt.path}
-                    </span>
-                  </button>
-                );
-              })}
+              {MASTER_TARGET_OPTIONS.map((opt) => (
+                <MasterTargetChip
+                  key={opt.path}
+                  code={opt.code}
+                  label={opt.label}
+                  path={opt.path}
+                  isActive={masterState.target === opt.path}
+                  copied={quickCopiedPath === opt.path}
+                  onSwitch={setMasterTarget}
+                  onCopy={(path, label) => handleQuickCopy(path, label)}
+                />
+              ))}
             </div>
           </div>
         </section>
@@ -2532,6 +2798,16 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-lg flex items-center gap-2 border border-slate-700 pointer-events-none"
+        >
+          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className="truncate max-w-[82vw]">{toastMsg}</span>
         </div>
       )}
     </div>

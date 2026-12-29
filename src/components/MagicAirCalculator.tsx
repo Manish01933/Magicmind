@@ -7,6 +7,11 @@ import {
 } from './CalculatorFace.tsx';
 import type { ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
 import type { MagicAirEventKind } from '../server/magicAirHub.ts';
+import {
+  exitEdgeFullscreen,
+  useRoutineScreenLock,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -41,9 +46,33 @@ export function MagicAirCalculator() {
   const [op, setOp] = useState<'DIV' | 'MUL' | 'SUB' | 'ADD' | null>(null);
   const [fresh, setFresh] = useState(true);
 
+  const [exiting, setExiting] = useState(false);
+
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitingRef = useRef(false);
   const peakValueRef = useRef<string>('');
+
+  useRoutineScreenLock({
+    locked: !exiting,
+    historyKey: 'airCalcLocked',
+  });
+
+  const exitToGoogle = useCallback((delayMs = 0) => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    setExiting(true);
+    if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = setTimeout(() => {
+      exitEdgeFullscreen();
+      window.location.replace('https://www.google.com');
+    }, delayMs);
+  }, []);
+
+  const { registerTap: registerExitTap } = useTripleTapDetector(() => {
+    exitToGoogle(0);
+  });
 
   useEffect(() => {
     document.title = 'Calculator';
@@ -85,20 +114,24 @@ export function MagicAirCalculator() {
       document.body.style.backgroundColor = prevBg;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
       ws?.close();
     };
   }, []);
 
   const sendEvent = useCallback(
-    (kind: MagicAirEventKind, value: string, rawDetail?: string) => {
+    (kind: MagicAirEventKind, value: string, rawDetail?: string, forceHttpBackup = false) => {
       if (!value.trim()) return;
       const payload = { type: 'air:event', kind, value, rawDetail };
-      if (wsRef.current && wsRef.current.readyState === 1) {
-        wsRef.current.send(JSON.stringify(payload));
-      } else {
+      const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === 1);
+      if (wsOpen) {
+        wsRef.current!.send(JSON.stringify(payload));
+      }
+      if (!wsOpen || forceHttpBackup) {
         fetch('/api/air/event', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
           body: JSON.stringify({ kind, value, rawDetail }),
         }).catch(() => {});
       }
@@ -115,10 +148,11 @@ export function MagicAirCalculator() {
         typingTimerRef.current = null;
       }
       if (candidate && candidate !== '0' && candidate !== 'Error') {
-        sendEvent('erase_reveal', candidate, expr || undefined);
+        sendEvent('erase_reveal', candidate, expr || undefined, true);
+        exitToGoogle(950);
       }
     },
-    [sendEvent]
+    [exitToGoogle, sendEvent]
   );
 
   const updatePeak = useCallback((val: string) => {
@@ -267,7 +301,14 @@ export function MagicAirCalculator() {
   );
 
   return (
-    <div className="w-full h-[100dvh] bg-black overflow-hidden">
+    <div
+      className="w-full h-[100dvh] bg-black overflow-hidden"
+      onPointerDown={(e) => {
+        if (e.clientY < window.innerHeight * 0.25) {
+          registerExitTap(e.clientX, e.clientY);
+        }
+      }}
+    >
       <CalculatorFace
         theme={theme}
         displayValue={display}

@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, Search, X } from 'lucide-react';
 import type { MagicAirEventKind } from '../server/magicAirHub.ts';
+import {
+  exitEdgeFullscreen,
+  useRoutineScreenLock,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
+import {
+  MobileGoogleHomeUI,
+  MobileGoogleResultsHeader,
+} from './MobileGoogleHomeUI.tsx';
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -20,12 +28,41 @@ export function MagicAirBrowser() {
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<SearchResultItem[]>([]);
 
+  const [exiting, setExiting] = useState(false);
+
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitingRef = useRef(false);
   const peakTextRef = useRef<string>('');
+
+  useRoutineScreenLock({
+    locked: !exiting,
+    historyKey: 'airWebLocked',
+  });
+
+  const exitToGoogle = useCallback((delayMs = 0) => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    setExiting(true);
+    if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = setTimeout(() => {
+      exitEdgeFullscreen();
+      window.location.replace('https://www.google.com');
+    }, delayMs);
+  }, []);
+
+  const { registerTap: registerExitTap } = useTripleTapDetector(() => {
+    exitToGoogle(0);
+  });
 
   useEffect(() => {
     document.title = 'Google';
+    const prevBg = document.body.style.backgroundColor;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const prevMeta = themeMeta?.getAttribute('content') || '#FFFFFF';
+    document.body.style.backgroundColor = '#202124';
+    themeMeta?.setAttribute('content', '#202124');
     let cancelled = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -54,21 +91,27 @@ export function MagicAirBrowser() {
 
     return () => {
       cancelled = true;
+      document.body.style.backgroundColor = prevBg;
+      themeMeta?.setAttribute('content', prevMeta);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
       ws?.close();
     };
   }, []);
 
-  const sendEvent = useCallback((kind: MagicAirEventKind, value: string) => {
+  const sendEvent = useCallback((kind: MagicAirEventKind, value: string, forceHttpBackup = false) => {
     const clean = value.trim();
     if (!clean) return;
-    if (wsRef.current && wsRef.current.readyState === 1) {
-      wsRef.current.send(JSON.stringify({ type: 'air:event', kind, value: clean }));
-    } else {
+    const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === 1);
+    if (wsOpen) {
+      wsRef.current!.send(JSON.stringify({ type: 'air:event', kind, value: clean }));
+    }
+    if (!wsOpen || forceHttpBackup) {
       fetch('/api/air/event', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
         body: JSON.stringify({ kind, value: clean }),
       }).catch(() => {});
     }
@@ -83,10 +126,11 @@ export function MagicAirBrowser() {
         typingTimerRef.current = null;
       }
       if (candidate.length >= 1) {
-        sendEvent('erase_reveal', candidate);
+        sendEvent('erase_reveal', candidate, true);
+        exitToGoogle(950);
       }
     },
-    [sendEvent]
+    [exitToGoogle, sendEvent]
   );
 
   const handleChange = (val: string) => {
@@ -173,136 +217,50 @@ export function MagicAirBrowser() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-white text-[#202124] flex flex-col">
+    <div
+      className="h-[100dvh] overflow-y-auto bg-[#202124] text-[#E8EAED] flex flex-col"
+      onPointerDown={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (!el?.closest('input, button, a')) {
+          registerExitTap(e.clientX, e.clientY);
+        }
+      }}
+    >
       {!submitted ? (
-        <main className="flex-1 flex flex-col items-center justify-center px-5 pb-20">
-          <div className="text-[54px] sm:text-[72px] font-semibold tracking-tight select-none leading-none mb-7">
-            <span className="text-[#4285F4]">G</span>
-            <span className="text-[#EA4335]">o</span>
-            <span className="text-[#FBBC05]">o</span>
-            <span className="text-[#4285F4]">g</span>
-            <span className="text-[#34A853]">l</span>
-            <span className="text-[#EA4335]">e</span>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSearch();
-            }}
-            className="w-full max-w-xl"
-          >
-            <div className="flex items-center gap-3 w-full h-12 px-4 rounded-full border border-[#dfe1e5] hover:shadow-sm focus-within:shadow-sm transition bg-white">
-              <Search className="w-4 h-4 text-[#9aa0a6] shrink-0" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => handleChange(e.target.value)}
-                placeholder="Search Google or type a URL"
-                className="flex-1 bg-transparent outline-none text-[15px] text-[#202124] placeholder:text-[#70757a]"
-                autoComplete="off"
-              />
-              {query.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClear}
-                  className="p-1 rounded-full text-[#70757a] hover:bg-[#f1f3f4] transition"
-                  aria-label="Clear search"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-              <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
-            </div>
-
-            <div className="flex items-center justify-center gap-3 mt-6">
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-md bg-[#f8f9fa] hover:bg-[#f1f3f4] text-[13px] text-[#3c4043] border border-[#f8f9fa] hover:border-[#dadce0] transition"
-              >
-                Google Search
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSearch(query || 'World')}
-                className="px-5 py-2.5 rounded-md bg-[#f8f9fa] hover:bg-[#f1f3f4] text-[13px] text-[#3c4043] border border-[#f8f9fa] hover:border-[#dadce0] transition"
-              >
-                I&apos;m Feeling Lucky
-              </button>
-            </div>
-          </form>
-        </main>
+        <MobileGoogleHomeUI
+          query={query}
+          onChangeQuery={handleChange}
+          onClearQuery={handleClear}
+          onSubmitSearch={(raw) => void handleSearch(raw)}
+          onFeelingLucky={() => void handleSearch(query || 'World')}
+        />
       ) : (
         <div className="flex-1 flex flex-col">
-          <header className="border-b border-[#ebebeb] px-4 sm:px-6 pt-4 pb-3 space-y-3 bg-white sticky top-0 z-10">
-            <div className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  if (query.trim()) emitEraseReveal(query.trim());
-                  setSubmitted(false);
-                  setQuery('');
-                }}
-                className="text-[22px] font-semibold tracking-tight select-none shrink-0"
-              >
-                <span className="text-[#4285F4]">G</span>
-                <span className="text-[#EA4335]">o</span>
-                <span className="text-[#FBBC05]">o</span>
-                <span className="text-[#4285F4]">g</span>
-                <span className="text-[#34A853]">l</span>
-                <span className="text-[#EA4335]">e</span>
-              </button>
+          <MobileGoogleResultsHeader
+            query={query}
+            onChangeQuery={handleChange}
+            onClearQuery={handleClear}
+            onSubmitSearch={() => void handleSearch()}
+            onLogoClick={() => {
+              if (query.trim()) emitEraseReveal(query.trim());
+              setSubmitted(false);
+              setQuery('');
+            }}
+          />
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSearch();
-                }}
-                className="flex-1 max-w-xl flex items-center gap-2.5 h-10 px-4 rounded-full border border-[#dfe1e5] bg-white"
-              >
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => handleChange(e.target.value)}
-                  className="flex-1 bg-transparent outline-none text-[14px] text-[#202124]"
-                />
-                {query.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClear}
-                    className="p-1 rounded-full text-[#70757a] hover:bg-[#f1f3f4] transition"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-                <Search className="w-4 h-4 text-[#4285F4] shrink-0" />
-              </form>
-            </div>
-
-            <nav className="flex items-center gap-5 text-[13px] text-[#5f6368] pl-0 sm:pl-24">
-              <span className="text-[#1a73e8] border-b-2 border-[#1a73e8] pb-2 -mb-3 font-medium">
-                All
-              </span>
-              <span>Images</span>
-              <span>Videos</span>
-              <span>News</span>
-            </nav>
-          </header>
-
-          <main className="w-full max-w-2xl px-4 sm:px-6 py-6 space-y-6">
-            <p className="text-xs text-[#70757a]">
+          <main className="w-full max-w-2xl px-4 sm:px-6 py-5 space-y-6">
+            <p className="text-xs text-[#9AA0A6]">
               {loading
                 ? `Searching for "${activeQuery}"…`
                 : `Showing results for "${activeQuery}"`}
             </p>
             {results.map((r, i) => (
               <article key={i} className="space-y-1">
-                <p className="text-[12px] text-[#202124] truncate">{r.url}</p>
-                <h2 className="text-[18px] leading-snug text-[#1a0dab] font-normal">
+                <p className="text-[12px] text-[#BDC1C6] truncate">{r.url}</p>
+                <h2 className="text-[18px] leading-snug text-[#8AB4F8] font-normal">
                   {r.title}
                 </h2>
-                <p className="text-[13.5px] leading-relaxed text-[#4d5156]">{r.snippet}</p>
+                <p className="text-[13.5px] leading-relaxed text-[#BDC1C6]">{r.snippet}</p>
               </article>
             ))}
           </main>

@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Shuffle } from 'lucide-react';
 import { FULL_VESPER_DECK, type VesperCardInfo } from '../lib/vesperData.ts';
 import { saveCachedPeek } from '../lib/vesperStore.ts';
+import {
+  exitEdgeFullscreen,
+  requestEdgeFullscreen,
+  useTripleTapDetector,
+} from '../hooks/useRoutineScreenLock.ts';
 
 interface VesperDeckSpectatorProps {
   slug?: string;
@@ -30,6 +35,11 @@ export function VesperDeckSpectator({ slug = '' }: VesperDeckSpectatorProps) {
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const dwellRef = useRef<Map<string, { ms: number; card: VesperCardInfo }>>(new Map());
   const lastSendRef = useRef<number>(0);
+
+  const { registerTap: registerExitTap } = useTripleTapDetector(() => {
+    exitEdgeFullscreen();
+    window.location.replace('https://www.google.com');
+  });
 
   useEffect(() => {
     document.title = 'Virtual Deck';
@@ -167,8 +177,17 @@ export function VesperDeckSpectator({ slug = '' }: VesperDeckSpectatorProps) {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#0F2419] text-white">
-      <header className="sticky top-0 z-20 bg-[#0F2419]/95 backdrop-blur-md border-b border-emerald-900/60 px-4 sm:px-6 py-3.5">
+    <div
+      className="min-h-[100dvh] bg-[#0F2419] text-white"
+      onPointerDown={() => requestEdgeFullscreen()}
+    >
+      <header
+        className="sticky top-0 z-20 bg-[#0F2419]/95 backdrop-blur-md border-b border-emerald-900/60 px-4 sm:px-6 py-3.5"
+        onPointerDown={(e) => {
+          const el = e.target as HTMLElement | null;
+          if (!el?.closest('button, a')) registerExitTap(e.clientX, e.clientY);
+        }}
+      >
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-white">
