@@ -650,7 +650,9 @@ export function MagicComboMagician({ onBackToLauncher }: MagicComboMagicianProps
       setCalcLaunchTransform(offscreenMap[dir]);
       vibrateLight([30, 25, 50]);
 
+      const eventId = `cct_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const payload = {
+        eventId,
         value: displayValue,
         expression,
         theme: hubState.calcConfig.theme,

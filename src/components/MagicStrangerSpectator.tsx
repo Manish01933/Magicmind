@@ -10,7 +10,10 @@ import {
   type StrangerDoodleData,
   type StrangerRevealTarget,
 } from '../server/strangerHub.ts';
-import { formatDoodleSpeechLine } from '../lib/doodleRecognizer.ts';
+import {
+  formatDoodleSpeechLine,
+  formatDoodleSpeechLineDevanagariPunjabi,
+} from '../lib/doodleRecognizer.ts';
 import {
   detectDeviceCalcThemeAsync,
   detectDeviceCalcThemeSync,
@@ -110,6 +113,8 @@ export function MagicStrangerSpectator({
   const [hiddenMenuOpen, setHiddenMenuOpen] = useState(false);
   const [online, setOnline] = useState(false);
   const [doodle, setDoodle] = useState<StrangerDoodleData | null>(() => loadCachedDoodle());
+  const doodleRef = useRef<StrangerDoodleData | null>(doodle);
+  doodleRef.current = doodle;
   const [showDoodlePeek, setShowDoodlePeek] = useState(false);
   const lastPeekTapRef = useRef<number>(0);
 
@@ -431,8 +436,9 @@ export function MagicStrangerSpectator({
 
     if (packId === 'hindi_nishi' || packId === 'punjabi_parveen') {
       const pack = BUILT_IN_CALL_PACKS[packId];
-      const doodleLabel = (doodle?.customLabel || doodle?.detectedLabel || '').trim();
-      const shouldSpeakDoodle = Boolean(config.useDoodleInCall && doodleLabel);
+      const latestDoodle = doodleRef.current || loadCachedDoodle();
+      const doodleLabel = (latestDoodle?.customLabel || latestDoodle?.detectedLabel || '').trim();
+      const shouldSpeakDoodle = Boolean(doodleLabel && config.useDoodleInCall !== false);
       // Natural pickup silence before "Hello?"
       await new Promise((r) => setTimeout(r, pack.pickupDelaySec * 1000));
       for (let i = 0; i < pack.beats.length; i++) {
@@ -441,7 +447,11 @@ export function MagicStrangerSpectator({
         if (shouldSpeakDoodle && i === 4) {
           // Swap the force-card reveal beat (Beat 5) for the live spoken Doodle label
           const doodleLine = formatDoodleSpeechLine(doodleLabel, pack.lang);
-          await speakStrangerLine(doodleLine, pack.lang, speakerRef.current);
+          const altPaHiLine =
+            pack.lang === 'pa-IN'
+              ? formatDoodleSpeechLineDevanagariPunjabi(doodleLabel)
+              : undefined;
+          await speakStrangerLine(doodleLine, pack.lang, speakerRef.current, altPaHiLine);
         } else {
           try {
             const handle = await playUrlClipFiltered(
@@ -866,7 +876,9 @@ export function MagicStrangerSpectator({
                     onClick={toggleUseDoodleInCall}
                     className="text-[10px] font-semibold text-emerald-700"
                   >
-                    Call Doodle: {config.useDoodleInCall ? 'ON' : 'OFF'}
+                    {doodle && config.useDoodleInCall !== false
+                      ? `Call Reveal: ${doodle.customLabel || doodle.detectedLabel}`
+                      : `Call Doodle: ${config.useDoodleInCall !== false ? 'ON' : 'OFF (Card)'}`}
                   </button>
                 </div>
               </div>

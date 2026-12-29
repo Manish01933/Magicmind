@@ -41,6 +41,7 @@ import {
 import { VoiceVanishHub, type VoiceVanishConfig } from './src/server/voiceVanishHub.ts';
 import { VoiceNotesHub, type VoiceNotesConfig } from './src/server/voiceNotesHub.ts';
 import { StrangerHub, type StrangerConfig } from './src/server/strangerHub.ts';
+import { MasterLinkHub } from './src/server/masterLinkHub.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -105,6 +106,7 @@ async function startServer() {
   const voiceHub = new VoiceVanishHub();
   const voiceNotesHub = new VoiceNotesHub();
   const strangerHub = new StrangerHub();
+  const masterHub = new MasterLinkHub();
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -191,6 +193,7 @@ self.addEventListener('activate', (event) => {
       p === '/t' ||
       p === '/v' ||
       p === '/n' ||
+      p === '/go' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
@@ -199,7 +202,8 @@ self.addEventListener('activate', (event) => {
       p.startsWith('/api/duality') ||
       p.startsWith('/api/voice') ||
       p.startsWith('/api/notes') ||
-      p.startsWith('/api/stranger')
+      p.startsWith('/api/stranger') ||
+      p.startsWith('/api/master')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -404,6 +408,7 @@ self.addEventListener('activate', (event) => {
     const body = req.body || {};
     const value = String(body.value ?? '0').trim();
     const result = comboHub.triggerCalcTeleport({
+      eventId: typeof body.eventId === 'string' ? body.eventId : undefined,
       value,
       expression: typeof body.expression === 'string' ? body.expression : '',
       theme: typeof body.theme === 'string' ? (body.theme as CalcTheme) : undefined,
@@ -463,7 +468,8 @@ self.addEventListener('activate', (event) => {
   });
 
   app.get('/api/combo/poll', rateLimit(240, 60_000), (req, res) => {
-    const since = Number(req.query.since) || Date.now();
+    const parsed = Number(req.query.since);
+    const since = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
     return res.json(comboHub.pollForSpectator(since));
   });
 
@@ -812,6 +818,15 @@ self.addEventListener('activate', (event) => {
 
   app.get('/api/stranger/cue', rateLimit(240, 60_000), (_req, res) => {
     return res.json(strangerHub.pollForCue());
+  });
+
+  // Single Master Spectator Link (/go) — defaults to /c (Calculator Teleport)
+  app.get('/api/master/target', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(masterHub.getState());
+  });
+
+  app.post('/api/master/target', rateLimit(120, 60_000), (req, res) => {
+    return res.json(masterHub.setTarget(req.body?.target));
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)
@@ -1601,6 +1616,7 @@ self.addEventListener('activate', (event) => {
 
       if (type === 'combo:teleport_calc') {
         comboHub.triggerCalcTeleport({
+          eventId: typeof msg.eventId === 'string' ? msg.eventId : undefined,
           value: String(msg.value ?? '0'),
           expression: typeof msg.expression === 'string' ? msg.expression : '',
           theme: typeof msg.theme === 'string' ? (msg.theme as CalcTheme) : undefined,
@@ -1944,6 +1960,16 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'master:join') {
+        masterHub.register(ws, msg.role === 'magician' ? 'magician' : 'spectator');
+        return;
+      }
+
+      if (type === 'master:set_target') {
+        masterHub.setTarget(msg.target);
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -1974,6 +2000,7 @@ self.addEventListener('activate', (event) => {
       voiceHub.unregister(ws);
       voiceNotesHub.unregister(ws);
       strangerHub.unregister(ws);
+      masterHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

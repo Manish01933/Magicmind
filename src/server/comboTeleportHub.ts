@@ -182,12 +182,26 @@ export class ComboTeleportHub {
 
   // Phase 1: Teleport Calculator -> /x (after vanish, /x ALWAYS stays pure black)
   triggerCalcTeleport(params: {
+    eventId?: string;
     value: string;
     expression?: string;
     theme?: CalcTheme;
     throwDirection?: CalcThrowDirection;
   }): { teleport: CalcTeleportPayload; deliveredCount: number; state: ComboHubPublicState } {
     const calcCfg = this.calcHub.getPublicState().config;
+    const cleanEventId =
+      typeof params.eventId === 'string' && params.eventId.trim()
+        ? params.eventId.trim().slice(0, 64)
+        : `cct_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+    if (this.lastCalcTeleport && this.lastCalcTeleport.eventId === cleanEventId) {
+      return {
+        teleport: this.lastCalcTeleport,
+        deliveredCount: this.spectators.size,
+        state: this.getPublicState(),
+      };
+    }
+
     const cleanVal = String(params.value || '0').replace(/[\r\n\t]+/g, '').trim().slice(0, 20) || '0';
     const cleanExpr = String(params.expression || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 48);
     const dir: CalcThrowDirection =
@@ -200,7 +214,7 @@ export class ComboTeleportHub {
     const theme: CalcTheme = isValidCalcTheme(params.theme) ? params.theme : calcCfg.theme;
 
     const payload: CalcTeleportPayload = {
-      eventId: `cct_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      eventId: cleanEventId,
       value: cleanVal,
       expression: cleanExpr,
       theme,
@@ -444,10 +458,10 @@ export class ComboTeleportHub {
       cardActivatedAt: this.cardActivatedAt,
     };
 
+    const skewGraceMs = 15_000;
     if (
-      sinceTs > 0 &&
       this.lastCalcTeleport &&
-      this.lastCalcTeleport.triggeredAt >= sinceTs &&
+      (sinceTs <= 0 || this.lastCalcTeleport.triggeredAt >= sinceTs - skewGraceMs) &&
       now - this.lastCalcTeleport.triggeredAt <= 180_000
     ) {
       result.calcTeleport = this.lastCalcTeleport;
@@ -455,9 +469,8 @@ export class ComboTeleportHub {
     }
 
     if (
-      sinceTs > 0 &&
       this.lastCardTeleport &&
-      this.lastCardTeleport.triggeredAt >= sinceTs &&
+      (sinceTs <= 0 || this.lastCardTeleport.triggeredAt >= sinceTs - skewGraceMs) &&
       now - this.lastCardTeleport.triggeredAt <= 180_000
     ) {
       result.cardTeleport = this.lastCardTeleport;

@@ -4,17 +4,26 @@ import {
   Calculator,
   Check,
   Copy,
+  ExternalLink,
   Film,
   Globe,
   Layers,
+  Link2,
   NotebookPen,
   PhoneCall,
+  QrCode,
   Settings,
   Spade,
   Sparkles,
   Users,
   X,
 } from 'lucide-react';
+import QRCode from 'qrcode';
+import {
+  MASTER_TARGET_OPTIONS,
+  type MasterLinkState,
+  type MasterTargetPath,
+} from '../server/masterLinkHub.ts';
 import {
   resolveActivePresetValue,
   type CalcConfig,
@@ -225,8 +234,16 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   });
   const [strangerReveal, setStrangerReveal] = useState(DEFAULT_STRANGER_REVEAL);
   const [strangerDoodle, setStrangerDoodle] = useState<StrangerDoodleData | null>(null);
+  const [masterState, setMasterState] = useState<MasterLinkState>({
+    target: '/c',
+    label: 'Calculator Teleport',
+    updatedAt: 0,
+    spectatorCount: 0,
+  });
+  const [masterQrOpen, setMasterQrOpen] = useState(false);
+  const [masterQrDataUrl, setMasterQrDataUrl] = useState<string>('');
   const [copiedId, setCopiedId] = useState<
-    'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | null
+    'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | null
   >(null);
 
   const webSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -364,13 +381,59 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
           if (d.doodle !== undefined) setStrangerDoodle(d.doodle);
         })
         .catch(() => {});
+
+      fetch('/api/master/target', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: MasterLinkState | null) => {
+          if (!active || !d || !d.target) return;
+          setMasterState(d);
+        })
+        .catch(() => {});
     };
 
     fetchStates(true);
     const timer = setInterval(() => fetchStates(false), 3000);
+
+    let masterWs: WebSocket | null = null;
+    let masterReconnect: ReturnType<typeof setTimeout> | null = null;
+    const connectMasterWs = () => {
+      if (!active) return;
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        masterWs = new WebSocket(`${proto}//${window.location.host}/ws`);
+      } catch {
+        return;
+      }
+      masterWs.onopen = () => {
+        if (!active) {
+          masterWs?.close();
+          return;
+        }
+        masterWs?.send(JSON.stringify({ type: 'master:join', role: 'magician' }));
+      };
+      masterWs.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as { type?: string; state?: MasterLinkState };
+          if (msg.type === 'master:state' && msg.state?.target) {
+            setMasterState(msg.state);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      masterWs.onclose = () => {
+        if (!active) return;
+        masterReconnect = setTimeout(connectMasterWs, 2500);
+      };
+      masterWs.onerror = () => masterWs?.close();
+    };
+    connectMasterWs();
+
     return () => {
       active = false;
       clearInterval(timer);
+      if (masterReconnect) clearTimeout(masterReconnect);
+      masterWs?.close();
       if (webSyncTimerRef.current) clearTimeout(webSyncTimerRef.current);
       if (calcSyncTimerRef.current) clearTimeout(calcSyncTimerRef.current);
       if (deckSyncTimerRef.current) clearTimeout(deckSyncTimerRef.current);
@@ -755,6 +818,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     [publicOrigin]
   );
 
+  const masterLink = `${publicOrigin.replace(/\/+$/, '')}/go`;
   const webLink = `${publicOrigin.replace(/\/+$/, '')}/s`;
   const calcLink = `${publicOrigin.replace(/\/+$/, '')}/c`;
   const deckLink = `${publicOrigin.replace(/\/+$/, '')}/d`;
@@ -764,6 +828,8 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const voiceLink = `${publicOrigin.replace(/\/+$/, '')}/v`;
   const notesLink = `${publicOrigin.replace(/\/+$/, '')}/n`;
   const strangerLink = `${publicOrigin.replace(/\/+$/, '')}/call`;
+  const activeMasterOption =
+    MASTER_TARGET_OPTIONS.find((o) => o.path === masterState.target) ?? MASTER_TARGET_OPTIONS[1];
   const resolvedPreview = resolveActivePresetValue(calcConfig);
   const selectedDeckCardLabel = cardDisplayLabel(deckConfig.forceRank, deckConfig.forceSuit);
   const hmForceContact = hmContacts.find((c) => c.id === hmConfig.forceContactId) ?? null;
@@ -804,9 +870,53 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
     fetch('/api/stranger/doodle/clear', { method: 'POST' }).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!masterQrOpen) return;
+    let cancelled = false;
+    QRCode.toDataURL(masterLink, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (!cancelled) setMasterQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [masterQrOpen, masterLink]);
+
+  const setMasterTarget = useCallback((path: MasterTargetPath) => {
+    const opt = MASTER_TARGET_OPTIONS.find((o) => o.path === path);
+    setMasterState((prev) => ({
+      ...prev,
+      target: path,
+      label: opt?.label || prev.label,
+      updatedAt: Date.now(),
+    }));
+    fetch('/api/master/target', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: path }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: MasterLinkState | null) => {
+        if (d?.target) setMasterState(d);
+      })
+      .catch(() => {});
+  }, []);
+
+  const openMasterPreview = useCallback(() => {
+    if (window.location.pathname !== '/go') {
+      window.history.pushState({}, '', '/go');
+    }
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, []);
+
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger',
+    id: 'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger',
     url: string
   ) => {
     e.stopPropagation();
@@ -831,6 +941,135 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
             for zero Chrome history.
           </p>
         </header>
+
+        {/* Single Master Spectator Link (/go) */}
+        <section className="bg-slate-900 text-white rounded-3xl p-5 sm:p-6 border border-slate-800 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-amber-400/15 text-amber-300 border border-amber-400/25 flex items-center justify-center shrink-0">
+                <Link2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-semibold tracking-tight text-white">
+                    Master Link
+                  </h2>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/25">
+                    {activeMasterOption.code} &middot; {activeMasterOption.label} ({activeMasterOption.path})
+                  </span>
+                  {masterState.spectatorCount > 0 && (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      {masterState.spectatorCount} live on /go
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-mono text-slate-200 truncate">
+                  {baseHost}/go
+                </p>
+                <p className="text-xs text-slate-400">
+                  Save once in NFC tag, QR, or bookmark. Switching below flips /go live instantly.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={(e) => copyLink(e, 'master', masterLink)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-slate-900 text-xs font-semibold hover:bg-slate-100 active:scale-[0.98] transition cursor-pointer"
+              >
+                {copiedId === 'master' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={openMasterPreview}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium hover:bg-slate-700 active:scale-[0.98] transition cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open
+              </button>
+              <button
+                type="button"
+                onClick={() => setMasterQrOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium active:scale-[0.98] transition cursor-pointer ${
+                  masterQrOpen
+                    ? 'bg-amber-400 text-slate-950 border-amber-300'
+                    : 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                }`}
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                QR
+              </button>
+            </div>
+          </div>
+
+          {masterQrOpen && (
+            <div className="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
+              {masterQrDataUrl ? (
+                <img
+                  src={masterQrDataUrl}
+                  alt="Master link QR code"
+                  className="w-36 h-36 rounded-xl bg-white p-1.5 shrink-0"
+                />
+              ) : (
+                <div className="w-36 h-36 rounded-xl bg-slate-800 animate-pulse shrink-0" />
+              )}
+              <div className="space-y-1.5 text-center sm:text-left">
+                <p className="text-sm font-semibold text-white">Scan on Spectator Phone</p>
+                <p className="text-xs font-mono text-amber-300 break-all">{masterLink}</p>
+                <p className="text-xs text-slate-400">
+                  Always opens the active routine below directly with zero redirect flash.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-slate-800 space-y-2">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              Switch /go Target (1-Tap Live)
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {MASTER_TARGET_OPTIONS.map((opt) => {
+                const isActive = masterState.target === opt.path;
+                return (
+                  <button
+                    key={opt.path}
+                    type="button"
+                    onClick={() => setMasterTarget(opt.path)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition active:scale-[0.98] cursor-pointer ${
+                      isActive
+                        ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-sm'
+                        : 'bg-slate-800/80 text-slate-200 border-slate-700/80 hover:bg-slate-700/80 hover:text-white'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-slate-900/70' : 'text-slate-400'}>
+                      {opt.code}
+                    </span>
+                    <span>{opt.label}</span>
+                    <span
+                      className={`font-mono text-[10px] ${
+                        isActive ? 'text-slate-900/70' : 'text-slate-500'
+                      }`}
+                    >
+                      {opt.path}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
         <main className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
           {/* Trick 1: Web Prediction */}

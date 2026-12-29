@@ -326,6 +326,19 @@ function getAudioContext(): AudioContext | null {
 
 export function primeDialerAudio(): void {
   getAudioContext();
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.getVoices();
+      if (!window.speechSynthesis.speaking) {
+        const silent = new SpeechSynthesisUtterance(' ');
+        silent.volume = 0;
+        silent.rate = 2;
+        window.speechSynthesis.speak(silent);
+      }
+    } catch {
+      // ignore
+    }
+  }
 }
 
 function makeSoftClipCurve(amount = 6): Float32Array<ArrayBuffer> {
@@ -678,7 +691,8 @@ export function stopStrangerSpeech(): void {
 export function speakStrangerLine(
   text: string,
   lang: StrangerScriptLanguage,
-  speakerOn: boolean
+  speakerOn: boolean,
+  altHindiFallbackText?: string
 ): Promise<void> {
   return new Promise((resolve) => {
     if (
@@ -690,21 +704,53 @@ export function speakStrangerLine(
       return;
     }
     try {
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = lang;
-      utter.rate = lang === 'pa-IN' ? 0.94 : lang === 'hi-IN' ? 0.96 : 0.98;
-      utter.pitch = 1.0;
-      utter.volume = speakerOn ? 1.0 : 0.35;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
 
       const voices = window.speechSynthesis.getVoices();
-      const matched =
-        voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase())) ||
-        // Graceful fallback for Punjabi on phones without pa-IN voice installed
-        (lang === 'pa-IN'
-          ? voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ||
-            voices.find((v) => v.lang.toLowerCase() === 'en-in')
-          : undefined);
+      const lower = lang.toLowerCase();
+      const exactPa =
+        voices.find((v) => v.lang.toLowerCase() === 'pa-in') ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('pa'));
+      const hiVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('hi'));
+
+      const pickVoiceByHint = (list: SpeechSynthesisVoice[], preferFemale: boolean) => {
+        if (list.length <= 1) return list[0];
+        const femaleHints = /female|woman|lekha|kalpana|swara|heera|nishi|neerja|ananya|google hindi/i;
+        const maleHints = /male|man|rishi|hemant|prabhat|madhur|parveen|arjun/i;
+        return (
+          list.find((v) => (preferFemale ? femaleHints.test(v.name) : maleHints.test(v.name))) ||
+          list[0]
+        );
+      };
+
+      let matched: SpeechSynthesisVoice | undefined;
+      let finalText = text;
+      let finalLang = lang;
+
+      if (lang === 'pa-IN') {
+        if (exactPa) {
+          matched = exactPa;
+        } else if (hiVoices.length > 0) {
+          matched = pickVoiceByHint(hiVoices, false);
+          finalLang = 'hi-IN';
+          if (altHindiFallbackText) finalText = altHindiFallbackText;
+        } else {
+          matched = voices.find((v) => v.lang.toLowerCase() === 'en-in');
+        }
+      } else if (lang === 'hi-IN') {
+        matched = pickVoiceByHint(hiVoices, true);
+      } else {
+        matched =
+          voices.find((v) => v.lang.toLowerCase() === lower) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(lower.slice(0, 2)));
+      }
+
+      const utter = new SpeechSynthesisUtterance(finalText);
+      utter.lang = finalLang;
+      utter.rate = finalLang === 'pa-IN' ? 0.94 : finalLang === 'hi-IN' ? 0.95 : 0.98;
+      utter.pitch = finalLang === 'pa-IN' ? 0.95 : 1.02;
+      utter.volume = speakerOn ? 1.0 : 0.35;
       if (matched) utter.voice = matched;
 
       let settled = false;
@@ -716,7 +762,7 @@ export function speakStrangerLine(
       utter.onend = done;
       utter.onerror = done;
       window.speechSynthesis.speak(utter);
-      setTimeout(done, Math.max(4500, text.length * 110));
+      setTimeout(done, Math.max(5000, finalText.length * 120));
     } catch {
       setTimeout(resolve, 2000);
     }

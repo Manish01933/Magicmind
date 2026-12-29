@@ -35,11 +35,16 @@ import {
   playUrlClipFiltered,
   resolveClipSlot,
   saveStrangerClip,
+  speakStrangerLine,
   type StrangerClipMeta,
   type StrangerClipPack,
   type StrangerClipRole,
   type StrangerClipSlot,
 } from '../lib/strangerAudioStore.ts';
+import {
+  formatDoodleSpeechLine,
+  formatDoodleSpeechLineDevanagariPunjabi,
+} from '../lib/doodleRecognizer.ts';
 
 interface StrangerSettingsProps {
   config: StrangerConfig;
@@ -528,7 +533,26 @@ export function StrangerSettings({
                 Detected: {doodle.detectedLabel} · {doodle.strokesCount} strokes
               </p>
             )}
-            <div className="flex items-center gap-1.5 pt-0.5">
+            <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+              {doodle && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const label = doodle.customLabel || doodle.detectedLabel || 'Drawing';
+                    const lang = config.scriptLanguage === 'pa-IN' ? 'pa-IN' : 'hi-IN';
+                    void speakStrangerLine(
+                      formatDoodleSpeechLine(label, lang),
+                      lang,
+                      true,
+                      lang === 'pa-IN' ? formatDoodleSpeechLineDevanagariPunjabi(label) : undefined
+                    );
+                  }}
+                  className="min-h-[28px] px-2.5 rounded-lg bg-emerald-600 text-white text-[10px] font-semibold inline-flex items-center gap-1"
+                >
+                  <Play className="w-2.5 h-2.5 fill-current" />
+                  <span>Test Voice</span>
+                </button>
+              )}
               {doodle && (
                 <button
                   type="button"
@@ -554,6 +578,16 @@ export function StrangerSettings({
                 </button>
               )}
             </div>
+            <p className="text-[10px] font-medium text-indigo-900/80 pt-0.5">
+              Caller will say:{' '}
+              <strong>
+                {doodle && config.useDoodleInCall !== false
+                  ? doodle.customLabel || doodle.detectedLabel
+                  : config.builtInCallPack === 'punjabi_parveen'
+                  ? 'Queen of Hearts (Force Card)'
+                  : 'Ace of Spades (Force Card)'}
+              </strong>
+            </p>
           </div>
         </div>
       </div>

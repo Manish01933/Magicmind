@@ -9,6 +9,11 @@ import {
   useRoutineScreenLock,
   useTripleTapDetector,
 } from '../hooks/useRoutineScreenLock.ts';
+import {
+  loadOfflineSnapshot,
+  saveOfflineSnapshot,
+} from '../lib/strangerAudioStore.ts';
+import type { StrangerConfig, StrangerRevealTarget } from '../server/strangerHub.ts';
 
 interface StrangerDoodlePadProps {
   onBackToLauncher?: () => void;
@@ -197,12 +202,27 @@ export function StrangerDoodlePad({
           'stranger_last_doodle_v1',
           JSON.stringify({ ...payload, updatedAt: Date.now() })
         );
+        const snap = loadOfflineSnapshot<{ config?: StrangerConfig; activeReveal?: StrangerRevealTarget }>();
+        if (snap?.config && snap?.activeReveal) {
+          saveOfflineSnapshot({
+            config: { ...snap.config, useDoodleInCall: true },
+            activeReveal: {
+              kind: 'word',
+              label: payload.customLabel || payload.detectedLabel || 'Drawing',
+              source: 'doodle',
+              updatedAt: Date.now(),
+            },
+          });
+        }
       } catch {
         // ignore
       }
 
       if (wsRef.current && wsRef.current.readyState === 1) {
         wsRef.current.send(JSON.stringify({ type: 'stranger:set_doodle', ...payload }));
+        wsRef.current.send(
+          JSON.stringify({ type: 'stranger:config', patch: { useDoodleInCall: true } })
+        );
       }
       fetch('/api/stranger/doodle', {
         method: 'POST',
@@ -268,6 +288,13 @@ export function StrangerDoodlePad({
     redrawCanvas();
     try {
       window.localStorage.removeItem('stranger_last_doodle_v1');
+      const snap = loadOfflineSnapshot<{ config?: StrangerConfig; activeReveal?: StrangerRevealTarget }>();
+      if (snap?.config && snap?.activeReveal) {
+        saveOfflineSnapshot({
+          config: { ...snap.config, useDoodleInCall: false },
+          activeReveal: snap.activeReveal,
+        });
+      }
     } catch {
       // ignore
     }

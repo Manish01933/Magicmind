@@ -20,6 +20,7 @@ import { MagicStrangerMagician } from './components/MagicStrangerMagician.tsx';
 import { MagicStrangerSpectator } from './components/MagicStrangerSpectator.tsx';
 import { StrangerCueScreen } from './components/StrangerCueScreen.tsx';
 import { StrangerDoodlePad } from './components/StrangerDoodlePad.tsx';
+import { MasterLinkView } from './components/MasterLinkView.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 
 type AppRoute =
@@ -43,7 +44,8 @@ type AppRoute =
   | 'stranger_magician'
   | 'stranger_spectator'
   | 'stranger_doodle'
-  | 'stranger_cue';
+  | 'stranger_cue'
+  | 'master_go';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -67,6 +69,7 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/call') return 'stranger_spectator';
   if (clean === '/doodle') return 'stranger_doodle';
   if (clean === '/sc') return 'stranger_cue';
+  if (clean === '/go') return 'master_go';
   return 'launcher';
 }
 
@@ -85,6 +88,10 @@ function MagicSuiteRouter() {
     }
     setRoute(resolveRoute(path));
   }, []);
+
+  if (route === 'master_go') {
+    return <MasterLinkView />;
+  }
 
   if (route === 'web_spectator') {
     return <SyncSpectatorReceiver />;

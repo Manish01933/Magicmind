@@ -123,7 +123,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
   const stageRef = useRef<ComboSpectatorStage>('calc_standby');
   stageRef.current = stage;
 
-  const joinedAtRef = useRef<number>(Date.now());
+  const joinedAtRef = useRef<number>(0);
   const handledCalcEventIdRef = useRef<string | null>(null);
   const handledCalcShatterTsRef = useRef<number | null>(null);
   const handledCardEventIdRef = useRef<string | null>(null);

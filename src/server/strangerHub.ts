@@ -130,7 +130,7 @@ export const DEFAULT_STRANGER_CONFIG: StrangerConfig = {
   pauseMode: 'auto_timed',
   pauseScale: 1.0,
   useCustomRecording: true,
-  useDoodleInCall: false,
+  useDoodleInCall: true,
   phoneAudioFilter: true,
   callAmbience: 'subtle',
   customIntroText: STRANGER_LANGUAGE_PRESETS['hi-IN'].intro,
@@ -374,6 +374,11 @@ export class StrangerHub {
         source,
         updatedAt: Date.now(),
       };
+      if (source === 'doodle') {
+        this.config.useDoodleInCall = true;
+      } else {
+        this.config.useDoodleInCall = false;
+      }
       this.broadcastAll();
     }
     return this.getPublicState();
@@ -409,6 +414,7 @@ export class StrangerHub {
     };
 
     const effectiveLabel = customLabel || detectedLabel || 'Drawing';
+    this.config.useDoodleInCall = true;
     this.activeReveal = {
       kind: 'word',
       label: effectiveLabel,
@@ -422,6 +428,10 @@ export class StrangerHub {
 
   clearDoodle(): StrangerPublicState {
     this.doodle = null;
+    this.config.useDoodleInCall = false;
+    if (this.activeReveal.source === 'doodle') {
+      this.activeReveal = { ...DEFAULT_STRANGER_REVEAL, updatedAt: Date.now() };
+    }
     this.broadcastAll();
     return this.getPublicState();
   }

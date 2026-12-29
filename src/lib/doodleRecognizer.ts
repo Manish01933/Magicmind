@@ -186,38 +186,61 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
   return { label: 'Drawing', confidence: 0.55 };
 }
 
-export function formatDoodleSpeechLine(label: string, lang: 'hi-IN' | 'pa-IN' | 'en-IN' | 'en-US'): string {
+export function formatDoodleSpeechLine(
+  label: string,
+  lang: 'hi-IN' | 'pa-IN' | 'en-IN' | 'en-US'
+): string {
   const clean = label.trim() || 'something special';
   const hindiMap: Record<string, string> = {
-    Circle: 'ek gol circle',
-    Square: 'ek chaukor square',
-    Rectangle: 'ek rectangle',
-    Triangle: 'ek triangle',
-    Heart: 'ek dil... heart',
-    House: 'ek ghar... house',
-    Star: 'ek taara... star',
-    'Line / Arrow': 'ek line ya arrow',
-    'Writing / Number': 'kuch likha hua naam ya number',
+    Circle: 'एक गोल सर्कल',
+    Square: 'एक चौकोर स्क्वायर',
+    Rectangle: 'एक रेक्टैंगल',
+    Triangle: 'एक त्रिकोण, ट्रायंगल',
+    Heart: 'एक दिल, हार्ट',
+    House: 'एक घर, हाउस',
+    Star: 'एक तारा, स्टार',
+    'Line / Arrow': 'एक लाइन या एरो',
+    'Writing / Number': 'कुछ लिखा हुआ नाम या नंबर',
+    Drawing: 'एक खास ड्राइंग',
   };
   const punjabiMap: Record<string, string> = {
-    Circle: 'ik gol circle',
-    Square: 'ik chaukor square',
-    Rectangle: 'ik rectangle',
-    Triangle: 'ik triangle',
-    Heart: 'ik dil... heart',
-    House: 'ik ghar... house',
-    Star: 'ik taara... star',
-    'Line / Arrow': 'ik line ya arrow',
-    'Writing / Number': 'kujh likhya hoya naam ya number',
+    Circle: 'ਇੱਕ ਗੋਲ ਸਰਕਲ',
+    Square: 'ਇੱਕ ਚੌਕੋਰ ਸਕਵੇਅਰ',
+    Rectangle: 'ਇੱਕ ਰੈਕਟੈਂਗਲ',
+    Triangle: 'ਇੱਕ ਟ੍ਰਾਇਐਂਗਲ',
+    Heart: 'ਇੱਕ ਦਿਲ, ਹਾਰਟ',
+    House: 'ਇੱਕ ਘਰ',
+    Star: 'ਇੱਕ ਤਾਰਾ, ਸਟਾਰ',
+    'Line / Arrow': 'ਇੱਕ ਲਾਈਨ ਜਾਂ ਐਰੋ',
+    'Writing / Number': 'ਕੁਝ ਲਿਖਿਆ ਹੋਇਆ ਨਾਮ ਜਾਂ ਨੰਬਰ',
+    Drawing: 'ਇੱਕ ਖਾਸ ਡਰਾਇੰਗ',
   };
 
   if (lang === 'pa-IN') {
     const phrase = punjabiMap[clean] || clean;
-    return `Achha ruko... pata nahi kyon, mere dimag vich hun achanak ik hi drawing aa rahi ae... ${phrase}. Eh hi banaya si na tusi?`;
+    return `ਅੱਛਾ ਰੁਕੋ... ਪਤਾ ਨਹੀਂ ਕਿਉਂ, ਮੇਰੇ ਦਿਮਾਗ ਵਿੱਚ ਹੁਣ ਇੱਕ ਹੀ ਚੀਜ਼ ਆ ਰਹੀ ਹੈ... ${phrase}. ਇਹੀ ਬਣਾਇਆ ਸੀ ਨਾ ਤੁਸੀਂ?`;
   }
   if (lang === 'hi-IN') {
     const phrase = hindiMap[clean] || clean;
-    return `Achha ruko... ajeeb baat hai, mere dimaag mein abhi bas ek hi drawing aa rahi hai... ${phrase}. Kya yahi banaya tha aapne?`;
+    return `अच्छा रुको... अजीब बात है, मेरे दिमाग में अभी बस एक ही ड्राइंग आ रही है... ${phrase}. क्या यही बनाया था आपने?`;
   }
   return `Wait a second... this is so weird, I keep picturing ${clean} in my head. Is that what you just drew?`;
+}
+
+export function formatDoodleSpeechLineDevanagariPunjabi(label: string): string {
+  const clean = label.trim() || 'drawing';
+  const map: Record<string, string> = {
+    Circle: 'इक गोल सर्कल',
+    Square: 'इक चौकोर स्क्वायर',
+    Rectangle: 'इक रेक्टैंगल',
+    Triangle: 'इक ट्रायंगल',
+    Heart: 'इक दिल, हार्ट',
+    House: 'इक घर',
+    Star: 'इक तारा, स्टार',
+    'Line / Arrow': 'इक लाइन या एरो',
+    'Writing / Number': 'कुछ लिखया होया नाम या नंबर',
+    Drawing: 'इक खास ड्राइंग',
+  };
+  const phrase = map[clean] || clean;
+  return `अच्छा रुको... पता नहीं क्यों, मेरे दिमाग विच हुण बस इक ही चीज़ आ रही है... ${phrase}. यही बनाया सी ना तुसी?`;
 }
