@@ -1,15 +1,24 @@
 import type { WebSocket } from 'ws';
 
 export type MagicAirSpectatorMode = 'calc' | 'browser';
-export type MagicAirEventKind = 'calc_equals' | 'calc_expr' | 'calc_typing' | 'search_submit' | 'search_typing';
-export type MagicAirSpeakMode = 'digits' | 'natural';
+export type MagicAirEventKind =
+  | 'calc_equals'
+  | 'calc_expr'
+  | 'calc_typing'
+  | 'search_submit'
+  | 'search_typing'
+  | 'erase_reveal';
+export type MagicAirSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 'natural';
+export type MagicAirTriggerMode = 'erase_only' | 'submit_and_erase' | 'live_typing';
 export type MagicAirLanguage = 'en-IN' | 'hi-IN' | 'en-US';
 
 export interface MagicAirConfig {
   spectatorMode: MagicAirSpectatorMode;
+  triggerMode: MagicAirTriggerMode;
   speakMode: MagicAirSpeakMode;
   speakTyping: boolean;
   language: MagicAirLanguage;
+  selectedVoiceURI: string;
   speechRate: number; // 0.65 - 1.35
   speechVolume: number; // 0.15 - 1.0
   repeatCount: 1 | 2;
@@ -34,12 +43,14 @@ export interface MagicAirPublicState {
 }
 
 export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
-  spectatorMode: 'calc',
-  speakMode: 'digits',
+  spectatorMode: 'browser',
+  triggerMode: 'submit_and_erase',
+  speakMode: 'word_by_word',
   speakTyping: false,
   language: 'en-IN',
-  speechRate: 0.92,
-  speechVolume: 0.9,
+  selectedVoiceURI: '',
+  speechRate: 0.9,
+  speechVolume: 0.92,
   repeatCount: 1,
   leadChime: true,
   showRealisticResults: true,
@@ -80,8 +91,23 @@ export class MagicAirHub {
     if (patch.spectatorMode === 'calc' || patch.spectatorMode === 'browser') {
       this.config.spectatorMode = patch.spectatorMode;
     }
-    if (patch.speakMode === 'digits' || patch.speakMode === 'natural') {
+    if (
+      patch.triggerMode === 'erase_only' ||
+      patch.triggerMode === 'submit_and_erase' ||
+      patch.triggerMode === 'live_typing'
+    ) {
+      this.config.triggerMode = patch.triggerMode;
+    }
+    if (
+      patch.speakMode === 'word_by_word' ||
+      patch.speakMode === 'spell_letters' ||
+      patch.speakMode === 'digits' ||
+      patch.speakMode === 'natural'
+    ) {
       this.config.speakMode = patch.speakMode;
+    }
+    if (typeof patch.selectedVoiceURI === 'string') {
+      this.config.selectedVoiceURI = patch.selectedVoiceURI.slice(0, 160);
     }
     if (typeof patch.speakTyping === 'boolean') {
       this.config.speakTyping = patch.speakTyping;
@@ -127,7 +153,8 @@ export class MagicAirHub {
       input.kind === 'calc_expr' ||
       input.kind === 'calc_typing' ||
       input.kind === 'search_submit' ||
-      input.kind === 'search_typing'
+      input.kind === 'search_typing' ||
+      input.kind === 'erase_reveal'
         ? input.kind
         : 'search_submit';
 

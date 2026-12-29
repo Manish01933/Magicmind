@@ -20,6 +20,7 @@ import {
   type MagicAirPublicState,
   type MagicAirSpeakMode,
   type MagicAirSpectatorMode,
+  type MagicAirTriggerMode,
 } from '../server/magicAirHub.ts';
 
 interface MagicAirStudioProps {
@@ -32,21 +33,96 @@ function buildWsUrl(): string {
   return `${protocol}//${window.location.host}/ws`;
 }
 
-function formatSpokenText(ev: MagicAirEvent, speakMode: MagicAirSpeakMode): string {
+function scoreVoice(v: SpeechSynthesisVoice, lang: MagicAirLanguage): number {
+  let score = 0;
+  const vLang = v.lang.toLowerCase();
+  const target = lang.toLowerCase();
+  const targetPrefix = target.split('-')[0];
+  const name = v.name.toLowerCase();
+
+  if (vLang === target) score += 60;
+  else if (vLang.startsWith(targetPrefix)) score += 35;
+
+  // Strongly favor neural, natural, online, and studio human voices
+  if (/natural|neural|online|wavenet|studio|enhanced|premium|siri/i.test(name)) score += 110;
+  if (/google/i.test(name)) score += 55;
+  if (/neerja|prabhat|swara|madhur|rishi|veena|samantha|ava|allison|serena|daniel|moira|karen|aria|jenny|guy/i.test(name)) {
+    score += 48;
+  }
+  if (/microsoft/i.test(name)) score += 30;
+  if (!v.localService) score += 15; // Cloud-backed voices generally sound warmer & less robotic
+
+  // Demote legacy robotic synthesizers
+  if (/espeak|festival|pico|flite|robot|eloquence|compact/i.test(name)) score -= 90;
+  return score;
+}
+
+function buildSpeechChunks(ev: MagicAirEvent, speakMode: MagicAirSpeakMode): string[] {
   const val = ev.value.trim();
+  if (!val) return [];
   const isPureNumeric = /^-?\d+(\.\d+)?$/.test(val);
-  if (isPureNumeric && speakMode === 'digits') {
-    const spoken = val
+
+  if (speakMode === 'natural') {
+    return [val];
+  }
+
+  if (speakMode === 'spell_letters') {
+    return val
       .split('')
+      .filter((ch) => ch.trim().length > 0)
       .map((ch) => {
         if (ch === '.') return 'point';
         if (ch === '-') return 'minus';
-        return ch;
-      })
-      .join(', ');
-    return spoken;
+        return ch.toUpperCase();
+      });
   }
-  return val;
+
+  if (speakMode === 'digits') {
+    if (isPureNumeric) {
+      return val.split('').map((ch) => {
+        if (ch === '.') return 'point';
+        if (ch === '-') return 'minus';
+        return ch;
+      });
+    }
+    return val.split(/\s+/).filter(Boolean);
+  }
+
+  // Default: 'word_by_word'
+  if (isPureNumeric) {
+    return val.split('').map((ch) => {
+      if (ch === '.') return 'point';
+      if (ch === '-') return 'minus';
+      return ch;
+    });
+  }
+  return val.split(/\s+/).filter(Boolean);
+}
+
+function chunkPauseMs(speakMode: MagicAirSpeakMode): number {
+  if (speakMode === 'spell_letters') return 380;
+  if (speakMode === 'word_by_word') return 360;
+  if (speakMode === 'digits') return 320;
+  return 0;
+}
+
+function formatEventKindLabel(kind: MagicAirEvent['kind']): string {
+  switch (kind) {
+    case 'erase_reveal':
+      return 'Erased';
+    case 'search_submit':
+      return 'Search';
+    case 'search_typing':
+      return 'Search Typing';
+    case 'calc_equals':
+      return 'Calc =';
+    case 'calc_expr':
+      return 'Calc Step';
+    case 'calc_typing':
+      return 'Calc Typing';
+    default:
+      return 'Event';
+  }
 }
 
 export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioProps) {
@@ -56,6 +132,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const [voiceArmed, setVoiceArmed] = useState(false);
   const [pocketMode, setPocketMode] = useState(false);
   const [lastSpoken, setLastSpoken] = useState<string>('');
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [publicOrigin, setPublicOrigin] = useState(() => window.location.origin);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -63,10 +140,14 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const keepAliveOscRef = useRef<OscillatorNode | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const spokenIdsRef = useRef<Set<string>>(new Set());
+  const queueTokenRef = useRef<number>(0);
+  const queueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configRef = useRef<MagicAirConfig>(config);
   configRef.current = config;
   const armedRef = useRef<boolean>(voiceArmed);
   armedRef.current = voiceArmed;
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  voicesRef.current = availableVoices;
 
   const go = useCallback(
     (path: string) => {
@@ -105,22 +186,57 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     }
   }, []);
 
-  const pickVoice = useCallback((lang: MagicAirLanguage): SpeechSynthesisVoice | null => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices.length) return null;
-    const exact = voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase());
-    if (exact) return exact;
-    const prefix = lang.split('-')[0].toLowerCase();
-    return voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) || voices[0] || null;
+  // Load and rank browser/OS voices reactively (preferring natural/neural human voices)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const refresh = () => {
+      const list = synth.getVoices();
+      if (list.length > 0) {
+        const sorted = [...list].sort(
+          (a, b) => scoreVoice(b, configRef.current.language) - scoreVoice(a, configRef.current.language)
+        );
+        setAvailableVoices(sorted);
+      }
+    };
+    refresh();
+    synth.onvoiceschanged = refresh;
+    return () => {
+      if (synth.onvoiceschanged === refresh) synth.onvoiceschanged = null;
+    };
   }, []);
 
-  const speakText = useCallback(
-    (text: string, overrideRepeat?: 1 | 2) => {
+  const pickVoice = useCallback(
+    (lang: MagicAirLanguage, selectedURI: string): SpeechSynthesisVoice | null => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+      const voices = voicesRef.current.length ? voicesRef.current : window.speechSynthesis.getVoices();
+      if (!voices.length) return null;
+
+      if (selectedURI) {
+        const chosen = voices.find((v) => v.voiceURI === selectedURI);
+        if (chosen) return chosen;
+      }
+
+      return [...voices].sort((a, b) => scoreVoice(b, lang) - scoreVoice(a, lang))[0] || null;
+    },
+    []
+  );
+
+  const speakChunks = useCallback(
+    (chunks: string[], mode: MagicAirSpeakMode, overrideRepeat?: 1 | 2) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const cleanChunks = chunks.map((c) => c.trim()).filter(Boolean);
+      if (cleanChunks.length === 0) return;
+
       const cfg = configRef.current;
       const repeat = overrideRepeat ?? cfg.repeatCount;
-      setLastSpoken(text);
+      const myToken = ++queueTokenRef.current;
+      setLastSpoken(cleanChunks.join(' · '));
+
+      if (queueTimerRef.current) {
+        clearTimeout(queueTimerRef.current);
+        queueTimerRef.current = null;
+      }
 
       try {
         window.speechSynthesis.cancel();
@@ -134,29 +250,48 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       }
 
       const startDelay = cfg.leadChime ? 180 : 0;
-      const voice = pickVoice(cfg.language);
+      const voice = pickVoice(cfg.language, cfg.selectedVoiceURI);
+      const pauseMs = chunkPauseMs(mode);
 
-      const enqueue = (idx: number) => {
+      const speakStep = (round: number, idx: number) => {
+        if (queueTokenRef.current !== myToken) return;
+        const word = cleanChunks[idx];
         try {
-          const u = new SpeechSynthesisUtterance(text);
-          u.lang = cfg.language;
+          const u = new SpeechSynthesisUtterance(word);
+          u.lang = voice?.lang || cfg.language;
           if (voice) u.voice = voice;
           u.rate = cfg.speechRate;
+          u.pitch = 1.0;
           u.volume = cfg.speechVolume;
-          u.onend = () => {
-            if (idx + 1 < repeat) {
-              setTimeout(() => enqueue(idx + 1), 450);
+
+          const advance = () => {
+            if (queueTokenRef.current !== myToken) return;
+            if (idx + 1 < cleanChunks.length) {
+              queueTimerRef.current = setTimeout(() => speakStep(round, idx + 1), pauseMs);
+            } else if (round + 1 < repeat) {
+              queueTimerRef.current = setTimeout(() => speakStep(round + 1, 0), 650);
             }
           };
+
+          u.onend = advance;
+          u.onerror = advance;
           window.speechSynthesis.speak(u);
         } catch {
           // ignore
         }
       };
 
-      setTimeout(() => enqueue(0), startDelay);
+      queueTimerRef.current = setTimeout(() => speakStep(0, 0), startDelay);
     },
     [pickVoice, playLeadChime]
+  );
+
+  const speakEvent = useCallback(
+    (ev: MagicAirEvent, overrideRepeat?: 1 | 2) => {
+      const mode = configRef.current.speakMode;
+      speakChunks(buildSpeechChunks(ev, mode), mode, overrideRepeat);
+    },
+    [speakChunks]
   );
 
   const handleIncomingEvent = useCallback(
@@ -168,18 +303,26 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       if (!armedRef.current) return;
 
       const isTyping = ev.kind === 'calc_typing' || ev.kind === 'search_typing';
-      if (isTyping && !cfg.speakTyping) return;
+      const isErase = ev.kind === 'erase_reveal';
+      const isSubmit = ev.kind === 'search_submit' || ev.kind === 'calc_equals';
 
-      const text = formatSpokenText(ev, cfg.speakMode);
-      speakText(text, isTyping ? 1 : cfg.repeatCount);
+      if (cfg.triggerMode === 'erase_only' && !isErase) return;
+      if (cfg.triggerMode === 'submit_and_erase' && !isErase && !isSubmit) return;
+
+      speakEvent(ev, isTyping ? 1 : cfg.repeatCount);
     },
-    [speakText]
+    [speakEvent]
   );
 
-  // Enable Bluetooth keep-alive audio + unlock speechSynthesis on user tap
+  // Enable wired / Bluetooth keep-alive audio + unlock speechSynthesis on user tap
   const toggleArmVoice = useCallback(() => {
     if (voiceArmed) {
       setVoiceArmed(false);
+      queueTokenRef.current += 1;
+      if (queueTimerRef.current) {
+        clearTimeout(queueTimerRef.current);
+        queueTimerRef.current = null;
+      }
       if (keepAliveOscRef.current) {
         try {
           keepAliveOscRef.current.stop();
@@ -211,7 +354,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.value = 30;
-        gain.gain.value = 0.00001; // effectively silent, keeps BT route active
+        gain.gain.value = 0.00001; // effectively silent, keeps earpiece route active
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start();
@@ -221,8 +364,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       // ignore
     }
 
-    speakText('Magic in the Air ready', 1);
-  }, [voiceArmed, speakText]);
+    speakChunks(['Ready'], 'natural', 1);
+  }, [voiceArmed, speakChunks]);
 
   // Keep screen awake during Pocket Dark Mode
   useEffect(() => {
@@ -327,6 +470,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
 
     return () => {
       cancelled = true;
+      queueTokenRef.current += 1;
+      if (queueTimerRef.current) clearTimeout(queueTimerRef.current);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       ws?.close();
       if (keepAliveOscRef.current) {
@@ -413,7 +558,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 Magic in the Air
               </h1>
               <p className="text-[11px] text-slate-400">
-                Bluetooth Earpiece Whisper · {spectatorCount > 0 ? `${spectatorCount} connected` : 'Waiting'}
+                Wired & Bluetooth Earpiece Whisper · {spectatorCount > 0 ? `${spectatorCount} connected` : 'Waiting'}
               </p>
             </div>
           </div>
@@ -430,7 +575,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       </header>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-20">
-        {/* Bluetooth Earpiece Master Control */}
+        {/* Earpiece Master Control */}
         <section className="rounded-3xl bg-slate-900 border border-slate-800 p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
@@ -445,11 +590,11 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-semibold text-white">
-                  {voiceArmed ? 'Earpiece Live — Whispering Active' : 'Connect Bluetooth & Start'}
+                  {voiceArmed ? 'Earpiece Live — Whispering Active' : 'Connect Headphones & Start'}
                 </h2>
                 <p className="text-xs text-slate-400 max-w-md">
-                  Pair your Bluetooth earpiece with <strong className="text-slate-200">this phone</strong>.
-                  Everything the spectator types on <span className="font-mono">/air</span> plays silently in your ear.
+                  Connect <strong className="text-slate-200">wired or Bluetooth headphones</strong> to this phone.
+                  When the spectator types &amp; erases on <span className="font-mono">/air</span>, you hear it word by word.
                 </p>
               </div>
             </div>
@@ -468,11 +613,19 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               </button>
               <button
                 type="button"
-                onClick={() => speakText('Testing earpiece. Seven, four, two, nine.', 1)}
+                onClick={() =>
+                  speakChunks(
+                    config.speakMode === 'spell_letters'
+                      ? ['L', 'I', 'O', 'N']
+                      : ['Lion', 'is', 'ready'],
+                    config.speakMode,
+                    1
+                  )
+                }
                 className="px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-medium text-white inline-flex items-center gap-1.5"
               >
                 <Volume2 className="w-3.5 h-3.5" />
-                Test
+                Test Voice
               </button>
             </div>
           </div>
@@ -549,9 +702,24 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
             Earpiece Voice Settings
           </h3>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="space-y-1.5 block">
-              <span className="text-xs text-slate-300">Numbers Mode</span>
+              <span className="text-xs text-slate-300">When to Reveal (Trigger)</span>
+              <select
+                value={config.triggerMode}
+                onChange={(e) =>
+                  updateConfig({ triggerMode: e.target.value as MagicAirTriggerMode })
+                }
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+              >
+                <option value="erase_only">Erase Only (When cleared / backspaced)</option>
+                <option value="submit_and_erase">On Search / = &amp; When Erased</option>
+                <option value="live_typing">Live While Typing + All</option>
+              </select>
+            </label>
+
+            <label className="space-y-1.5 block">
+              <span className="text-xs text-slate-300">Reveal Delivery</span>
               <select
                 value={config.speakMode}
                 onChange={(e) =>
@@ -559,13 +727,17 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 }
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
               >
+                <option value="word_by_word">Word by Word (Lion … King / 4 … 5)</option>
+                <option value="spell_letters">Spell Letters (L … I … O … N)</option>
                 <option value="digits">Digit by Digit (4, 5, 8, 2)</option>
-                <option value="natural">Full Number (4582)</option>
+                <option value="natural">Natural Full Phrase</option>
               </select>
             </label>
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <label className="space-y-1.5 block">
-              <span className="text-xs text-slate-300">Voice Language</span>
+              <span className="text-xs text-slate-300">Language</span>
               <select
                 value={config.language}
                 onChange={(e) =>
@@ -576,6 +748,27 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 <option value="en-IN">English (India)</option>
                 <option value="hi-IN">Hindi (India)</option>
                 <option value="en-US">English (US)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1.5 block">
+              <span className="text-xs text-slate-300">Human Voice</span>
+              <select
+                value={config.selectedVoiceURI}
+                onChange={(e) => updateConfig({ selectedVoiceURI: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+              >
+                <option value="">Auto (Best Natural Voice)</option>
+                {[...availableVoices]
+                  .sort(
+                    (a, b) => scoreVoice(b, config.language) - scoreVoice(a, config.language)
+                  )
+                  .slice(0, 30)
+                  .map((v) => (
+                    <option key={v.voiceURI} value={v.voiceURI}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
               </select>
             </label>
 
@@ -621,16 +814,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
             </label>
           </div>
 
-          <div className="flex flex-wrap gap-5 pt-2 border-t border-slate-800 text-xs text-slate-300">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.speakTyping}
-                onChange={(e) => updateConfig({ speakTyping: e.target.checked })}
-                className="accent-sky-400 w-4 h-4"
-              />
-              Speak live while typing (not only = / Enter)
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800 text-xs text-slate-300">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -640,6 +824,9 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               />
               Soft lead-in tick before whisper
             </label>
+            <span className="text-[11px] text-slate-500">
+              Auto-picks Google / Neural / Online voices on your phone for a natural human tone.
+            </span>
           </div>
         </section>
 
@@ -671,8 +858,19 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                   className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-900 border border-slate-800"
                 >
                   <div className="min-w-0">
-                    <p className="text-base font-semibold text-white truncate">{ev.value}</p>
-                    <p className="text-[11px] text-slate-400 truncate">
+                    <div className="flex items-center gap-2">
+                      <p className="text-base font-semibold text-white truncate">{ev.value}</p>
+                      <span
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-md shrink-0 ${
+                          ev.kind === 'erase_reveal'
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {formatEventKindLabel(ev.kind)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate mt-0.5">
                       {ev.kind.startsWith('calc') ? 'Calculator' : 'Search Browser'}
                       {ev.rawDetail ? ` · ${ev.rawDetail}` : ''} ·{' '}
                       {new Date(ev.timestamp).toLocaleTimeString([], {
@@ -684,7 +882,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                   </div>
                   <button
                     type="button"
-                    onClick={() => speakText(formatSpokenText(ev, config.speakMode), 1)}
+                    onClick={() => speakEvent(ev, 1)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white shrink-0"
                   >
                     <Play className="w-3 h-3" />

@@ -43,6 +43,7 @@ export function MagicAirCalculator() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const peakValueRef = useRef<string>('');
 
   useEffect(() => {
     document.title = 'Calculator';
@@ -105,6 +106,28 @@ export function MagicAirCalculator() {
     []
   );
 
+  const emitEraseReveal = useCallback(
+    (fallback?: string, expr?: string) => {
+      const candidate = (peakValueRef.current || fallback || '').trim();
+      peakValueRef.current = '';
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+      if (candidate && candidate !== '0' && candidate !== 'Error') {
+        sendEvent('erase_reveal', candidate, expr || undefined);
+      }
+    },
+    [sendEvent]
+  );
+
+  const updatePeak = useCallback((val: string) => {
+    if (!val || val === '0' || val === 'Error') return;
+    if (val.length >= peakValueRef.current.length || !peakValueRef.current.startsWith(val)) {
+      peakValueRef.current = val;
+    }
+  }, []);
+
   const scheduleTypingSend = useCallback(
     (val: string, expr?: string) => {
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
@@ -119,6 +142,8 @@ export function MagicAirCalculator() {
   const handleKeyPress = useCallback(
     (key: CalcKey) => {
       if (key === 'AC') {
+        const fallback = display !== '0' && display !== 'Error' ? display : '';
+        emitEraseReveal(fallback, expression);
         setDisplay('0');
         setExpression('');
         setAcc(null);
@@ -129,13 +154,18 @@ export function MagicAirCalculator() {
 
       if (key === 'BKSP') {
         if (fresh || display === 'Error') {
+          emitEraseReveal(display, expression);
           setDisplay('0');
           setFresh(true);
           return;
         }
         const next = display.length <= 1 ? '0' : display.slice(0, -1);
         setDisplay(next);
-        scheduleTypingSend(next, expression);
+        if (next === '0') {
+          emitEraseReveal(display, expression);
+        } else {
+          scheduleTypingSend(next, expression);
+        }
         return;
       }
 
@@ -144,6 +174,7 @@ export function MagicAirCalculator() {
         if (Number.isFinite(cur) && cur !== 0) {
           const next = formatResult(-cur);
           setDisplay(next);
+          updatePeak(next);
           scheduleTypingSend(next, expression);
         }
         return;
@@ -154,6 +185,7 @@ export function MagicAirCalculator() {
         if (Number.isFinite(cur)) {
           const next = formatResult(cur / 100);
           setDisplay(next);
+          updatePeak(next);
           scheduleTypingSend(next, expression);
         }
         return;
@@ -163,8 +195,11 @@ export function MagicAirCalculator() {
         if (fresh || display === 'Error') {
           setDisplay('0.');
           setFresh(false);
+          updatePeak('0.');
         } else if (!display.includes('.')) {
-          setDisplay(display + '.');
+          const next = display + '.';
+          setDisplay(next);
+          updatePeak(next);
         }
         return;
       }
@@ -178,11 +213,13 @@ export function MagicAirCalculator() {
           const resStr = formatResult(res);
           const expr = `${formatResult(acc)} ${OP_SYMBOL[op]} ${display}`;
           sendEvent('calc_expr', resStr, expr);
+          peakValueRef.current = resStr;
           setAcc(res);
           setDisplay(resStr);
           setExpression(`${resStr} ${OP_SYMBOL[key]}`);
         } else {
           sendEvent('calc_expr', display, `${display} ${OP_SYMBOL[key]}`);
+          peakValueRef.current = display;
           setAcc(cur);
           setExpression(`${display} ${OP_SYMBOL[key]}`);
         }
@@ -197,6 +234,7 @@ export function MagicAirCalculator() {
           const expr = `${formatResult(acc)} ${OP_SYMBOL[op]} ${display}`;
           const res = compute(acc, cur, op);
           const resStr = formatResult(res);
+          peakValueRef.current = resStr;
           setDisplay(resStr);
           setExpression(`${expr} =`);
           setAcc(null);
@@ -205,6 +243,7 @@ export function MagicAirCalculator() {
           if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
           sendEvent('calc_equals', resStr, expr);
         } else if (display && display !== '0') {
+          peakValueRef.current = display;
           if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
           sendEvent('calc_equals', display, display);
           setFresh(true);
@@ -221,9 +260,10 @@ export function MagicAirCalculator() {
           : display;
       setDisplay(next);
       setFresh(false);
+      updatePeak(next);
       scheduleTypingSend(next, expression);
     },
-    [acc, display, expression, fresh, op, scheduleTypingSend, sendEvent]
+    [acc, display, emitEraseReveal, expression, fresh, op, scheduleTypingSend, sendEvent, updatePeak]
   );
 
   return (

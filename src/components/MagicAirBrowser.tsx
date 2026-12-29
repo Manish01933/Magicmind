@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, Search } from 'lucide-react';
+import { Mic, Search, X } from 'lucide-react';
 import type { MagicAirEventKind } from '../server/magicAirHub.ts';
 
 function buildWsUrl(): string {
@@ -22,6 +22,7 @@ export function MagicAirBrowser() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const peakTextRef = useRef<string>('');
 
   useEffect(() => {
     document.title = 'Google';
@@ -73,20 +74,57 @@ export function MagicAirBrowser() {
     }
   }, []);
 
+  const emitEraseReveal = useCallback(
+    (fallback?: string) => {
+      const candidate = (peakTextRef.current || fallback || '').trim();
+      peakTextRef.current = '';
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+      if (candidate.length >= 1) {
+        sendEvent('erase_reveal', candidate);
+      }
+    },
+    [sendEvent]
+  );
+
   const handleChange = (val: string) => {
     setQuery(val);
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
-    if (val.trim().length >= 2) {
+
+    const trimmed = val.trim();
+    if (!trimmed) {
+      emitEraseReveal();
+      return;
+    }
+
+    // Preserve the full word even while backspacing letter-by-letter to empty
+    if (
+      trimmed.length >= peakTextRef.current.length ||
+      !peakTextRef.current.toLowerCase().startsWith(trimmed.toLowerCase())
+    ) {
+      peakTextRef.current = trimmed;
+    }
+
+    if (trimmed.length >= 2) {
       typingTimerRef.current = setTimeout(() => {
-        sendEvent('search_typing', val.trim());
+        sendEvent('search_typing', trimmed);
       }, 650);
     }
+  };
+
+  const handleClear = () => {
+    const current = query.trim();
+    setQuery('');
+    emitEraseReveal(current);
   };
 
   const handleSearch = async (raw?: string) => {
     const q = (raw ?? query).trim();
     if (!q) return;
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    peakTextRef.current = q;
     setQuery(q);
     setActiveQuery(q);
     setSubmitted(true);
@@ -164,6 +202,16 @@ export function MagicAirBrowser() {
                 className="flex-1 bg-transparent outline-none text-[15px] text-[#202124] placeholder:text-[#70757a]"
                 autoComplete="off"
               />
+              {query.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  className="p-1 rounded-full text-[#70757a] hover:bg-[#f1f3f4] transition"
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
               <Mic className="w-4 h-4 text-[#4285F4] shrink-0" />
             </div>
 
@@ -191,6 +239,7 @@ export function MagicAirBrowser() {
               <button
                 type="button"
                 onClick={() => {
+                  if (query.trim()) emitEraseReveal(query.trim());
                   setSubmitted(false);
                   setQuery('');
                 }}
@@ -217,6 +266,16 @@ export function MagicAirBrowser() {
                   onChange={(e) => handleChange(e.target.value)}
                   className="flex-1 bg-transparent outline-none text-[14px] text-[#202124]"
                 />
+                {query.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="p-1 rounded-full text-[#70757a] hover:bg-[#f1f3f4] transition"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
                 <Search className="w-4 h-4 text-[#4285F4] shrink-0" />
               </form>
             </div>

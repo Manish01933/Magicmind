@@ -2119,7 +2119,8 @@ self.addEventListener('activate', (event) => {
             rawKind === 'calc_expr' ||
             rawKind === 'calc_typing' ||
             rawKind === 'search_submit' ||
-            rawKind === 'search_typing'
+            rawKind === 'search_typing' ||
+            rawKind === 'erase_reveal'
               ? rawKind
               : 'search_submit',
           value: typeof msg.value === 'string' ? msg.value : '',
