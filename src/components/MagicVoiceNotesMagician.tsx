@@ -13,12 +13,12 @@ import {
   Play,
   QrCode,
   RotateCcw,
+  Settings,
   Smartphone,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react';
-import { isValidCalcTheme, type ResolvedCalcTheme } from '../server/calcTeleportHub.ts';
+import { isValidCalcTheme } from '../server/calcTeleportHub.ts';
 import {
   DEFAULT_VOICE_NOTES_CONFIG,
   type VoiceNotesCaptureMode,
@@ -39,18 +39,12 @@ import {
   scoreEarpieceVoice,
   startEarpieceKeepAlive,
 } from '../lib/earpieceVoice.ts';
-import {
-  detectDeviceCalcThemeAsync,
-  detectDeviceCalcThemeSync,
-} from './CalculatorFace.tsx';
-import { VoiceNotesFace } from './VoiceNotesFace.tsx';
 import { VoiceNotesSettings } from './VoiceNotesSettings.tsx';
 import { MagicVoiceNotesSpectator } from './MagicVoiceNotesSpectator.tsx';
 import {
   exitEdgeFullscreen,
   requestEdgeFullscreen,
   useRoutineScreenLock,
-  useTripleTapDetector,
 } from '../hooks/useRoutineScreenLock.ts';
 import { useFinalRevealTriggers } from '../lib/revealTriggers.ts';
 
@@ -130,8 +124,7 @@ export function MagicVoiceNotesMagician({
     whisperLog: [],
   });
 
-  const [controlsUnlocked, setControlsUnlocked] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'reveal' | 'settings'>('reveal');
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [showPreview, setShowPreview] = useState(false);
@@ -142,13 +135,6 @@ export function MagicVoiceNotesMagician({
   const [holdingLockExit, setHoldingLockExit] = useState(false);
   const [latestWhisper, setLatestWhisper] = useState<VoiceNotesWhisperEvent | null>(null);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [localDeviceTheme, setLocalDeviceTheme] = useState<ResolvedCalcTheme>(() =>
-    detectDeviceCalcThemeSync()
-  );
-
-  // Local Notepad appearance on Magician's phone (stays calm & normal while mic listens secretly!)
-  const [noteTitle, setNoteTitle] = useState('');
-  const [noteBody, setNoteBody] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [micStatus, setMicStatus] = useState<string>('Ready');
   const [liveTranscript, setLiveTranscript] = useState('');
@@ -167,10 +153,6 @@ export function MagicVoiceNotesMagician({
   const finalTranscriptRef = useRef('');
   const configRef = useRef(hubState.config);
   configRef.current = hubState.config;
-  const controlsUnlockedRef = useRef(controlsUnlocked);
-  controlsUnlockedRef.current = controlsUnlocked;
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const unlockHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const configDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLineCountRef = useRef(0);
   const speechSupported = useMemo(() => Boolean(getSpeechCtor()), []);
@@ -209,10 +191,8 @@ export function MagicVoiceNotesMagician({
   );
 
   useEffect(() => {
+    document.title = 'Voice Doodle & Reveal';
     let active = true;
-    void detectDeviceCalcThemeAsync().then((t) => {
-      if (active) setLocalDeviceTheme(t);
-    });
     fetch('/api/config/public-url', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { publicUrl?: string | null } | null) => {
@@ -245,24 +225,9 @@ export function MagicVoiceNotesMagician({
   }, [showQr, spectatorUrl]);
 
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: lockRevealOpen || (!controlsUnlocked && !menuOpen),
+    locked: lockRevealOpen,
     historyKey: 'voiceNotesMagLocked',
   });
-
-  const unlockSettings = useCallback(() => {
-    setControlsUnlocked(true);
-    setMenuOpen(true);
-    vibratePocket([35, 30, 35], true);
-  }, [vibratePocket]);
-
-  const { registerTap: registerUnlockTripleTap } = useTripleTapDetector(unlockSettings);
-
-  const relockRoutine = useCallback(() => {
-    setMenuOpen(false);
-    setControlsUnlocked(false);
-    window.history.pushState({ voiceNotesMagLocked: true }, '', window.location.pathname);
-    requestEdgeFullscreen();
-  }, []);
 
   // Reactive human/neural browser voices for wired, Bluetooth & earbuds whisper
   useEffect(() => {
@@ -738,16 +703,16 @@ export function MagicVoiceNotesMagician({
     vibratePocket([450, 90, 280], true);
 
     if (wsRef.current && wsRef.current.readyState === 1) {
-      wsRef.current.send(JSON.stringify({ type: 'notes:listen', spectatorTyped: noteBody }));
+      wsRef.current.send(JSON.stringify({ type: 'notes:listen', spectatorTyped: '' }));
     }
     fetch('/api/notes/listen', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ spectatorTyped: noteBody }),
+      body: JSON.stringify({ spectatorTyped: '' }),
     }).catch(() => {});
 
     startSpeechEngine();
-  }, [noteBody, startSpeechEngine, vibratePocket]);
+  }, [startSpeechEngine, vibratePocket]);
 
   const toggleVoiceCapture = useCallback(() => {
     if (listeningRef.current) {
@@ -762,8 +727,6 @@ export function MagicVoiceNotesMagician({
     finalTranscriptRef.current = '';
     lastLineCountRef.current = 0;
     setLiveTranscript('');
-    setNoteBody('');
-    setNoteTitle('');
     setLatestWhisper(null);
     latestWhisperRef.current = null;
     setMicStatus('Ready');
@@ -785,39 +748,6 @@ export function MagicVoiceNotesMagician({
       setMicStatus('Mic permission denied — check browser settings');
     }
   };
-
-  // Pointer handler: top 16% = unlock Settings (3-tap or 5s hold); center/body long-press (650ms) = secretly toggle live voice capture!
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (menuOpen || !e.isPrimary) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('[data-notes-unlocked-bar="true"]')) return;
-
-    const h = window.innerHeight || 800;
-    const yRatio = e.clientY / h;
-
-    if (yRatio < 0.16) {
-      registerUnlockTripleTap(e.clientX, e.clientY);
-      if (unlockHoldRef.current) clearTimeout(unlockHoldRef.current);
-      unlockHoldRef.current = setTimeout(() => unlockSettings(), 4200);
-      return;
-    }
-
-    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-    holdTimerRef.current = setTimeout(() => {
-      toggleVoiceCapture();
-    }, 650);
-  };
-
-  const clearHoldTimers = useCallback(() => {
-    if (holdTimerRef.current) {
-      clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-    if (unlockHoldRef.current) {
-      clearTimeout(unlockHoldRef.current);
-      unlockHoldRef.current = null;
-    }
-  }, []);
 
   const handleCopyLink = async () => {
     try {
@@ -842,44 +772,6 @@ export function MagicVoiceNotesMagician({
     pushCapturedLines(finalTranscriptRef.current, lines);
     setManualLine('');
   };
-
-  const effectiveTheme: ResolvedCalcTheme =
-    hubState.config.theme === 'auto' ? localDeviceTheme : hubState.config.theme;
-
-  const mirrorMagicianNote = useCallback((nextTitle: string, nextBody: string) => {
-    if (!nextTitle && !nextBody) return;
-    if (wsRef.current && wsRef.current.readyState === 1) {
-      wsRef.current.send(
-        JSON.stringify({ type: 'notes:magician_note', title: nextTitle, body: nextBody })
-      );
-    }
-    fetch('/api/notes/magician-note', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      keepalive: true,
-      body: JSON.stringify({ title: nextTitle, body: nextBody }),
-    }).catch(() => {});
-  }, []);
-
-  const handleMagicianTitleChange = useCallback(
-    (nextTitle: string) => {
-      setNoteTitle(nextTitle);
-      if (nextTitle.trim().length > 0) {
-        mirrorMagicianNote(nextTitle, noteBody);
-      }
-    },
-    [mirrorMagicianNote, noteBody]
-  );
-
-  const handleMagicianBodyChange = useCallback(
-    (nextBody: string) => {
-      setNoteBody(nextBody);
-      if (nextBody.trim().length > 0) {
-        mirrorMagicianNote(noteTitle, nextBody);
-      }
-    },
-    [mirrorMagicianNote, noteTitle]
-  );
 
   const latestRevealText =
     latestWhisper?.text || hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || '';
@@ -964,117 +856,102 @@ export function MagicVoiceNotesMagician({
   }
 
   return (
-    <div
-      className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-[#121212] select-none"
-      onPointerDown={handlePointerDown}
-      onPointerUp={() => {
-        clearHoldTimers();
-        if (!controlsUnlockedRef.current && !menuOpen) enforceLockGesture();
-      }}
-      onPointerCancel={clearHoldTimers}
-      onPointerMove={clearHoldTimers}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <VoiceNotesFace
-        theme={effectiveTheme}
-        title={noteTitle}
-        bodyText={noteBody}
-        onChangeTitle={handleMagicianTitleChange}
-        onChangeBody={handleMagicianBodyChange}
-        placeholder="Type note..."
-        showUnlockedBar={controlsUnlocked}
-        listeningIndicator={isListening}
-        onBackClick={() => {
-          stopListeningAndReveal(false);
-          exitEdgeFullscreen();
-          onBackToLauncher?.();
-        }}
-        onLockClick={relockRoutine}
-        onMenuClick={() => setMenuOpen(true)}
-        connectedDot={hubState.spectatorCount > 0 || isListening}
-      />
-
-      {/* Hidden Settings Drawer */}
-      {menuOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center"
-          onClick={() => setMenuOpen(false)}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div
-            className="w-full sm:max-w-lg max-h-[88vh] overflow-y-auto bg-white text-[#202124] rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 sm:p-6 space-y-5 select-text touch-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Live Voice Doodle &amp; Notepad
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {hubState.spectatorCount > 0
-                    ? `${hubState.spectatorCount} Spectator Connected on /n`
-                    : 'Waiting for spectator phone on /n'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMenuOpen(false)}
-                aria-label="Close voice notes settings"
-                className="min-w-[44px] min-h-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
+    <div className="min-h-[100dvh] bg-[#090B10] text-white">
+      <header className="sticky top-0 z-20 bg-[#090B10]/95 backdrop-blur-md border-b border-slate-800 px-4 sm:px-6 py-3.5">
+        <div className="max-w-4xl mx-auto space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               {onBackToLauncher && (
                 <button
                   type="button"
                   onClick={() => {
                     stopListeningAndReveal(false);
-                    setMenuOpen(false);
                     exitEdgeFullscreen();
                     onBackToLauncher();
                   }}
-                  className="min-h-[44px] px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  className="w-9 h-9 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-white shrink-0"
+                  aria-label="Back to launcher"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>All Tricks</span>
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={relockRoutine}
-                className="min-h-[44px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center justify-center"
-              >
-                Lock Fullscreen
-              </button>
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-semibold tracking-tight truncate">
+                  Voice Doodle &amp; Reveal
+                </h1>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {hubState.spectatorCount > 0
+                    ? `${hubState.spectatorCount} Spectator Connected on /n`
+                    : 'Waiting for spectator on /n'}
+                </p>
+              </div>
             </div>
 
-            {/* Wired / Bluetooth / Earbuds Doodle Whisper Panel */}
-            <div className="rounded-2xl bg-slate-900 text-white p-3.5 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2.5">
+            <span
+              className={`text-[11px] font-medium px-2.5 py-1 rounded-lg border shrink-0 ${
+                hubState.spectatorCount > 0
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-slate-900 border-slate-800 text-slate-400'
+              }`}
+            >
+              {hubState.spectatorCount > 0 ? 'Live' : 'Offline'}
+            </span>
+          </div>
+
+          <nav className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('reveal')}
+              className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                activeTab === 'reveal'
+                  ? 'bg-white text-slate-950'
+                  : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Reveal Screen</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                activeTab === 'settings'
+                  ? 'bg-white text-slate-950'
+                  : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Settings</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-5 space-y-5 pb-20">
+        {activeTab === 'reveal' ? (
+          <>
+            {/* Earpiece Master Control */}
+            <section className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                       earpieceArmed
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-white/10 text-slate-300'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-400/25'
                     }`}
                   >
                     {earpieceArmed ? (
-                      <Headphones className="w-4 h-4" />
+                      <Headphones className="w-5 h-5" />
                     ) : (
-                      <VolumeX className="w-4 h-4" />
+                      <VolumeX className="w-5 h-5" />
                     )}
                   </div>
                   <div>
-                    <p className="text-xs font-semibold text-white">
-                      {earpieceArmed
-                        ? 'Earbuds Whisper Live'
-                        : 'Connect Headphones / Earbuds'}
-                    </p>
-                    <p className="text-[11px] text-slate-300 mt-0.5">
+                    <h2 className="text-sm sm:text-base font-semibold text-white">
+                      {earpieceArmed ? 'Earbuds Whisper Live' : 'Connect Headphones & Start'}
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
                       Wired, Bluetooth headphones &amp; earbuds speak color + shape + words one by one.
                     </p>
                   </div>
@@ -1085,7 +962,7 @@ export function MagicVoiceNotesMagician({
                 <button
                   type="button"
                   onClick={toggleEarpieceArmed}
-                  className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold transition ${
+                  className={`min-h-[42px] px-2.5 rounded-xl text-xs font-semibold transition ${
                     earpieceArmed
                       ? 'bg-rose-500 text-white'
                       : 'bg-emerald-400 text-slate-950'
@@ -1101,7 +978,7 @@ export function MagicVoiceNotesMagician({
                     requestEdgeFullscreen();
                     setLockRevealOpen(true);
                   }}
-                  className="min-h-[40px] px-2.5 rounded-xl bg-slate-950 border border-slate-600 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
+                  className="min-h-[42px] px-2.5 rounded-xl bg-slate-950 border border-slate-600 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
                 >
                   <Lock className="w-3.5 h-3.5 text-amber-300" />
                   <span>Lock 1-Tap</span>
@@ -1109,35 +986,187 @@ export function MagicVoiceNotesMagician({
                 <button
                   type="button"
                   onClick={() => speakWhisperText('Red Heart, Blue 458')}
-                  className="min-h-[40px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
+                  className="min-h-[42px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>Test Voice</span>
                 </button>
               </div>
+            </section>
 
-              <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 flex items-center justify-between gap-2.5">
-                <div className="min-w-0">
-                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+            {/* Live Final Reveal Hero Card */}
+            <section className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[11px] uppercase tracking-wider text-amber-300 font-medium">
                     Final Captured Doodle / Word
                   </p>
-                  <p className="text-xs font-semibold text-white truncate">
-                    {latestRevealText || 'Waiting for doodle / text…'}
-                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white break-words">
+                    {latestRevealText || 'Waiting for spectator doodle…'}
+                  </h2>
+                  {hubState.doodle?.colorsUsed?.length ? (
+                    <p className="text-xs text-slate-400">
+                      Colors: {hubState.doodle.colorsUsed.join(', ')}
+                      {hubState.doodle.trigger === 'erase' ? ' · Erased' : ''}
+                    </p>
+                  ) : null}
                 </div>
+
                 <button
                   type="button"
                   disabled={!latestRevealText}
                   onClick={triggerManualDoodleReveal}
-                  className="min-h-[34px] px-3 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold disabled:opacity-35 inline-flex items-center gap-1 shrink-0"
+                  className="min-h-[42px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold disabled:opacity-35 inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <Play className="w-3 h-3" />
+                  <Play className="w-3.5 h-3.5" />
                   <span>Reveal Final</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                <label className="space-y-1">
+              {hubState.doodle?.imageDataUrl && (
+                <div className="rounded-2xl bg-white p-3 border border-slate-700 flex items-center justify-center">
+                  <img
+                    src={hubState.doodle.imageDataUrl}
+                    alt="Live spectator doodle preview"
+                    className="w-full max-h-72 object-contain rounded-xl bg-white"
+                  />
+                </div>
+              )}
+
+              {(hubState.session?.spectatorTyped ||
+                hubState.session?.magicianPeakTitle ||
+                hubState.session?.magicianPeakNote) && (
+                <div className="rounded-2xl bg-amber-500/10 border border-amber-400/25 px-4 py-3 text-xs text-amber-100 space-y-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    Typed Note Backup
+                  </p>
+                  {hubState.session.magicianPeakTitle && (
+                    <p className="font-semibold">{hubState.session.magicianPeakTitle}</p>
+                  )}
+                  {(hubState.session.magicianPeakNote || hubState.session.spectatorTyped) && (
+                    <p className="whitespace-pre-wrap break-words">
+                      {hubState.session.magicianPeakNote || hubState.session.spectatorTyped}
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Whisper History Log */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-medium uppercase tracking-wider text-slate-400">
+                  Live Doodle Log ({hubState.whisperLog.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+
+              {hubState.whisperLog.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+                  Waiting for spectator to draw or write on <span className="font-mono text-slate-300">/n</span>…
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {hubState.whisperLog.slice(0, 15).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-900 border border-slate-800"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {item.text}
+                          {item.trigger === 'erase' ? ' (Erased)' : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                          {item.colorsUsed.length ? item.colorsUsed.join(', ') : 'Doodle'} ·{' '}
+                          {new Date(item.timestamp).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => speakWhisperText(item.text)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white shrink-0"
+                      >
+                        <Play className="w-3 h-3" />
+                        Replay
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Quick Spectator Link */}
+            <section className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-300">
+                  Spectator Doodle Link (/n)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowQr((v) => !v)}
+                  className="text-xs text-amber-300 hover:underline inline-flex items-center gap-1"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  {showQr ? 'Hide QR' : 'Show QR'}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 min-w-0">
+                  <span className="font-mono-tabular text-xs font-semibold text-sky-300 truncate">
+                    {shortDisplayUrl}
+                  </span>
+                  <a
+                    href="/n"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>Open</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  className="min-h-[42px] px-3.5 rounded-xl bg-white text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              {showQr && qrDataUrl && (
+                <div className="pt-2 flex items-center justify-center">
+                  <img
+                    src={qrDataUrl}
+                    alt="QR code for spectator doodle"
+                    className="w-40 h-40 rounded-xl border border-slate-700 p-2 bg-white"
+                  />
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          /* Settings Tab */
+          <>
+            <section className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Earpiece &amp; Reveal Settings
+              </h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1.5 block">
                   <span className="text-slate-300">When to Whisper</span>
                   <select
                     value={hubState.config.earpieceTriggerMode || 'on_pause_and_erase'}
@@ -1146,7 +1175,7 @@ export function MagicVoiceNotesMagician({
                         earpieceTriggerMode: e.target.value as VoiceNotesEarpieceTrigger,
                       })
                     }
-                    className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
+                    className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
                   >
                     <option value="manual_reveal">Final Reveal Only (+ 1-Tap / Headset / Earbuds)</option>
                     <option value="on_pause_and_erase">After Pause &amp; On Erase (+ 1-Tap / Headset / Earbuds)</option>
@@ -1155,14 +1184,14 @@ export function MagicVoiceNotesMagician({
                   </select>
                 </label>
 
-                <label className="space-y-1">
+                <label className="space-y-1.5 block">
                   <span className="text-slate-300">Delivery Style</span>
                   <select
                     value={hubState.config.speakMode || 'word_by_word'}
                     onChange={(e) =>
                       updateConfig({ speakMode: e.target.value as VoiceNotesSpeakMode })
                     }
-                    className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
+                    className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
                   >
                     <option value="word_by_word">Word by Word</option>
                     <option value="spell_letters">Spell Letters</option>
@@ -1171,16 +1200,19 @@ export function MagicVoiceNotesMagician({
                   </select>
                 </label>
               </div>
+
               <p className="text-[11px] text-amber-300/90 leading-snug">
-                Sabhi options mein final reveal ke liye <strong>1-Tap / Lock 1-Tap</strong>, <strong>Bluetooth headset / earbuds</strong>, ya <strong>wired headphone button</strong> dabate hi halki vibration ke baad latest doodle/word bolega.
+                Sabhi options mein final reveal ke liye <strong>1-Tap / Lock 1-Tap</strong>,{' '}
+                <strong>Bluetooth headset / earbuds</strong>, ya <strong>wired headphone button</strong>{' '}
+                dabate hi halki vibration ke baad latest doodle/word bolega.
               </p>
 
-              <label className="block space-y-1 text-[11px]">
-                <span className="text-slate-300">Human Voice</span>
+              <label className="block space-y-1.5 text-xs">
+                <span className="text-slate-300">Human Voice (Offline Fallback)</span>
                 <select
                   value={hubState.config.selectedVoiceURI || ''}
                   onChange={(e) => updateConfig({ selectedVoiceURI: e.target.value })}
-                  className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
+                  className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
                 >
                   <option value="">Auto (Best Natural Voice)</option>
                   {[...availableVoices]
@@ -1200,82 +1232,21 @@ export function MagicVoiceNotesMagician({
                     ))}
                 </select>
               </label>
+            </section>
 
-              {/* Live Doodle Thumbnail & Detected Color/Shape */}
-              {hubState.doodle && (
-                <div className="rounded-xl bg-white text-slate-900 p-2.5 flex items-center gap-3">
-                  {hubState.doodle.imageDataUrl && (
-                    <img
-                      src={hubState.doodle.imageDataUrl}
-                      alt="Spectator doodle preview"
-                      className="w-16 h-16 rounded-lg border border-slate-200 object-contain bg-white shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="text-xs font-bold text-slate-900 truncate">
-                      {hubState.doodle.spokenSummary || hubState.doodle.primaryLabel}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {hubState.doodle.colorsUsed.length
-                        ? `Colors: ${hubState.doodle.colorsUsed.join(', ')}`
-                        : 'Drawing'}
-                      {hubState.doodle.trigger === 'erase' ? ' · Erased' : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      speakWhisperText(
-                        hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || ''
-                      )
-                    }
-                    className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0"
-                    aria-label="Replay doodle whisper"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {hubState.whisperLog.length > 0 && (
-                <div className="max-h-28 overflow-y-auto space-y-1 pt-1 border-t border-white/10">
-                  {hubState.whisperLog.slice(0, 6).map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 text-[11px] text-slate-200 bg-white/5 rounded-lg px-2.5 py-1.5"
-                    >
-                      <span className="truncate">
-                        {item.text}
-                        {item.trigger === 'erase' ? ' (Erased)' : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => speakWhisperText(item.text)}
-                        className="text-emerald-300 hover:underline shrink-0"
-                      >
-                        Play
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Mic Permission & Live Voice Controls */}
-            <div className="rounded-2xl bg-slate-100 text-slate-900 p-3.5 space-y-2.5">
+            {/* Optional Secret Microphone Capture */}
+            <section className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-slate-900">
-                    Secret Microphone Capture
-                  </p>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
+                  <p className="text-xs font-semibold text-white">Secret Microphone Capture</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
                     {speechSupported ? micStatus : 'Browser speech API unavailable — use manual line'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handlePrimeMic()}
-                  className="min-h-[34px] px-3 rounded-lg bg-slate-900 text-xs font-medium text-white shrink-0"
+                  className="min-h-[34px] px-3 rounded-lg bg-slate-800 border border-slate-700 text-xs font-medium text-white shrink-0"
                 >
                   Allow Mic
                 </button>
@@ -1286,7 +1257,9 @@ export function MagicVoiceNotesMagician({
                   type="button"
                   onClick={toggleVoiceCapture}
                   className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
-                    isListening ? 'bg-rose-500 text-white' : 'bg-white text-slate-900 border border-slate-200'
+                    isListening
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-slate-800 text-white border border-slate-700'
                   }`}
                 >
                   {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -1295,7 +1268,7 @@ export function MagicVoiceNotesMagician({
                 <button
                   type="button"
                   onClick={() => stopListeningAndReveal(true)}
-                  className="min-h-[42px] px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  className="min-h-[42px] px-3 rounded-xl bg-amber-400 text-slate-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                 >
                   <Eye className="w-4 h-4" />
                   <span>Reveal Now</span>
@@ -1303,7 +1276,7 @@ export function MagicVoiceNotesMagician({
               </div>
 
               {liveTranscript && (
-                <div className="rounded-xl bg-white border border-slate-200 p-2.5 text-[11px] text-slate-800 leading-relaxed max-h-24 overflow-y-auto">
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5 text-[11px] text-slate-200 leading-relaxed max-h-24 overflow-y-auto">
                   {liveTranscript}
                 </div>
               )}
@@ -1314,139 +1287,49 @@ export function MagicVoiceNotesMagician({
                   value={manualLine}
                   onChange={(e) => setManualLine(e.target.value)}
                   placeholder="Optional backup line / word..."
-                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder:text-slate-500 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl bg-white text-slate-950 text-xs font-semibold shrink-0"
                 >
                   Send
                 </button>
               </form>
-            </div>
+            </section>
 
-            {/* Spectator Link (/n) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">
-                  Spectator Doodle / Notepad Link (/n)
-                </span>
-                <span
-                  className={`text-xs font-medium inline-flex items-center gap-1.5 ${
-                    hubState.spectatorCount > 0 ? 'text-emerald-600' : 'text-slate-400'
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      hubState.spectatorCount > 0 ? 'bg-emerald-500' : 'bg-slate-300'
-                    }`}
-                  />
-                  {hubState.spectatorCount > 0 ? 'Connected' : 'Offline'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 min-w-0">
-                  <span className="font-mono-tabular text-sm font-semibold text-slate-900 truncate">
-                    {shortDisplayUrl}
-                  </span>
-                  <a
-                    href="/n"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1 shrink-0"
-                  >
-                    <span>Open</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyLink()}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                >
-                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  <span>{copied ? 'Copied' : 'Copy'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowQr((v) => !v)}
-                  aria-label="Show QR code"
-                  className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center shrink-0 ${
-                    showQr ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  <QrCode className="w-4 h-4" />
-                </button>
-              </div>
-
-              {showQr && qrDataUrl && (
-                <div className="pt-2 flex items-center justify-center">
-                  <img
-                    src={qrDataUrl}
-                    alt="QR code for spectator notepad"
-                    className="w-40 h-40 rounded-xl border border-slate-200 p-2 bg-white"
-                  />
-                </div>
-              )}
-
-              {(hubState.session?.magicianPeakTitle || hubState.session?.magicianPeakNote) && (
-                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-950 space-y-0.5">
-                  <p className="font-semibold text-amber-900">
-                    Saved from /notes (preserved even after erase):
-                  </p>
-                  {hubState.session.magicianPeakTitle && (
-                    <p className="font-semibold">{hubState.session.magicianPeakTitle}</p>
-                  )}
-                  {hubState.session.magicianPeakNote && (
-                    <p className="whitespace-pre-wrap break-words">
-                      {hubState.session.magicianPeakNote}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {hubState.session?.spectatorTyped && (
-                <p className="text-[11px] text-slate-600">
-                  Spectator typed on /n:{' '}
-                  <span className="font-semibold text-slate-900">
-                    {hubState.session.spectatorTyped}
-                  </span>
-                </p>
-              )}
-            </div>
-
-            <div className="pt-2 border-t border-slate-100">
+            {/* Full Routine Config (Spectator Mode: Doodle / Notepad, Language, Smoke Vanish, etc.) */}
+            <section className="rounded-3xl bg-white text-slate-900 p-5 space-y-4">
               <VoiceNotesSettings config={hubState.config} onUpdate={updateConfig} />
-            </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowPreview((v) => !v)}
-                className="min-h-[44px] px-3 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>{showPreview ? 'Hide Preview' : 'Preview /n'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="min-h-[44px] px-3 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset</span>
-              </button>
-            </div>
-
-            {showPreview && (
-              <div className="pt-1">
-                <MagicVoiceNotesSpectator simulated />
+              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowPreview((v) => !v)}
+                  className="min-h-[42px] px-3 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>{showPreview ? 'Hide Preview' : 'Preview /n'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="min-h-[42px] px-3 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
               </div>
-            )}
-          </div>
-        </div>
-      )}
+
+              {showPreview && (
+                <div className="pt-1">
+                  <MagicVoiceNotesSpectator simulated />
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </main>
     </div>
   );
 }
