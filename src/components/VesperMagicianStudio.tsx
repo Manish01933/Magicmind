@@ -8,11 +8,13 @@ import {
   Layers,
   Link2,
   Plus,
+  Radio,
   Settings,
   Smartphone,
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { VesperFmRadioReveal } from './VesperFmRadioReveal.tsx';
 import {
   VESPER_DEFAULT_CUSTOM_LISTS,
   type VesperCategoryId,
@@ -37,7 +39,7 @@ interface VesperMagicianStudioProps {
   onNavigate?: (path: string) => void;
 }
 
-type StudioTab = 'peek' | 'lists' | 'links' | 'settings';
+type StudioTab = 'radio' | 'peek' | 'lists' | 'links' | 'settings';
 
 function buildWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -48,7 +50,7 @@ export function VesperMagicianStudio({
   onBackToLauncher,
   onNavigate,
 }: VesperMagicianStudioProps) {
-  const [tab, setTab] = useState<StudioTab>('peek');
+  const [tab, setTab] = useState<StudioTab>('radio');
   const [config, setConfig] = useState<VesperConfig>({ ...DEFAULT_VESPER_CONFIG });
   const [customLists, setCustomLists] = useState<VesperCustomList[]>(() =>
     loadCachedCustomLists()
@@ -272,6 +274,7 @@ export function VesperMagicianStudio({
   const base = publicOrigin.replace(/\/+$/, '');
   const slug = config.personalSlug || 'live';
   const links = [
+    { key: 'radio', title: 'FM Radio Reveal (Standalone)', desc: 'Full-screen FM logo + playlist — 30s signal-error word reveal', url: `${base}/vesper/radio`, path: '/vesper/radio' },
     { key: 'stats', title: 'Live Stats Website', desc: 'Movies, Music, Books, TV & Custom Lists', url: `${base}/stats`, path: '/stats' },
     { key: 'direct', title: 'Personal Direct URL', desc: 'Only your spectator hits your private feed', url: `${base}/stats/${slug}`, path: `/stats/${slug}` },
     { key: 'google', title: 'Fake Google Bridge', desc: 'Let them search "live streaming stats" first', url: `${base}/g`, path: '/g' },
@@ -316,6 +319,7 @@ export function VesperMagicianStudio({
           <nav className="flex items-center gap-1.5 overflow-x-auto">
             {(
               [
+                { id: 'radio', label: 'FM Radio', icon: Radio },
                 { id: 'peek', label: 'Live Peek', icon: Eye },
                 { id: 'lists', label: 'Custom Lists', icon: Layers },
                 { id: 'links', label: 'Links', icon: Link2 },
@@ -344,6 +348,14 @@ export function VesperMagicianStudio({
       </header>
 
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-20">
+        {tab === 'radio' && (
+          <VesperFmRadioReveal
+            embedded
+            livePeek={activePeek}
+            onSetManualWord={(word) => setManualTarget(word, 'FM target lock')}
+          />
+        )}
+
         {tab === 'peek' && (
           <>
             {/* Active Peek Hero */}
@@ -388,8 +400,22 @@ export function VesperMagicianStudio({
                 </div>
               )}
 
-              {/* 3 Signature Reveals Launch Bar */}
-              <div className="pt-4 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* 4 Signature Reveals Launch Bar */}
+              <div className="pt-4 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => go('/vesper/radio')}
+                  className="p-3.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-left space-y-1 transition"
+                >
+                  <div className="flex items-center gap-2 text-amber-300 text-xs font-semibold">
+                    <Radio className="w-4 h-4" />
+                    FM Radio Reveal
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Tune FM &amp; reveal word via radio errors @ 30s
+                  </p>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => go('/vesper/inception')}

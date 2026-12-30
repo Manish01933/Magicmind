@@ -7,7 +7,11 @@ export type VoiceNotesCaptureMode = 'all_words' | 'numbers_only' | 'short_lines'
 export type VoiceNotesRevealMode = 'live_typewriter' | 'reveal_on_stop' | 'long_press_spectator';
 export type VoiceNotesAfterAction = 'stay' | 'smoke_google';
 export type VoiceNotesSpectatorMode = 'doodle' | 'notepad';
-export type VoiceNotesEarpieceTrigger = 'on_pause_and_erase' | 'erase_only' | 'live_every_stroke';
+export type VoiceNotesEarpieceTrigger =
+  | 'manual_reveal'
+  | 'on_pause_and_erase'
+  | 'erase_only'
+  | 'live_every_stroke';
 export type VoiceNotesSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 'natural';
 
 export interface VoiceNotesConfig {
@@ -211,6 +215,7 @@ export class VoiceNotesHub {
       this.config.language = patch.language;
     }
     if (
+      patch.earpieceTriggerMode === 'manual_reveal' ||
       patch.earpieceTriggerMode === 'on_pause_and_erase' ||
       patch.earpieceTriggerMode === 'erase_only' ||
       patch.earpieceTriggerMode === 'live_every_stroke'

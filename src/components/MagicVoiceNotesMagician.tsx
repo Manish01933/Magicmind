@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   Headphones,
+  Lock,
   Mic,
   MicOff,
   Play,
@@ -51,6 +52,7 @@ import {
   useRoutineScreenLock,
   useTripleTapDetector,
 } from '../hooks/useRoutineScreenLock.ts';
+import { useFinalRevealTriggers } from '../lib/revealTriggers.ts';
 
 interface MagicVoiceNotesMagicianProps {
   onBackToLauncher?: () => void;
@@ -135,6 +137,10 @@ export function MagicVoiceNotesMagician({
   const [showPreview, setShowPreview] = useState(false);
   const [copied, setCopied] = useState(false);
   const [earpieceArmed, setEarpieceArmed] = useState(false);
+  const [lockRevealOpen, setLockRevealOpen] = useState(false);
+  const [lockClock, setLockClock] = useState(() => new Date());
+  const [holdingLockExit, setHoldingLockExit] = useState(false);
+  const [latestWhisper, setLatestWhisper] = useState<VoiceNotesWhisperEvent | null>(null);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [localDeviceTheme, setLocalDeviceTheme] = useState<ResolvedCalcTheme>(() =>
     detectDeviceCalcThemeSync()
@@ -177,6 +183,14 @@ export function MagicVoiceNotesMagician({
   const queueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const earpieceArmedRef = useRef<boolean>(earpieceArmed);
   earpieceArmedRef.current = earpieceArmed;
+  const latestWhisperRef = useRef<VoiceNotesWhisperEvent | null>(null);
+  const hubDoodleTextRef = useRef<string>('');
+  hubDoodleTextRef.current =
+    hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || '';
+  const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lockHoldOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const lockDidLongPressRef = useRef<boolean>(false);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   voicesRef.current = availableVoices;
 
@@ -231,7 +245,7 @@ export function MagicVoiceNotesMagician({
   }, [showQr, spectatorUrl]);
 
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !controlsUnlocked && !menuOpen,
+    locked: lockRevealOpen || (!controlsUnlocked && !menuOpen),
     historyKey: 'voiceNotesMagLocked',
   });
 
@@ -366,14 +380,48 @@ export function MagicVoiceNotesMagician({
     []
   );
 
+  const triggerManualDoodleReveal = useCallback(() => {
+    const text =
+      latestWhisperRef.current?.text?.trim() || hubDoodleTextRef.current.trim();
+    if (!text) {
+      try {
+        navigator.vibrate?.([20, 40, 20]);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+    try {
+      navigator.vibrate?.(55);
+    } catch {
+      // ignore
+    }
+    if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
+    revealDelayTimerRef.current = setTimeout(() => {
+      speakWhisperText(text);
+    }, 220);
+  }, [speakWhisperText]);
+
+  const { startMediaLoop, stopMediaLoop } = useFinalRevealTriggers({
+    active: earpieceArmed || lockRevealOpen,
+    allowArrowUp: lockRevealOpen,
+    onReveal: triggerManualDoodleReveal,
+  });
+
   const handleIncomingDoodleWhisper = useCallback(
     (ev: VoiceNotesWhisperEvent | null | undefined) => {
       if (!ev || !ev.id || !ev.text) return;
+      // Always capture the latest doodle/word silently so 1-Tap & Headset/Earbuds Reveal always works
+      latestWhisperRef.current = ev;
+      setLatestWhisper(ev);
+
       if (spokenIdsRef.current.has(ev.id)) return;
       spokenIdsRef.current.add(ev.id);
       if (!earpieceArmedRef.current) return;
 
       const trigMode = configRef.current.earpieceTriggerMode || 'on_pause_and_erase';
+      if (trigMode === 'manual_reveal') return;
       if (trigMode === 'erase_only' && ev.trigger !== 'erase') return;
 
       speakWhisperText(ev.text);
@@ -384,10 +432,15 @@ export function MagicVoiceNotesMagician({
   const toggleEarpieceArmed = useCallback(() => {
     if (earpieceArmed) {
       setEarpieceArmed(false);
+      stopMediaLoop();
       queueTokenRef.current += 1;
       if (queueTimerRef.current) {
         clearTimeout(queueTimerRef.current);
         queueTimerRef.current = null;
+      }
+      if (revealDelayTimerRef.current) {
+        clearTimeout(revealDelayTimerRef.current);
+        revealDelayTimerRef.current = null;
       }
       if (keepAliveOscRef.current) {
         try {
@@ -405,11 +458,43 @@ export function MagicVoiceNotesMagician({
 
     setEarpieceArmed(true);
     earpieceArmedRef.current = true;
+    humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+    startMediaLoop();
     const { ctx, osc } = startEarpieceKeepAlive(audioCtxRef.current);
     audioCtxRef.current = ctx;
     if (osc) keepAliveOscRef.current = osc;
     speakWhisperText('Doodle earpiece ready', 'natural');
-  }, [earpieceArmed, speakWhisperText]);
+  }, [earpieceArmed, speakWhisperText, startMediaLoop, stopMediaLoop]);
+
+  useEffect(() => {
+    if (!lockRevealOpen) return;
+    setLockClock(new Date());
+    startMediaLoop();
+    const prevBg = document.body.style.backgroundColor;
+    const prevHtmlBg = document.documentElement.style.backgroundColor;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const prevMeta = themeMeta?.getAttribute('content') || '#090B10';
+    document.body.style.backgroundColor = '#000000';
+    document.documentElement.style.backgroundColor = '#000000';
+    themeMeta?.setAttribute('content', '#000000');
+    requestEdgeFullscreen();
+    const t = setInterval(() => setLockClock(new Date()), 15_000);
+    return () => {
+      clearInterval(t);
+      document.body.style.backgroundColor = prevBg;
+      document.documentElement.style.backgroundColor = prevHtmlBg;
+      themeMeta?.setAttribute('content', prevMeta);
+    };
+  }, [lockRevealOpen, startMediaLoop]);
+
+  const clearLockExitHold = useCallback(() => {
+    if (lockHoldTimerRef.current) {
+      clearTimeout(lockHoldTimerRef.current);
+      lockHoldTimerRef.current = null;
+    }
+    lockHoldOriginRef.current = null;
+    setHoldingLockExit(false);
+  }, []);
 
   // WebSocket + initial HTTP state sync
   useEffect(() => {
@@ -422,6 +507,10 @@ export function MagicVoiceNotesMagician({
       .then((d: VoiceNotesPublicState | null) => {
         if (!cancelled && d?.config) {
           d.whisperLog?.forEach((e) => spokenIdsRef.current.add(e.id));
+          if (!latestWhisperRef.current && d.whisperLog?.[0]?.text) {
+            latestWhisperRef.current = d.whisperLog[0];
+            setLatestWhisper(d.whisperLog[0]);
+          }
           setHubState(d);
         }
       })
@@ -479,6 +568,8 @@ export function MagicVoiceNotesMagician({
       cancelled = true;
       queueTokenRef.current += 1;
       if (queueTimerRef.current) clearTimeout(queueTimerRef.current);
+      if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
+      if (lockHoldTimerRef.current) clearTimeout(lockHoldTimerRef.current);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (configDebounceRef.current) clearTimeout(configDebounceRef.current);
       listeningRef.current = false;
@@ -673,6 +764,8 @@ export function MagicVoiceNotesMagician({
     setLiveTranscript('');
     setNoteBody('');
     setNoteTitle('');
+    setLatestWhisper(null);
+    latestWhisperRef.current = null;
     setMicStatus('Ready');
     if (wsRef.current && wsRef.current.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'notes:reset' }));
@@ -787,6 +880,88 @@ export function MagicVoiceNotesMagician({
     },
     [mirrorMagicianNote, noteTitle]
   );
+
+  const latestRevealText =
+    latestWhisper?.text || hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || '';
+
+  if (lockRevealOpen) {
+    const timeStr = lockClock.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const dateStr = lockClock.toLocaleDateString([], {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+
+    return (
+      <div
+        className="fixed inset-0 z-[70] bg-black text-zinc-700 flex flex-col items-center justify-between py-20 px-6 select-none touch-none"
+        onPointerDown={(e) => {
+          enforceLockGesture();
+          if (!e.isPrimary) return;
+          clearLockExitHold();
+          lockDidLongPressRef.current = false;
+          lockHoldOriginRef.current = { x: e.clientX, y: e.clientY };
+          setHoldingLockExit(true);
+          lockHoldTimerRef.current = setTimeout(() => {
+            lockDidLongPressRef.current = true;
+            clearLockExitHold();
+            vibratePocket([60, 40, 90], true);
+            setLockRevealOpen(false);
+            exitEdgeFullscreen();
+          }, 650);
+        }}
+        onPointerMove={(e) => {
+          if (!lockHoldOriginRef.current) return;
+          if (
+            Math.hypot(
+              e.clientX - lockHoldOriginRef.current.x,
+              e.clientY - lockHoldOriginRef.current.y
+            ) > 26
+          ) {
+            clearLockExitHold();
+          }
+        }}
+        onPointerUp={() => {
+          const hadValidTap = Boolean(lockHoldOriginRef.current) && !lockDidLongPressRef.current;
+          clearLockExitHold();
+          if (hadValidTap) {
+            triggerManualDoodleReveal();
+          }
+        }}
+        onPointerCancel={clearLockExitHold}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <div className="flex flex-col items-center gap-1.5 opacity-45">
+          <Lock className="w-4 h-4 text-zinc-500 mb-1" />
+          <p className="text-[64px] font-extralight tracking-tight leading-none text-zinc-400 font-mono-tabular">
+            {timeStr}
+          </p>
+          <p className="text-sm text-zinc-500 tracking-wide">{dateStr}</p>
+        </div>
+
+        <div className="flex flex-col items-center gap-2 opacity-40">
+          {holdingLockExit && (
+            <div className="w-24 h-1 rounded-full bg-zinc-800 overflow-hidden">
+              <div className="h-full bg-emerald-400 w-full animate-pulse" />
+            </div>
+          )}
+          <span
+            className={`w-1.5 h-1.5 rounded-full transition ${
+              holdingLockExit
+                ? 'bg-emerald-400 scale-150'
+                : earpieceArmed
+                ? 'bg-zinc-700'
+                : 'bg-zinc-900'
+            }`}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -906,11 +1081,11 @@ export function MagicVoiceNotesMagician({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={toggleEarpieceArmed}
-                  className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold transition ${
+                  className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold transition ${
                     earpieceArmed
                       ? 'bg-rose-500 text-white'
                       : 'bg-emerald-400 text-slate-950'
@@ -920,11 +1095,44 @@ export function MagicVoiceNotesMagician({
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+                    startMediaLoop();
+                    requestEdgeFullscreen();
+                    setLockRevealOpen(true);
+                  }}
+                  className="min-h-[40px] px-2.5 rounded-xl bg-slate-950 border border-slate-600 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Lock 1-Tap</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => speakWhisperText('Red Heart, Blue 458')}
-                  className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5"
+                  className="min-h-[40px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>Test Voice</span>
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                    Final Captured Doodle / Word
+                  </p>
+                  <p className="text-xs font-semibold text-white truncate">
+                    {latestRevealText || 'Waiting for doodle / text…'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!latestRevealText}
+                  onClick={triggerManualDoodleReveal}
+                  className="min-h-[34px] px-3 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold disabled:opacity-35 inline-flex items-center gap-1 shrink-0"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>Reveal Final</span>
                 </button>
               </div>
 
@@ -940,9 +1148,10 @@ export function MagicVoiceNotesMagician({
                     }
                     className="w-full min-h-[36px] rounded-lg bg-slate-950 border border-slate-700 px-2 text-xs text-white"
                   >
-                    <option value="on_pause_and_erase">After Pause &amp; On Erase</option>
-                    <option value="erase_only">Erase Only (After Clear)</option>
-                    <option value="live_every_stroke">Live Every Stroke</option>
+                    <option value="manual_reveal">Final Reveal Only (+ 1-Tap / Headset / Earbuds)</option>
+                    <option value="on_pause_and_erase">After Pause &amp; On Erase (+ 1-Tap / Headset / Earbuds)</option>
+                    <option value="erase_only">Erase Only (+ 1-Tap / Headset / Earbuds)</option>
+                    <option value="live_every_stroke">Live Every Stroke (+ 1-Tap / Headset / Earbuds)</option>
                   </select>
                 </label>
 
@@ -962,6 +1171,9 @@ export function MagicVoiceNotesMagician({
                   </select>
                 </label>
               </div>
+              <p className="text-[11px] text-amber-300/90 leading-snug">
+                Sabhi options mein final reveal ke liye <strong>1-Tap / Lock 1-Tap</strong>, <strong>Bluetooth headset / earbuds</strong>, ya <strong>wired headphone button</strong> dabate hi halki vibration ke baad latest doodle/word bolega.
+              </p>
 
               <label className="block space-y-1 text-[11px]">
                 <span className="text-slate-300">Human Voice</span>
@@ -977,9 +1189,12 @@ export function MagicVoiceNotesMagician({
                         scoreEarpieceVoice(b, hubState.config.language) -
                         scoreEarpieceVoice(a, hubState.config.language)
                     )
+                    .filter(
+                      (v, idx, arr) => arr.findIndex((item) => item.voiceURI === v.voiceURI) === idx
+                    )
                     .slice(0, 25)
-                    .map((v) => (
-                      <option key={v.voiceURI} value={v.voiceURI}>
+                    .map((v, idx) => (
+                      <option key={`${v.voiceURI}-${v.lang}-${idx}`} value={v.voiceURI}>
                         {v.name} ({v.lang})
                       </option>
                     ))}

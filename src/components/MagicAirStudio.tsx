@@ -41,6 +41,7 @@ import {
   requestEdgeFullscreen,
   useRoutineScreenLock,
 } from '../hooks/useRoutineScreenLock.ts';
+import { useFinalRevealTriggers } from '../lib/revealTriggers.ts';
 
 interface MagicAirStudioProps {
   onBackToLauncher?: () => void;
@@ -86,30 +87,6 @@ function loadSavedAirConfig(): MagicAirConfig {
   }
 }
 
-function createSilentWavLoopUrl(): string {
-  const sampleRate = 8000;
-  const numSamples = sampleRate * 1; // 1 second silent loop
-  const buffer = new ArrayBuffer(44 + numSamples * 2);
-  const view = new DataView(buffer);
-  const writeStr = (off: number, s: string) => {
-    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
-  };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + numSamples * 2, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, numSamples * 2, true);
-  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
-}
-
 export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioProps) {
   const [config, setConfig] = useState<MagicAirConfig>(() => loadSavedAirConfig());
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -134,8 +111,6 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const finishBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestCandidateRef = useRef<MagicAirEvent | null>(null);
   const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mediaLoopAudioRef = useRef<HTMLAudioElement | null>(null);
-  const mediaLoopUrlRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const keepAliveOscRef = useRef<OscillatorNode | null>(null);
   const humanAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -391,108 +366,19 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     [speakEvent]
   );
 
-  // Listen for Volume Up / remote clicker keys and Bluetooth headset/earbud media buttons
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const code = e.keyCode || (e as unknown as { which?: number }).which || 0;
-      const isVolUp =
-        e.key === 'AudioVolumeUp' ||
-        e.key === 'VolumeUp' ||
-        e.code === 'AudioVolumeUp' ||
-        code === 24 ||
-        code === 175 ||
-        (pocketMode && e.key === 'ArrowUp');
-      if (isVolUp) {
-        e.preventDefault();
-        triggerManualReveal();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown, true);
-
-    const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
-    if (ms && typeof ms.setActionHandler === 'function') {
-      try {
-        ms.metadata = new MediaMetadata({
-          title: 'Audio Focus',
-          artist: '',
-          album: '',
-        });
-      } catch {
-        // ignore unsupported browser
-      }
-      const actions: MediaSessionAction[] = [
-        'nexttrack',
-        'previoustrack',
-        'play',
-        'pause',
-        'seekforward',
-      ];
-      actions.forEach((act) => {
-        try {
-          ms.setActionHandler(act, () => {
-            triggerManualReveal();
-          });
-        } catch {
-          // ignore unsupported action
-        }
-      });
-    }
-
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      if (ms && typeof ms.setActionHandler === 'function') {
-        (['nexttrack', 'previoustrack', 'play', 'pause', 'seekforward'] as MediaSessionAction[]).forEach(
-          (act) => {
-            try {
-              ms.setActionHandler(act, null);
-            } catch {
-              // ignore
-            }
-          }
-        );
-      }
-    };
-  }, [pocketMode, triggerManualReveal]);
-
-  const startSilentMediaLoop = useCallback(() => {
-    try {
-      if (!mediaLoopUrlRef.current) {
-        mediaLoopUrlRef.current = createSilentWavLoopUrl();
-      }
-      if (!mediaLoopAudioRef.current) {
-        const el = new Audio(mediaLoopUrlRef.current);
-        el.loop = true;
-        el.volume = 0.01;
-        el.setAttribute('playsinline', 'true');
-        mediaLoopAudioRef.current = el;
-      }
-      void mediaLoopAudioRef.current.play().catch(() => {});
-      if (typeof navigator !== 'undefined' && navigator.mediaSession) {
-        navigator.mediaSession.playbackState = 'playing';
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const stopSilentMediaLoop = useCallback(() => {
-    try {
-      mediaLoopAudioRef.current?.pause();
-      if (typeof navigator !== 'undefined' && navigator.mediaSession) {
-        navigator.mediaSession.playbackState = 'paused';
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+  // Always listen for Bluetooth headset, earbuds, wired headphone button, and Volume Up across ALL trigger modes
+  const { startMediaLoop, stopMediaLoop } = useFinalRevealTriggers({
+    active: voiceArmed || pocketMode,
+    allowArrowUp: pocketMode,
+    onReveal: triggerManualReveal,
+  });
 
   // Enable wired / Bluetooth / earbuds keep-alive audio + unlock HTML5 MP3 audio + silent media session loop
   const toggleArmVoice = useCallback(() => {
     if (voiceArmed) {
       setVoiceArmed(false);
       stopAllAudio();
-      stopSilentMediaLoop();
+      stopMediaLoop();
       if (keepAliveOscRef.current) {
         try {
           keepAliveOscRef.current.stop();
@@ -507,7 +393,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     setVoiceArmed(true);
     armedRef.current = true;
     humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
-    startSilentMediaLoop();
+    startMediaLoop();
 
     const { ctx, osc } = startEarpieceKeepAlive(audioCtxRef.current);
     audioCtxRef.current = ctx;
@@ -515,7 +401,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
 
     prefetchCommonHumanDigits(configRef.current.language);
     speakChunks(['Ready'], 1);
-  }, [voiceArmed, speakChunks, stopAllAudio, startSilentMediaLoop, stopSilentMediaLoop]);
+  }, [voiceArmed, speakChunks, stopAllAudio, startMediaLoop, stopMediaLoop]);
 
   // Keep screen awake during Pocket Dark Mode
   useEffect(() => {
@@ -650,13 +536,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
       try {
         humanAudioRef.current?.pause();
-        mediaLoopAudioRef.current?.pause();
       } catch {
         // ignore
-      }
-      if (mediaLoopUrlRef.current) {
-        URL.revokeObjectURL(mediaLoopUrlRef.current);
-        mediaLoopUrlRef.current = null;
       }
       wsRef.current = null;
       ws?.close();
@@ -679,7 +560,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   useEffect(() => {
     if (!pocketMode) return;
     setLockClock(new Date());
-    startSilentMediaLoop();
+    startMediaLoop();
     const prevBg = document.body.style.backgroundColor;
     const prevHtmlBg = document.documentElement.style.backgroundColor;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -695,7 +576,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       document.documentElement.style.backgroundColor = prevHtmlBg;
       themeMeta?.setAttribute('content', prevMeta);
     };
-  }, [pocketMode, startSilentMediaLoop]);
+  }, [pocketMode, startMediaLoop]);
 
   const clearHoldFinish = useCallback(() => {
     if (holdFinishTimerRef.current) {
@@ -950,6 +831,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               <button
                 type="button"
                 onClick={() => {
+                  humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+                  startMediaLoop();
                   requestEdgeFullscreen();
                   setPocketMode(true);
                 }}
@@ -1080,16 +963,14 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 }
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
               >
-                <option value="manual_reveal">Final Reveal Only (Volume Up / Earbud / Lock Tap)</option>
-                <option value="erase_only">Erase Only (When cleared / backspaced)</option>
-                <option value="submit_and_erase">On Search / = &amp; When Erased</option>
-                <option value="live_typing">Live While Typing + All</option>
+                <option value="manual_reveal">Final Reveal Only (+ 1-Tap / Headset / Earbuds)</option>
+                <option value="erase_only">Erase Only (+ 1-Tap / Headset / Earbuds)</option>
+                <option value="submit_and_erase">On Search / = &amp; Erased (+ 1-Tap / Headset / Earbuds)</option>
+                <option value="live_typing">Live While Typing (+ 1-Tap / Headset / Earbuds)</option>
               </select>
-              {config.triggerMode === 'manual_reveal' && (
-                <span className="block text-[11px] text-amber-300/90 leading-snug pt-0.5">
-                  Spectator jitna chahe edit/delete kare — final confirm hone par <strong>Volume Up</strong> (ya Bluetooth earbud button / Lock Screen par <strong>1 tap</strong>) dabate hi latest final word ear mein bolega.
-                </span>
-              )}
+              <span className="block text-[11px] text-amber-300/90 leading-snug pt-0.5">
+                Sabhi options mein final reveal ke liye <strong>Lock Screen 1-Tap</strong>, <strong>Bluetooth headset / earbuds</strong>, ya <strong>wired headphone button</strong> (ya Volume Up) dabate hi halki vibration ke baad latest word bolega.
+              </span>
             </label>
 
             <label className="space-y-1.5 block">
@@ -1184,9 +1065,12 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                         scoreEarpieceVoice(b, config.language) -
                         scoreEarpieceVoice(a, config.language)
                     )
+                    .filter(
+                      (v, idx, arr) => arr.findIndex((item) => item.voiceURI === v.voiceURI) === idx
+                    )
                     .slice(0, 30)
-                    .map((v) => (
-                      <option key={v.voiceURI} value={v.voiceURI}>
+                    .map((v, idx) => (
+                      <option key={`${v.voiceURI}-${v.lang}-${idx}`} value={v.voiceURI}>
                         {v.name} ({v.lang})
                       </option>
                     ))}

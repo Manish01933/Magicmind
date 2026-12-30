@@ -29,6 +29,7 @@ import { VesperDisguisePeek } from './components/VesperDisguisePeek.tsx';
 import { VesperInceptionReveal } from './components/VesperInceptionReveal.tsx';
 import { VesperFocusReveal } from './components/VesperFocusReveal.tsx';
 import { VesperCognitoReveal } from './components/VesperCognitoReveal.tsx';
+import { VesperFmRadioReveal } from './components/VesperFmRadioReveal.tsx';
 import { MagicAirStudio } from './components/MagicAirStudio.tsx';
 import { MagicAirSpectator } from './components/MagicAirSpectator.tsx';
 import { MagicAirCalculator } from './components/MagicAirCalculator.tsx';
@@ -66,6 +67,7 @@ type AppRoute =
   | 'vesper_inception'
   | 'vesper_focus'
   | 'vesper_cognito'
+  | 'vesper_radio'
   | 'air_studio'
   | 'air_spectator'
   | 'air_calc'
@@ -98,6 +100,7 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/vesper/inception') return 'vesper_inception';
   if (clean === '/vesper/focus') return 'vesper_focus';
   if (clean === '/vesper/cognito') return 'vesper_cognito';
+  if (clean === '/vesper/radio' || clean === '/vesper/fm') return 'vesper_radio';
   if (clean === '/stats' || clean.startsWith('/stats/')) return 'vesper_stats';
   if (clean === '/g') return 'vesper_google';
   if (clean === '/vdeck' || clean.startsWith('/vdeck/')) return 'vesper_deck';
@@ -172,6 +175,10 @@ function MagicSuiteRouter() {
 
   if (route === 'vesper_cognito') {
     return <VesperCognitoReveal onBack={() => navigate('/vesper')} />;
+  }
+
+  if (route === 'vesper_radio') {
+    return <VesperFmRadioReveal onBack={() => navigate('/vesper')} />;
   }
 
   if (route === 'air_studio') {
@@ -326,6 +333,8 @@ function MagicSuiteRouter() {
             ? '/stats'
             : trick === 'vesper_deck'
             ? '/vdeck'
+            : trick === 'vesper_radio'
+            ? '/vesper/radio'
             : trick === 'air_studio'
             ? '/magic-air'
             : trick === 'air_spectator'

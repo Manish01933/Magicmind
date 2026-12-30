@@ -93,6 +93,7 @@ interface TrickLauncherHomeProps {
       | 'vesper'
       | 'vesper_stats'
       | 'vesper_deck'
+      | 'vesper_radio'
       | 'air_studio'
       | 'air_spectator'
   ) => void;
@@ -2135,6 +2136,14 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                   className="min-h-[46px] px-3.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-sm font-semibold inline-flex items-center justify-center shrink-0 whitespace-nowrap transition-colors"
                 >
                   Virtual Deck
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectTrick('vesper_radio')}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-sm font-semibold inline-flex items-center justify-center shrink-0 whitespace-nowrap transition-colors"
+                >
+                  FM Radio
                 </button>
 
                 <button
