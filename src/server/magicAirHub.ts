@@ -13,7 +13,11 @@ export type MagicAirSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 'n
 export type MagicAirWordsMode = 'letter_by_letter' | 'word_by_word' | 'full_word';
 export type MagicAirNumbersMode = 'digits' | 'natural';
 export type MagicAirVoiceEngine = 'human_hd' | 'device';
-export type MagicAirTriggerMode = 'erase_only' | 'submit_and_erase' | 'live_typing';
+export type MagicAirTriggerMode =
+  | 'manual_reveal'
+  | 'erase_only'
+  | 'submit_and_erase'
+  | 'live_typing';
 export type MagicAirLanguage = 'en-IN' | 'hi-IN' | 'en-US';
 
 export interface MagicAirConfig {
@@ -53,7 +57,7 @@ export interface MagicAirPublicState {
 
 export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
   spectatorMode: 'browser',
-  triggerMode: 'submit_and_erase',
+  triggerMode: 'manual_reveal',
   speakMode: 'word_by_word',
   wordsSpeakMode: 'letter_by_letter',
   numbersSpeakMode: 'digits',
@@ -75,6 +79,7 @@ export class MagicAirHub {
   private listeners = new Set<WebSocket>();
   private spectators = new Set<WebSocket>();
   private finishSeq = 0;
+  private recentClientIds = new Set<string>();
 
   getPublicState(): MagicAirPublicState {
     return {
@@ -107,6 +112,7 @@ export class MagicAirHub {
       this.config.spectatorMode = patch.spectatorMode;
     }
     if (
+      patch.triggerMode === 'manual_reveal' ||
       patch.triggerMode === 'erase_only' ||
       patch.triggerMode === 'submit_and_erase' ||
       patch.triggerMode === 'live_typing'
@@ -175,9 +181,20 @@ export class MagicAirHub {
     kind: MagicAirEventKind;
     value: string;
     rawDetail?: string;
+    clientId?: string;
   }): MagicAirEvent | null {
     const cleanVal = String(input.value ?? '').trim().slice(0, 140);
     if (!cleanVal) return null;
+
+    if (input.clientId) {
+      const cid = String(input.clientId).slice(0, 64);
+      if (this.recentClientIds.has(cid)) return null;
+      this.recentClientIds.add(cid);
+      if (this.recentClientIds.size > 100) {
+        const first = this.recentClientIds.values().next().value;
+        if (first) this.recentClientIds.delete(first);
+      }
+    }
 
     const validKind: MagicAirEventKind =
       input.kind === 'calc_equals' ||
@@ -185,7 +202,8 @@ export class MagicAirHub {
       input.kind === 'calc_typing' ||
       input.kind === 'search_submit' ||
       input.kind === 'search_typing' ||
-      input.kind === 'erase_reveal'
+      input.kind === 'erase_reveal' ||
+      input.kind === 'doodle_reveal'
         ? input.kind
         : 'search_submit';
 

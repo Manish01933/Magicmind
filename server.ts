@@ -929,6 +929,7 @@ self.addEventListener('activate', (event) => {
       kind: body.kind,
       value: body.value,
       rawDetail: body.rawDetail,
+      clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
     });
     return res.json({ event: ev, state: magicAirHub.getPublicState() });
   });
@@ -2231,6 +2232,7 @@ self.addEventListener('activate', (event) => {
               : 'search_submit',
           value: typeof msg.value === 'string' ? msg.value : '',
           rawDetail: typeof msg.rawDetail === 'string' ? msg.rawDetail : undefined,
+          clientId: typeof msg.clientId === 'string' ? msg.clientId : undefined,
         });
         return;
       }

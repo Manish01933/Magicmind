@@ -143,16 +143,17 @@ export function MagicAirBrowser() {
   const sendEvent = useCallback((kind: MagicAirEventKind, value: string, forceHttpBackup = false) => {
     const clean = value.trim();
     if (!clean) return;
+    const clientId = `b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === 1);
     if (wsOpen) {
-      wsRef.current!.send(JSON.stringify({ type: 'air:event', kind, value: clean }));
+      wsRef.current!.send(JSON.stringify({ type: 'air:event', kind, value: clean, clientId }));
     }
     if (!wsOpen || forceHttpBackup) {
       fetch('/api/air/event', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,
-        body: JSON.stringify({ kind, value: clean }),
+        body: JSON.stringify({ kind, value: clean, clientId }),
       }).catch(() => {});
     }
   }, []);
@@ -190,10 +191,10 @@ export function MagicAirBrowser() {
       peakTextRef.current = trimmed;
     }
 
-    if (trimmed.length >= 2) {
+    if (trimmed.length >= 1) {
       typingTimerRef.current = setTimeout(() => {
         sendEvent('search_typing', trimmed);
-      }, 650);
+      }, 350);
     }
   };
 

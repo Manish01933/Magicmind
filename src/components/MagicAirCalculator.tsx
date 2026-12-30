@@ -161,7 +161,8 @@ export function MagicAirCalculator() {
   const sendEvent = useCallback(
     (kind: MagicAirEventKind, value: string, rawDetail?: string, forceHttpBackup = false) => {
       if (!value.trim()) return;
-      const payload = { type: 'air:event', kind, value, rawDetail };
+      const clientId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      const payload = { type: 'air:event', kind, value, rawDetail, clientId };
       const wsOpen = Boolean(wsRef.current && wsRef.current.readyState === 1);
       if (wsOpen) {
         wsRef.current!.send(JSON.stringify(payload));
@@ -171,7 +172,7 @@ export function MagicAirCalculator() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           keepalive: true,
-          body: JSON.stringify({ kind, value, rawDetail }),
+          body: JSON.stringify({ kind, value, rawDetail, clientId }),
         }).catch(() => {});
       }
     },
@@ -206,7 +207,7 @@ export function MagicAirCalculator() {
       if (!val || val === '0' || val === 'Error') return;
       typingTimerRef.current = setTimeout(() => {
         sendEvent('calc_typing', val, expr);
-      }, 450);
+      }, 350);
     },
     [sendEvent]
   );

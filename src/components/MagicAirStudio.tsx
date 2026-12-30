@@ -81,6 +81,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const [holdingUnlock, setHoldingUnlock] = useState(false);
   const [lockClock, setLockClock] = useState(() => new Date());
   const [finishBanner, setFinishBanner] = useState<string | null>(null);
+  const [latestCandidate, setLatestCandidate] = useState<MagicAirEvent | null>(null);
   const [lastSpoken, setLastSpoken] = useState<string>('');
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [publicOrigin, setPublicOrigin] = useState(() => window.location.origin);
@@ -89,7 +90,9 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const wsRef = useRef<WebSocket | null>(null);
   const holdFinishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const didLongPressRef = useRef<boolean>(false);
   const finishBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestCandidateRef = useRef<MagicAirEvent | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const keepAliveOscRef = useRef<OscillatorNode | null>(null);
   const humanAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -290,13 +293,41 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     [speakChunks]
   );
 
+  const triggerManualReveal = useCallback(() => {
+    const candidate = latestCandidateRef.current;
+    if (!candidate || !candidate.value.trim()) {
+      try {
+        navigator.vibrate?.([20, 40, 20]);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+    try {
+      navigator.vibrate?.(30);
+    } catch {
+      // ignore
+    }
+    speakEvent(candidate, configRef.current.repeatCount);
+  }, [speakEvent]);
+
   const handleIncomingEvent = useCallback(
     (ev: MagicAirEvent) => {
+      // Always track the latest non-empty value even if spectator deleted & changed their mind
+      if (ev.value && ev.value.trim()) {
+        latestCandidateRef.current = ev;
+        setLatestCandidate(ev);
+      }
+
       if (spokenIdsRef.current.has(ev.id)) return;
       spokenIdsRef.current.add(ev.id);
 
       const cfg = configRef.current;
       if (!armedRef.current) return;
+
+      // In Manual Final Reveal mode, wait silently for Volume Up / Earbud / Lock Screen tap
+      if (cfg.triggerMode === 'manual_reveal') return;
 
       const isTyping = ev.kind === 'calc_typing' || ev.kind === 'search_typing';
       const isErase = ev.kind === 'erase_reveal';
@@ -312,6 +343,70 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     },
     [speakEvent]
   );
+
+  // Listen for Volume Up / remote clicker keys and Bluetooth headset/earbud media buttons
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const code = e.keyCode || (e as unknown as { which?: number }).which || 0;
+      const isVolUp =
+        e.key === 'AudioVolumeUp' ||
+        e.key === 'VolumeUp' ||
+        e.code === 'AudioVolumeUp' ||
+        code === 24 ||
+        code === 175 ||
+        (pocketMode && e.key === 'ArrowUp');
+      if (isVolUp) {
+        e.preventDefault();
+        triggerManualReveal();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+
+    const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
+    if (ms && typeof ms.setActionHandler === 'function') {
+      try {
+        ms.metadata = new MediaMetadata({
+          title: 'Audio Focus',
+          artist: '',
+          album: '',
+        });
+      } catch {
+        // ignore unsupported browser
+      }
+      const actions: MediaSessionAction[] = [
+        'nexttrack',
+        'previoustrack',
+        'play',
+        'pause',
+        'seekforward',
+      ];
+      actions.forEach((act) => {
+        try {
+          ms.setActionHandler(act, () => {
+            triggerManualReveal();
+          });
+        } catch {
+          // ignore unsupported action
+        }
+      });
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (ms && typeof ms.setActionHandler === 'function') {
+        (['nexttrack', 'previoustrack', 'play', 'pause', 'seekforward'] as MediaSessionAction[]).forEach(
+          (act) => {
+            try {
+              ms.setActionHandler(act, null);
+            } catch {
+              // ignore
+            }
+          }
+        );
+      }
+    };
+  }, [pocketMode, triggerManualReveal]);
 
   // Enable wired / Bluetooth / earbuds keep-alive audio + unlock HTML5 MP3 audio on user tap
   const toggleArmVoice = useCallback(() => {
@@ -536,6 +631,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
 
   const clearEvents = () => {
     setEvents([]);
+    setLatestCandidate(null);
+    latestCandidateRef.current = null;
     spokenIdsRef.current.clear();
     fetch('/api/air/clear', { method: 'POST' }).catch(() => {});
   };
@@ -569,9 +666,11 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
           enforceLockGesture();
           if (!e.isPrimary) return;
           clearHoldFinish();
+          didLongPressRef.current = false;
           holdOriginRef.current = { x: e.clientX, y: e.clientY };
           setHoldingUnlock(true);
           holdFinishTimerRef.current = setTimeout(() => {
+            didLongPressRef.current = true;
             triggerFinishSpectator();
           }, 650);
         }}
@@ -581,7 +680,13 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
             clearHoldFinish();
           }
         }}
-        onPointerUp={clearHoldFinish}
+        onPointerUp={() => {
+          const hadValidTap = Boolean(holdOriginRef.current) && !didLongPressRef.current;
+          clearHoldFinish();
+          if (hadValidTap) {
+            triggerManualReveal();
+          }
+        }}
         onPointerCancel={clearHoldFinish}
         onContextMenu={(e) => e.preventDefault()}
       >
@@ -728,6 +833,27 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
             </div>
           </div>
 
+          {/* Latest Final Word Ready Bar */}
+          <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] uppercase tracking-wider text-slate-400">
+                Final Captured Word / Value
+              </p>
+              <p className="text-sm font-semibold text-white truncate">
+                {latestCandidate?.value || 'Waiting for spectator input…'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!latestCandidate?.value}
+              onClick={triggerManualReveal}
+              className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-semibold disabled:opacity-35 inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Reveal Final
+            </button>
+          </div>
+
           {/* Live Spectator Mode Toggle */}
           <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <span className="text-xs font-medium text-slate-300">
@@ -810,10 +936,16 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 }
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
               >
+                <option value="manual_reveal">Final Reveal Only (Volume Up / Earbud / Lock Tap)</option>
                 <option value="erase_only">Erase Only (When cleared / backspaced)</option>
                 <option value="submit_and_erase">On Search / = &amp; When Erased</option>
                 <option value="live_typing">Live While Typing + All</option>
               </select>
+              {config.triggerMode === 'manual_reveal' && (
+                <span className="block text-[11px] text-amber-300/90 leading-snug pt-0.5">
+                  Spectator jitna chahe edit/delete kare — final confirm hone par <strong>Volume Up</strong> (ya Bluetooth earbud button / Lock Screen par <strong>1 tap</strong>) dabate hi latest final word ear mein bolega.
+                </span>
+              )}
             </label>
 
             <label className="space-y-1.5 block">
