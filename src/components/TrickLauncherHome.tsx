@@ -9,6 +9,7 @@ import {
   Film,
   Globe,
   Headphones,
+  KeyRound,
   Layers,
   Link2,
   Lock,
@@ -102,6 +103,7 @@ interface TrickLauncherHomeProps {
       | 'notecast_spectator'
   ) => void;
   onLogout?: () => void;
+  onOpenChangeLogin?: () => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -388,7 +390,11 @@ function MasterTargetChip({
   );
 }
 
-export function TrickLauncherHome({ onSelectTrick, onLogout }: TrickLauncherHomeProps) {
+export function TrickLauncherHome({
+  onSelectTrick,
+  onLogout,
+  onOpenChangeLogin,
+}: TrickLauncherHomeProps) {
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
     const h = window.location.hostname;
     return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
@@ -1220,17 +1226,30 @@ export function TrickLauncherHome({ onSelectTrick, onLogout }: TrickLauncherHome
               Tap any trick to open fullscreen immediately. Short-hold (press &amp; hold) to copy its link.
             </p>
           </div>
-          {onLogout && (
-            <button
-              type="button"
-              onClick={onLogout}
-              title="Lock Admin Portal"
-              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition active:scale-[0.98]"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>Lock</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenChangeLogin && (
+              <button
+                type="button"
+                onClick={onOpenChangeLogin}
+                title="Change Licence Key"
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition active:scale-[0.98]"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Key</span>
+              </button>
+            )}
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Lock Admin Portal"
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition active:scale-[0.98]"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Lock</span>
+              </button>
+            )}
+          </div>
         </header>
 
         {/* Fast Right/Left Quick-Launch Grid (Odd = Right, Even = Left) */}

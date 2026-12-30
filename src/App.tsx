@@ -202,7 +202,7 @@ function MagicSuiteRouter() {
 
   return (
     <AdminAuthGate>
-      {({ onLogout }) => {
+      {({ onLogout, onOpenChangeLogin }) => {
         if (route === 'vesper_studio') {
           return (
             <VesperMagicianStudio
@@ -299,6 +299,7 @@ function MagicSuiteRouter() {
         return (
           <TrickLauncherHome
             onLogout={onLogout}
+            onOpenChangeLogin={onOpenChangeLogin}
             onSelectTrick={(trick) =>
               navigate(
                 trick === 'web'

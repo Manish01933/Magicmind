@@ -7,8 +7,7 @@ const COOKIE_NAME = 'm01_admin_session';
 const REMEMBER_MAX_AGE_SEC = 60 * 60 * 24 * 30; // 30 days
 const SHORT_MAX_AGE_SEC = 60 * 60 * 12; // 12 hours
 
-interface StoredAdminCredential {
-  username: string;
+interface StoredLicenseCredential {
   salt: string;
   hash: string;
   createdAt: number;
@@ -31,15 +30,15 @@ function safeEqualText(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-function hashPassword(password: string, saltHex?: string): { salt: string; hash: string } {
+function hashSecret(secret: string, saltHex?: string): { salt: string; hash: string } {
   const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
   return { salt, hash: derived };
 }
 
-function verifyPasswordHash(password: string, salt: string, expectedHashHex: string): boolean {
+function verifySecretHash(secret: string, salt: string, expectedHashHex: string): boolean {
   try {
-    const actual = crypto.scryptSync(password, salt, 64);
+    const actual = crypto.scryptSync(secret, salt, 64);
     const expected = Buffer.from(expectedHashHex, 'hex');
     if (actual.length !== expected.length) return false;
     return crypto.timingSafeEqual(actual, expected);
@@ -68,8 +67,8 @@ function parseCookies(header: string | undefined): Record<string, string> {
 
 export class AdminAuthManager {
   private readonly sessionSecret: Buffer;
-  private readonly credentialPath: string;
-  private stored: StoredAdminCredential | null = null;
+  private readonly licensePath: string;
+  private stored: StoredLicenseCredential | null = null;
 
   constructor(baseDir: string = process.cwd()) {
     const envSecret = process.env.ADMIN_SESSION_SECRET?.trim();
@@ -102,23 +101,20 @@ export class AdminAuthManager {
       }
     }
 
-    this.credentialPath = path.join(baseDir, 'data', 'admin-auth.json');
+    this.licensePath = path.join(baseDir, 'data', 'admin-license.json');
     this.loadStored();
   }
 
   private loadStored(): void {
     try {
-      if (!fs.existsSync(this.credentialPath)) return;
-      const raw = JSON.parse(fs.readFileSync(this.credentialPath, 'utf8')) as Partial<StoredAdminCredential>;
+      if (!fs.existsSync(this.licensePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.licensePath, 'utf8')) as Partial<StoredLicenseCredential>;
       if (
-        typeof raw.username === 'string' &&
-        raw.username.trim().length > 0 &&
         typeof raw.salt === 'string' &&
         typeof raw.hash === 'string' &&
         raw.hash.length === 128
       ) {
         this.stored = {
-          username: raw.username.trim(),
           salt: raw.salt,
           hash: raw.hash,
           createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
@@ -129,25 +125,26 @@ export class AdminAuthManager {
     }
   }
 
-  private persistStored(cred: StoredAdminCredential): void {
+  private persistStored(cred: StoredLicenseCredential): void {
     this.stored = cred;
     try {
-      fs.mkdirSync(path.dirname(this.credentialPath), { recursive: true });
-      fs.writeFileSync(this.credentialPath, JSON.stringify(cred, null, 2), 'utf8');
+      fs.mkdirSync(path.dirname(this.licensePath), { recursive: true });
+      fs.writeFileSync(this.licensePath, JSON.stringify(cred, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
     } catch {
       // keep in-memory copy if disk is read-only
     }
   }
 
-  private getEnvCredentials(): { username: string; password: string } | null {
-    const password = (process.env.ADMIN_PASSWORD || '').trim();
-    if (!password) return null;
-    const username = (process.env.ADMIN_USERNAME || 'admin').trim() || 'admin';
-    return { username, password };
+  private getEnvLicenseKey(): string | null {
+    const key = (process.env.ADMIN_LICENSE_KEY || '').trim();
+    return key || null;
   }
 
   isConfigured(): boolean {
-    return Boolean(this.getEnvCredentials() || this.stored);
+    return Boolean(this.getEnvLicenseKey() || this.stored);
   }
 
   isSetupRequired(): boolean {
@@ -155,61 +152,71 @@ export class AdminAuthManager {
   }
 
   isEnvManaged(): boolean {
-    return Boolean(this.getEnvCredentials());
+    return Boolean(this.getEnvLicenseKey());
   }
 
-  setupFirstAdmin(usernameRaw: string, passwordRaw: string): { ok: boolean; error?: string; username?: string } {
+  setupFirstLicenseKey(rawKey: string): { ok: boolean; error?: string } {
     if (this.isConfigured()) {
-      return { ok: false, error: 'Admin account is already configured.' };
+      return { ok: false, error: 'Licence key is already configured.' };
     }
-    const username = usernameRaw.trim();
-    const password = passwordRaw;
-    if (username.length < 3 || username.length > 64) {
-      return { ok: false, error: 'Username must be between 3 and 64 characters.' };
+    const key = rawKey.trim();
+    if (key.length < 3 || key.length > 128) {
+      return { ok: false, error: 'Licence key must be between 3 and 128 characters.' };
     }
-    if (password.length < 6 || password.length > 128) {
-      return { ok: false, error: 'Password must be between 6 and 128 characters.' };
-    }
-
-    const { salt, hash } = hashPassword(password);
+    const { salt, hash } = hashSecret(key);
     this.persistStored({
-      username,
       salt,
       hash,
       createdAt: Date.now(),
     });
-    return { ok: true, username };
+    return { ok: true };
   }
 
-  verifyCredentials(usernameRaw: string, passwordRaw: string): { ok: boolean; username?: string } {
-    const username = usernameRaw.trim();
-    const password = passwordRaw;
-    if (!username || !password) return { ok: false };
+  verifyLicenseKey(rawKey: string): { ok: boolean } {
+    const key = rawKey.trim();
+    if (!key) return { ok: false };
 
-    const envCred = this.getEnvCredentials();
-    if (envCred) {
-      const userOk = safeEqualText(username.toLowerCase(), envCred.username.toLowerCase());
-      const passOk = safeEqualText(password, envCred.password);
-      if (userOk && passOk) {
-        return { ok: true, username: envCred.username };
-      }
-      return { ok: false };
+    const envKey = this.getEnvLicenseKey();
+    if (envKey) {
+      return { ok: safeEqualText(key, envKey) };
     }
 
     if (!this.stored) return { ok: false };
-    const userOk = safeEqualText(username.toLowerCase(), this.stored.username.toLowerCase());
-    const passOk = verifyPasswordHash(password, this.stored.salt, this.stored.hash);
-    if (userOk && passOk) {
-      return { ok: true, username: this.stored.username };
-    }
-    return { ok: false };
+    return { ok: verifySecretHash(key, this.stored.salt, this.stored.hash) };
   }
 
-  createSessionToken(username: string, remember: boolean): string {
+  changeLicenseKey(currentKeyRaw: string, newKeyRaw: string): { ok: boolean; error?: string } {
+    if (this.isEnvManaged()) {
+      return {
+        ok: false,
+        error: 'Licence key is managed in Settings > Secrets (ADMIN_LICENSE_KEY). Update it there.',
+      };
+    }
+    if (!this.stored) {
+      return { ok: false, error: 'Licence key is not set up yet.' };
+    }
+    const currentKey = currentKeyRaw.trim();
+    const newKey = newKeyRaw.trim();
+    if (!verifySecretHash(currentKey, this.stored.salt, this.stored.hash)) {
+      return { ok: false, error: 'Current licence key is incorrect.' };
+    }
+    if (newKey.length < 3 || newKey.length > 128) {
+      return { ok: false, error: 'New licence key must be between 3 and 128 characters.' };
+    }
+    const { salt, hash } = hashSecret(newKey);
+    this.persistStored({
+      salt,
+      hash,
+      createdAt: Date.now(),
+    });
+    return { ok: true };
+  }
+
+  createSessionToken(remember: boolean): string {
     const now = Date.now();
     const ttlMs = (remember ? REMEMBER_MAX_AGE_SEC : SHORT_MAX_AGE_SEC) * 1000;
     const payload: SessionPayload = {
-      sub: username,
+      sub: 'licensed',
       iat: now,
       exp: now + ttlMs,
       rem: remember,
@@ -301,10 +308,6 @@ export class AdminAuthManager {
     res.setHeader('Set-Cookie', parts.join('; '));
   }
 
-  /**
-   * Verifies Origin matches Host/X-Forwarded-Host OR request carries X-Requested-With header.
-   * Protects cookie-authenticated state-changing endpoints against CSRF.
-   */
   verifyCsrf(req: express.Request): boolean {
     if (req.headers['x-requested-with'] === 'fetch') return true;
     const origin = req.headers.origin;

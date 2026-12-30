@@ -222,14 +222,14 @@ async function startServer() {
     res.json({ ok: true, timestamp: Date.now() });
   });
 
-  // Admin authentication endpoints (protects m01.in magician/admin portal)
+  // Licence key authentication endpoints (protects m01.in launcher & magician studio routes)
   app.get('/api/admin/status', (req, res) => {
     const session = adminAuth.getAuthenticatedSession(req);
     res.json({
       configured: adminAuth.isConfigured(),
       setupRequired: adminAuth.isSetupRequired(),
+      envManaged: adminAuth.isEnvManaged(),
       authenticated: Boolean(session),
-      username: session?.sub,
     });
   });
 
@@ -237,19 +237,18 @@ async function startServer() {
     if (!adminAuth.verifyCsrf(req)) {
       return res.status(403).json({ ok: false, error: 'Request verification failed.' });
     }
-    const { username, password, remember } = (req.body || {}) as {
-      username?: unknown;
-      password?: unknown;
+    const { licenseKey, remember } = (req.body || {}) as {
+      licenseKey?: unknown;
       remember?: unknown;
     };
-    const result = adminAuth.setupFirstAdmin(String(username || ''), String(password || ''));
-    if (!result.ok || !result.username) {
-      return res.status(400).json({ ok: false, error: result.error || 'Could not save admin account.' });
+    const result = adminAuth.setupFirstLicenseKey(String(licenseKey || ''));
+    if (!result.ok) {
+      return res.status(400).json({ ok: false, error: result.error || 'Could not save licence key.' });
     }
     const keepSignedIn = Boolean(remember);
-    const token = adminAuth.createSessionToken(result.username, keepSignedIn);
+    const token = adminAuth.createSessionToken(keepSignedIn);
     adminAuth.setSessionCookie(req, res, token, keepSignedIn);
-    return res.json({ ok: true, username: result.username, token });
+    return res.json({ ok: true, token });
   });
 
   app.post('/api/admin/login', rateLimit(10, 60_000), (req, res) => {
@@ -257,21 +256,20 @@ async function startServer() {
       return res.status(403).json({ ok: false, error: 'Request verification failed.' });
     }
     if (adminAuth.isSetupRequired()) {
-      return res.status(409).json({ ok: false, error: 'Admin account setup is required first.' });
+      return res.status(409).json({ ok: false, error: 'Licence key setup is required first.' });
     }
-    const { username, password, remember } = (req.body || {}) as {
-      username?: unknown;
-      password?: unknown;
+    const { licenseKey, remember } = (req.body || {}) as {
+      licenseKey?: unknown;
       remember?: unknown;
     };
-    const result = adminAuth.verifyCredentials(String(username || ''), String(password || ''));
-    if (!result.ok || !result.username) {
-      return res.status(401).json({ ok: false, error: 'Invalid username or password.' });
+    const result = adminAuth.verifyLicenseKey(String(licenseKey || ''));
+    if (!result.ok) {
+      return res.status(401).json({ ok: false, error: 'Invalid licence key.' });
     }
     const keepSignedIn = Boolean(remember);
-    const token = adminAuth.createSessionToken(result.username, keepSignedIn);
+    const token = adminAuth.createSessionToken(keepSignedIn);
     adminAuth.setSessionCookie(req, res, token, keepSignedIn);
-    return res.json({ ok: true, username: result.username, token });
+    return res.json({ ok: true, token });
   });
 
   app.post('/api/admin/logout', (req, res) => {
@@ -280,6 +278,29 @@ async function startServer() {
     }
     adminAuth.clearSessionCookie(req, res);
     return res.json({ ok: true });
+  });
+
+  app.post('/api/admin/change-credentials', rateLimit(10, 60_000), (req, res) => {
+    if (!adminAuth.verifyCsrf(req)) {
+      return res.status(403).json({ ok: false, error: 'Request verification failed.' });
+    }
+    const session = adminAuth.getAuthenticatedSession(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Please unlock with your licence key first.' });
+    }
+    const { currentKey, newKey, remember } = (req.body || {}) as {
+      currentKey?: unknown;
+      newKey?: unknown;
+      remember?: unknown;
+    };
+    const result = adminAuth.changeLicenseKey(String(currentKey || ''), String(newKey || ''));
+    if (!result.ok) {
+      return res.status(400).json({ ok: false, error: result.error || 'Could not update licence key.' });
+    }
+    const keepSignedIn = remember === undefined ? Boolean(session.rem) : Boolean(remember);
+    const token = adminAuth.createSessionToken(keepSignedIn);
+    adminAuth.setSessionCookie(req, res, token, keepSignedIn);
+    return res.json({ ok: true, token });
   });
 
   // Safe AI provider status (never returns any API keys)
