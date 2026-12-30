@@ -111,6 +111,23 @@ async function startServer() {
   const masterHub = new MasterLinkHub();
   const vesperHub = new VesperHub();
   const magicAirHub = new MagicAirHub();
+  const airConfigPath = path.join(process.cwd(), 'data', 'magic-air-config.json');
+  try {
+    if (fs.existsSync(airConfigPath)) {
+      const savedAirCfg = JSON.parse(fs.readFileSync(airConfigPath, 'utf8')) as Partial<MagicAirConfig>;
+      magicAirHub.hydrateConfig(savedAirCfg);
+    }
+  } catch {
+    // ignore invalid/missing config file
+  }
+  magicAirHub.setPersistHandler((cfg) => {
+    try {
+      fs.mkdirSync(path.dirname(airConfigPath), { recursive: true });
+      fs.writeFileSync(airConfigPath, JSON.stringify(cfg, null, 2), 'utf8');
+    } catch {
+      // ignore read-only disk
+    }
+  });
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {

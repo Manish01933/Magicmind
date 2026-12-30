@@ -8,6 +8,7 @@ import {
   Headphones,
   Lock,
   Play,
+  Save,
   Trash2,
   Volume2,
   VolumeX,
@@ -72,8 +73,47 @@ function formatEventKindLabel(kind: MagicAirEvent['kind']): string {
   }
 }
 
+const SAVED_CONFIG_STORAGE_KEY = 'magic_air_saved_config_v1';
+
+function loadSavedAirConfig(): MagicAirConfig {
+  try {
+    const raw = window.localStorage.getItem(SAVED_CONFIG_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_MAGIC_AIR_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<MagicAirConfig>;
+    return { ...DEFAULT_MAGIC_AIR_CONFIG, ...parsed };
+  } catch {
+    return { ...DEFAULT_MAGIC_AIR_CONFIG };
+  }
+}
+
+function createSilentWavLoopUrl(): string {
+  const sampleRate = 8000;
+  const numSamples = sampleRate * 1; // 1 second silent loop
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
 export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioProps) {
-  const [config, setConfig] = useState<MagicAirConfig>({ ...DEFAULT_MAGIC_AIR_CONFIG });
+  const [config, setConfig] = useState<MagicAirConfig>(() => loadSavedAirConfig());
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [settingsSavedFlash, setSettingsSavedFlash] = useState(false);
   const [events, setEvents] = useState<MagicAirEvent[]>([]);
   const [spectatorCount, setSpectatorCount] = useState(0);
   const [voiceArmed, setVoiceArmed] = useState(false);
@@ -93,6 +133,9 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const didLongPressRef = useRef<boolean>(false);
   const finishBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestCandidateRef = useRef<MagicAirEvent | null>(null);
+  const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mediaLoopAudioRef = useRef<HTMLAudioElement | null>(null);
+  const mediaLoopUrlRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const keepAliveOscRef = useRef<OscillatorNode | null>(null);
   const humanAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -304,12 +347,16 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       return;
     }
     humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+    // Gentle vibration FIRST so magician feels confirmation right before the word whispers
     try {
-      navigator.vibrate?.(30);
+      navigator.vibrate?.(55);
     } catch {
       // ignore
     }
-    speakEvent(candidate, configRef.current.repeatCount);
+    if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
+    revealDelayTimerRef.current = setTimeout(() => {
+      speakEvent(candidate, configRef.current.repeatCount);
+    }, 220);
   }, [speakEvent]);
 
   const handleIncomingEvent = useCallback(
@@ -408,11 +455,44 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     };
   }, [pocketMode, triggerManualReveal]);
 
-  // Enable wired / Bluetooth / earbuds keep-alive audio + unlock HTML5 MP3 audio on user tap
+  const startSilentMediaLoop = useCallback(() => {
+    try {
+      if (!mediaLoopUrlRef.current) {
+        mediaLoopUrlRef.current = createSilentWavLoopUrl();
+      }
+      if (!mediaLoopAudioRef.current) {
+        const el = new Audio(mediaLoopUrlRef.current);
+        el.loop = true;
+        el.volume = 0.01;
+        el.setAttribute('playsinline', 'true');
+        mediaLoopAudioRef.current = el;
+      }
+      void mediaLoopAudioRef.current.play().catch(() => {});
+      if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const stopSilentMediaLoop = useCallback(() => {
+    try {
+      mediaLoopAudioRef.current?.pause();
+      if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Enable wired / Bluetooth / earbuds keep-alive audio + unlock HTML5 MP3 audio + silent media session loop
   const toggleArmVoice = useCallback(() => {
     if (voiceArmed) {
       setVoiceArmed(false);
       stopAllAudio();
+      stopSilentMediaLoop();
       if (keepAliveOscRef.current) {
         try {
           keepAliveOscRef.current.stop();
@@ -427,6 +507,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     setVoiceArmed(true);
     armedRef.current = true;
     humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+    startSilentMediaLoop();
 
     const { ctx, osc } = startEarpieceKeepAlive(audioCtxRef.current);
     audioCtxRef.current = ctx;
@@ -434,7 +515,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
 
     prefetchCommonHumanDigits(configRef.current.language);
     speakChunks(['Ready'], 1);
-  }, [voiceArmed, speakChunks, stopAllAudio]);
+  }, [voiceArmed, speakChunks, stopAllAudio, startSilentMediaLoop, stopSilentMediaLoop]);
 
   // Keep screen awake during Pocket Dark Mode
   useEffect(() => {
@@ -478,7 +559,28 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       .catch(() => {});
 
     const applyState = (s: MagicAirPublicState, isInitial = false) => {
-      if (s.config) setConfig(s.config);
+      if (isInitial) {
+        // Prefer magician's locally saved config over defaults so settings never silently reset
+        let hasLocal = false;
+        try {
+          hasLocal = Boolean(window.localStorage.getItem(SAVED_CONFIG_STORAGE_KEY));
+        } catch {
+          hasLocal = false;
+        }
+        if (hasLocal) {
+          const saved = loadSavedAirConfig();
+          setConfig(saved);
+          fetch('/api/air/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(saved),
+          }).catch(() => {});
+        } else if (s.config) {
+          setConfig(s.config);
+        }
+      } else if (s.config) {
+        setConfig(s.config);
+      }
       if (Array.isArray(s.events)) {
         if (isInitial) {
           // Don't replay old historical events when studio first opens
@@ -545,10 +647,16 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (holdFinishTimerRef.current) clearTimeout(holdFinishTimerRef.current);
       if (finishBannerTimerRef.current) clearTimeout(finishBannerTimerRef.current);
+      if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
       try {
         humanAudioRef.current?.pause();
+        mediaLoopAudioRef.current?.pause();
       } catch {
         // ignore
+      }
+      if (mediaLoopUrlRef.current) {
+        URL.revokeObjectURL(mediaLoopUrlRef.current);
+        mediaLoopUrlRef.current = null;
       }
       wsRef.current = null;
       ws?.close();
@@ -571,6 +679,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   useEffect(() => {
     if (!pocketMode) return;
     setLockClock(new Date());
+    startSilentMediaLoop();
     const prevBg = document.body.style.backgroundColor;
     const prevHtmlBg = document.documentElement.style.backgroundColor;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -586,7 +695,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       document.documentElement.style.backgroundColor = prevHtmlBg;
       themeMeta?.setAttribute('content', prevMeta);
     };
-  }, [pocketMode]);
+  }, [pocketMode, startSilentMediaLoop]);
 
   const clearHoldFinish = useCallback(() => {
     if (holdFinishTimerRef.current) {
@@ -616,7 +725,17 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   }, [clearHoldFinish]);
 
   const updateConfig = useCallback((patch: Partial<MagicAirConfig>) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
+    setSettingsDirty(true);
+    setSettingsSavedFlash(false);
+    setConfig((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(SAVED_CONFIG_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
     fetch('/api/air/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -627,6 +746,31 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
         if (s?.config) setConfig(s.config);
       })
       .catch(() => {});
+  }, []);
+
+  const saveSettingsPermanently = useCallback(() => {
+    const current = configRef.current;
+    try {
+      window.localStorage.setItem(SAVED_CONFIG_STORAGE_KEY, JSON.stringify(current));
+    } catch {
+      // ignore
+    }
+    fetch('/api/air/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify(current),
+    }).catch(() => {});
+    try {
+      navigator.vibrate?.(35);
+    } catch {
+      // ignore
+    }
+    setSettingsDirty(false);
+    setSettingsSavedFlash(true);
+    setFinishBanner('Settings saved permanently');
+    if (finishBannerTimerRef.current) clearTimeout(finishBannerTimerRef.current);
+    finishBannerTimerRef.current = setTimeout(() => setFinishBanner(null), 2600);
   }, []);
 
   const clearEvents = () => {
@@ -1093,7 +1237,7 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-800 text-xs text-slate-300">
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-800 text-xs text-slate-300">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -1103,10 +1247,34 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
               />
               Soft lead-in tick before whisper
             </label>
-            <span className="text-[11px] text-emerald-400/90">
-              Human HD uses natural studio audio (no robotic synth), with offline fallback.
-            </span>
+
+            <button
+              type="button"
+              onClick={saveSettingsPermanently}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition active:scale-[0.98] ${
+                settingsSavedFlash && !settingsDirty
+                  ? 'bg-emerald-500 text-slate-950'
+                  : settingsDirty
+                  ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                  : 'bg-white text-slate-950 hover:bg-slate-200'
+              }`}
+            >
+              {settingsSavedFlash && !settingsDirty ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  Saved!
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  Save Settings
+                </>
+              )}
+            </button>
           </div>
+          <p className="text-[11px] text-slate-400">
+            Saved settings stay locked across reloads &amp; restarts. Human HD uses natural studio audio with offline fallback.
+          </p>
         </section>
 
         {/* Live Whisper Log */}

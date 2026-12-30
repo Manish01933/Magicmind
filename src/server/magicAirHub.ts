@@ -73,6 +73,70 @@ export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
   showRealisticResults: true,
 };
 
+function sanitizeConfigPatch(base: MagicAirConfig, patch: Partial<MagicAirConfig>): MagicAirConfig {
+  const next = { ...base };
+  if (patch.spectatorMode === 'calc' || patch.spectatorMode === 'browser') {
+    next.spectatorMode = patch.spectatorMode;
+  }
+  if (
+    patch.triggerMode === 'manual_reveal' ||
+    patch.triggerMode === 'erase_only' ||
+    patch.triggerMode === 'submit_and_erase' ||
+    patch.triggerMode === 'live_typing'
+  ) {
+    next.triggerMode = patch.triggerMode;
+  }
+  if (
+    patch.speakMode === 'word_by_word' ||
+    patch.speakMode === 'spell_letters' ||
+    patch.speakMode === 'digits' ||
+    patch.speakMode === 'natural'
+  ) {
+    next.speakMode = patch.speakMode;
+  }
+  if (
+    patch.wordsSpeakMode === 'letter_by_letter' ||
+    patch.wordsSpeakMode === 'word_by_word' ||
+    patch.wordsSpeakMode === 'full_word'
+  ) {
+    next.wordsSpeakMode = patch.wordsSpeakMode;
+  }
+  if (patch.numbersSpeakMode === 'digits' || patch.numbersSpeakMode === 'natural') {
+    next.numbersSpeakMode = patch.numbersSpeakMode;
+  }
+  if (patch.voiceEngine === 'human_hd' || patch.voiceEngine === 'device') {
+    next.voiceEngine = patch.voiceEngine;
+  }
+  if (typeof patch.chunkPauseMs === 'number' && Number.isFinite(patch.chunkPauseMs)) {
+    next.chunkPauseMs = Math.round(Math.max(150, Math.min(1200, patch.chunkPauseMs)));
+  }
+  if (typeof patch.selectedVoiceURI === 'string') {
+    next.selectedVoiceURI = patch.selectedVoiceURI.slice(0, 160);
+  }
+  if (typeof patch.speakTyping === 'boolean') {
+    next.speakTyping = patch.speakTyping;
+  }
+  if (patch.language === 'en-IN' || patch.language === 'hi-IN' || patch.language === 'en-US') {
+    next.language = patch.language;
+  }
+  if (typeof patch.speechRate === 'number' && Number.isFinite(patch.speechRate)) {
+    next.speechRate = Math.max(0.65, Math.min(1.4, patch.speechRate));
+  }
+  if (typeof patch.speechVolume === 'number' && Number.isFinite(patch.speechVolume)) {
+    next.speechVolume = Math.max(0.15, Math.min(1.0, patch.speechVolume));
+  }
+  if (patch.repeatCount === 1 || patch.repeatCount === 2) {
+    next.repeatCount = patch.repeatCount;
+  }
+  if (typeof patch.leadChime === 'boolean') {
+    next.leadChime = patch.leadChime;
+  }
+  if (typeof patch.showRealisticResults === 'boolean') {
+    next.showRealisticResults = patch.showRealisticResults;
+  }
+  return next;
+}
+
 export class MagicAirHub {
   private config: MagicAirConfig = { ...DEFAULT_MAGIC_AIR_CONFIG };
   private events: MagicAirEvent[] = [];
@@ -80,6 +144,15 @@ export class MagicAirHub {
   private spectators = new Set<WebSocket>();
   private finishSeq = 0;
   private recentClientIds = new Set<string>();
+  private persistHandler: ((cfg: MagicAirConfig) => void) | null = null;
+
+  setPersistHandler(fn: (cfg: MagicAirConfig) => void): void {
+    this.persistHandler = fn;
+  }
+
+  hydrateConfig(patch: Partial<MagicAirConfig>): void {
+    this.config = sanitizeConfigPatch(this.config, patch);
+  }
 
   getPublicState(): MagicAirPublicState {
     return {
@@ -108,70 +181,12 @@ export class MagicAirHub {
   }
 
   updateConfig(patch: Partial<MagicAirConfig>): MagicAirPublicState {
-    if (patch.spectatorMode === 'calc' || patch.spectatorMode === 'browser') {
-      this.config.spectatorMode = patch.spectatorMode;
+    this.config = sanitizeConfigPatch(this.config, patch);
+    try {
+      this.persistHandler?.({ ...this.config });
+    } catch {
+      // ignore persistence errors
     }
-    if (
-      patch.triggerMode === 'manual_reveal' ||
-      patch.triggerMode === 'erase_only' ||
-      patch.triggerMode === 'submit_and_erase' ||
-      patch.triggerMode === 'live_typing'
-    ) {
-      this.config.triggerMode = patch.triggerMode;
-    }
-    if (
-      patch.speakMode === 'word_by_word' ||
-      patch.speakMode === 'spell_letters' ||
-      patch.speakMode === 'digits' ||
-      patch.speakMode === 'natural'
-    ) {
-      this.config.speakMode = patch.speakMode;
-    }
-    if (
-      patch.wordsSpeakMode === 'letter_by_letter' ||
-      patch.wordsSpeakMode === 'word_by_word' ||
-      patch.wordsSpeakMode === 'full_word'
-    ) {
-      this.config.wordsSpeakMode = patch.wordsSpeakMode;
-    }
-    if (patch.numbersSpeakMode === 'digits' || patch.numbersSpeakMode === 'natural') {
-      this.config.numbersSpeakMode = patch.numbersSpeakMode;
-    }
-    if (patch.voiceEngine === 'human_hd' || patch.voiceEngine === 'device') {
-      this.config.voiceEngine = patch.voiceEngine;
-    }
-    if (typeof patch.chunkPauseMs === 'number' && Number.isFinite(patch.chunkPauseMs)) {
-      this.config.chunkPauseMs = Math.round(Math.max(150, Math.min(1200, patch.chunkPauseMs)));
-    }
-    if (typeof patch.selectedVoiceURI === 'string') {
-      this.config.selectedVoiceURI = patch.selectedVoiceURI.slice(0, 160);
-    }
-    if (typeof patch.speakTyping === 'boolean') {
-      this.config.speakTyping = patch.speakTyping;
-    }
-    if (
-      patch.language === 'en-IN' ||
-      patch.language === 'hi-IN' ||
-      patch.language === 'en-US'
-    ) {
-      this.config.language = patch.language;
-    }
-    if (typeof patch.speechRate === 'number' && Number.isFinite(patch.speechRate)) {
-      this.config.speechRate = Math.max(0.65, Math.min(1.4, patch.speechRate));
-    }
-    if (typeof patch.speechVolume === 'number' && Number.isFinite(patch.speechVolume)) {
-      this.config.speechVolume = Math.max(0.15, Math.min(1.0, patch.speechVolume));
-    }
-    if (patch.repeatCount === 1 || patch.repeatCount === 2) {
-      this.config.repeatCount = patch.repeatCount;
-    }
-    if (typeof patch.leadChime === 'boolean') {
-      this.config.leadChime = patch.leadChime;
-    }
-    if (typeof patch.showRealisticResults === 'boolean') {
-      this.config.showRealisticResults = patch.showRealisticResults;
-    }
-
     const state = this.getPublicState();
     this.broadcastAll({ type: 'air:state', state });
     return state;
