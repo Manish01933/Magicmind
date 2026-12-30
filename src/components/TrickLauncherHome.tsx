@@ -11,6 +11,7 @@ import {
   Headphones,
   Layers,
   Link2,
+  Lock,
   NotebookPen,
   PhoneCall,
   QrCode,
@@ -18,6 +19,7 @@ import {
   Spade,
   Sparkles,
   Users,
+  Wifi,
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -96,7 +98,10 @@ interface TrickLauncherHomeProps {
       | 'vesper_radio'
       | 'air_studio'
       | 'air_spectator'
+      | 'notecast_studio'
+      | 'notecast_spectator'
   ) => void;
+  onLogout?: () => void;
 }
 
 const DEFAULT_CALC_CONFIG: CalcConfig = {
@@ -203,6 +208,7 @@ const QUICK_TRICK_ITEMS: QuickTrickItem[] = [
   { code: '09', label: 'Stranger Call', path: '/call', side: 'right', accent: 'text-pink-600 bg-pink-50' },
   { code: '12', label: 'Master Link', path: '/go', side: 'left', accent: 'text-slate-800 bg-slate-200' },
   { code: '11', label: 'Magic in the Air', path: '/air', side: 'right', accent: 'text-cyan-600 bg-cyan-50' },
+  { code: '13', label: 'NoteCast ESP', path: '/nc', side: 'right', accent: 'text-emerald-700 bg-emerald-50' },
 ];
 
 interface QuickTrickTileProps {
@@ -382,7 +388,7 @@ function MasterTargetChip({
   );
 }
 
-export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
+export function TrickLauncherHome({ onSelectTrick, onLogout }: TrickLauncherHomeProps) {
   const [publicOrigin, setPublicOrigin] = useState<string>(() => {
     const h = window.location.hostname;
     return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app')
@@ -479,7 +485,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const [masterQrOpen, setMasterQrOpen] = useState(false);
   const [masterQrDataUrl, setMasterQrDataUrl] = useState<string>('');
   const [copiedId, setCopiedId] = useState<
-    'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | null
+    'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | 'notecast' | null
   >(null);
   const [quickCopiedPath, setQuickCopiedPath] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -1064,6 +1070,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   const strangerLink = `${publicOrigin.replace(/\/+$/, '')}/call`;
   const vesperStatsLink = `${publicOrigin.replace(/\/+$/, '')}/stats`;
   const airLink = `${publicOrigin.replace(/\/+$/, '')}/air`;
+  const notecastLink = `${publicOrigin.replace(/\/+$/, '')}/nc`;
   const activeMasterOption =
     MASTER_TARGET_OPTIONS.find((o) => o.path === masterState.target) ?? MASTER_TARGET_OPTIONS[1];
   const resolvedPreview = resolveActivePresetValue(calcConfig);
@@ -1188,7 +1195,7 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
 
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air',
+    id: 'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | 'notecast',
     url: string
   ) => {
     e.stopPropagation();
@@ -1204,13 +1211,26 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
   return (
     <div className="min-h-[100dvh] bg-[#F7F8FA] text-[#111827] flex flex-col justify-center px-5 py-10 sm:px-8">
       <div className="w-full max-w-5xl mx-auto space-y-8">
-        <header className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
-            Choose Routine
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl">
-            Tap any trick to open fullscreen immediately. Short-hold (press &amp; hold) to copy its link.
-          </p>
+        <header className="flex items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
+              Choose Routine
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-2xl">
+              Tap any trick to open fullscreen immediately. Short-hold (press &amp; hold) to copy its link.
+            </p>
+          </div>
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Lock Admin Portal"
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition active:scale-[0.98]"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Lock</span>
+            </button>
+          )}
         </header>
 
         {/* Fast Right/Left Quick-Launch Grid (Odd = Right, Even = Left) */}
@@ -2223,6 +2243,76 @@ export function TrickLauncherHome({ onSelectTrick }: TrickLauncherHomeProps) {
                   className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
                 >
                   <span>Open Earpiece Studio</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Trick 13: NoteCast ESP (/notecast <-> /nc) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left md:col-span-2">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                  <Wifi className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">13</span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  NoteCast ESP
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
+                  Spectator opens a clean Notepad, writes anything, and erases it to blank.
+                  Their erased note stays silently saved for your screen reveal, whispers through
+                  a Bluetooth earbud, spare Bluetooth clicker, or wired headset button, and syncs
+                  live to your <strong className="font-semibold text-slate-800">ESP32 Wi-Fi 50-value</strong> broadcaster.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  Spectator Notepad: <span className="font-mono font-semibold text-slate-800">/nc</span>
+                  {' · '}Settings, Reveal &amp; ESP32: <span className="font-mono font-semibold text-slate-800">/notecast</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Spectator Notepad Link (No Login)</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/nc
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'notecast', notecastLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'notecast' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'notecast' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <button
+                  type="button"
+                  onClick={() => onSelectTrick('notecast_spectator')}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center shrink-0 whitespace-nowrap transition-colors"
+                >
+                  Preview /nc
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectTrick('notecast_studio')}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open Settings &amp; ESP32</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>

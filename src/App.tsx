@@ -34,7 +34,10 @@ import { MagicAirStudio } from './components/MagicAirStudio.tsx';
 import { MagicAirSpectator } from './components/MagicAirSpectator.tsx';
 import { MagicAirCalculator } from './components/MagicAirCalculator.tsx';
 import { MagicAirBrowser } from './components/MagicAirBrowser.tsx';
+import { NoteCastMagician } from './components/NoteCastMagician.tsx';
+import { NoteCastSpectator } from './components/NoteCastSpectator.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
+import { AdminAuthGate } from './components/AdminAuthGate.tsx';
 
 type AppRoute =
   | 'launcher'
@@ -71,7 +74,9 @@ type AppRoute =
   | 'air_studio'
   | 'air_spectator'
   | 'air_calc'
-  | 'air_web';
+  | 'air_web'
+  | 'notecast_magician'
+  | 'notecast_spectator';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -109,6 +114,8 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/air/calc') return 'air_calc';
   if (clean === '/air/web') return 'air_web';
   if (clean === '/air') return 'air_spectator';
+  if (clean === '/notecast') return 'notecast_magician';
+  if (clean === '/nc') return 'notecast_spectator';
   return 'launcher';
 }
 
@@ -136,157 +143,55 @@ function MagicSuiteRouter() {
     setRoute(resolveRoute(path));
   }, []);
 
-  if (route === 'master_go') {
-    return <MasterLinkView />;
-  }
+  const isSpectatorRoute =
+    route === 'master_go' ||
+    route === 'vesper_stats' ||
+    route === 'vesper_google' ||
+    route === 'vesper_deck' ||
+    route === 'air_spectator' ||
+    route === 'air_calc' ||
+    route === 'air_web' ||
+    route === 'web_spectator' ||
+    route === 'calc_spectator' ||
+    route === 'deck_spectator' ||
+    route === 'combo_spectator' ||
+    route === 'hm_peek' ||
+    route === 'duality_tx' ||
+    route === 'voice_spectator' ||
+    route === 'notes_spectator' ||
+    route === 'notecast_spectator' ||
+    route === 'stranger_spectator' ||
+    route === 'stranger_doodle';
 
-  if (route === 'vesper_studio') {
-    return (
-      <VesperMagicianStudio
-        onBackToLauncher={() => navigate('/')}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  if (route === 'vesper_stats') {
-    return <VesperStatsSpectator slug={extractSlug(window.location.pathname, '/stats')} />;
-  }
-
-  if (route === 'vesper_google') {
-    return <VesperGoogleBridge onNavigate={navigate} />;
-  }
-
-  if (route === 'vesper_deck') {
-    return <VesperDeckSpectator slug={extractSlug(window.location.pathname, '/vdeck')} />;
-  }
-
-  if (route === 'vesper_peek') {
-    return <VesperDisguisePeek onOpenStudio={() => navigate('/vesper')} />;
-  }
-
-  if (route === 'vesper_inception') {
-    return <VesperInceptionReveal onBack={() => navigate('/vesper')} />;
-  }
-
-  if (route === 'vesper_focus') {
-    return <VesperFocusReveal onBack={() => navigate('/vesper')} />;
-  }
-
-  if (route === 'vesper_cognito') {
-    return <VesperCognitoReveal onBack={() => navigate('/vesper')} />;
-  }
-
-  if (route === 'vesper_radio') {
-    return <VesperFmRadioReveal onBack={() => navigate('/vesper')} />;
-  }
-
-  if (route === 'air_studio') {
-    return <MagicAirStudio onBackToLauncher={() => navigate('/')} onNavigate={navigate} />;
-  }
-
-  if (route === 'air_spectator') {
-    return <MagicAirSpectator />;
-  }
-
-  if (route === 'air_calc') {
-    return <MagicAirCalculator />;
-  }
-
-  if (route === 'air_web') {
-    return <MagicAirBrowser />;
-  }
-
-  if (route === 'web_spectator') {
-    return <SyncSpectatorReceiver />;
-  }
-
-  if (route === 'calc_spectator') {
-    return <MagicCalculatorSpectator />;
-  }
-
-  if (route === 'deck_spectator') {
-    return <MagicDeckSpectator />;
-  }
-
-  if (route === 'combo_spectator') {
-    return <MagicComboSpectator />;
-  }
-
-  if (route === 'hm_peek') {
-    return <HypermnesiaPeekScreen />;
-  }
-
-  if (route === 'web_magician') {
-    return (
-      <FavoritesBrowserMagician
-        onBackToLauncher={() => navigate('/')}
-        onSwitchToCalc={() => navigate('/calc')}
-      />
-    );
-  }
-
-  if (route === 'calc_magician') {
-    return (
-      <MagicCalculatorMagician
-        onBackToLauncher={() => navigate('/')}
-        onSwitchToWeb={() => navigate('/web')}
-      />
-    );
-  }
-
-  if (route === 'deck_magician') {
-    return (
-      <MagicDeckMagician
-        onBackToLauncher={() => navigate('/')}
-        onSwitchToWeb={() => navigate('/web')}
-        onSwitchToCalc={() => navigate('/calc')}
-      />
-    );
-  }
-
-  if (route === 'combo_magician') {
-    return <MagicComboMagician onBackToLauncher={() => navigate('/')} />;
-  }
-
-  if (route === 'hm_contacts') {
-    return <HypermnesiaContactsApp onBackToLauncher={() => navigate('/')} />;
-  }
-
-  if (route === 'duality_tx') {
-    return <DualityTransmitter />;
-  }
-
-  if (route === 'duality_player') {
-    return <DualityVideoPlayer onBackToLauncher={() => navigate('/')} />;
-  }
-
-  if (route === 'voice_spectator') {
-    return <MagicVoiceVanishSpectator />;
-  }
-
-  if (route === 'voice_magician') {
-    return <MagicVoiceVanishMagician onBackToLauncher={() => navigate('/')} />;
-  }
-
-  if (route === 'notes_spectator') {
-    return <MagicVoiceNotesSpectator />;
-  }
-
-  if (route === 'notes_magician') {
-    return <MagicVoiceNotesMagician onBackToLauncher={() => navigate('/')} />;
-  }
-
-  if (route === 'stranger_spectator') {
-    return (
-      <MagicStrangerSpectator
-        onOpenStudio={() => navigate('/stranger')}
-        onBackToLauncher={() => navigate('/')}
-      />
-    );
-  }
-
-  if (route === 'stranger_doodle') {
+  if (isSpectatorRoute) {
+    if (route === 'master_go') return <MasterLinkView />;
+    if (route === 'vesper_stats') {
+      return <VesperStatsSpectator slug={extractSlug(window.location.pathname, '/stats')} />;
+    }
+    if (route === 'vesper_google') return <VesperGoogleBridge onNavigate={navigate} />;
+    if (route === 'vesper_deck') {
+      return <VesperDeckSpectator slug={extractSlug(window.location.pathname, '/vdeck')} />;
+    }
+    if (route === 'air_spectator') return <MagicAirSpectator />;
+    if (route === 'air_calc') return <MagicAirCalculator />;
+    if (route === 'air_web') return <MagicAirBrowser />;
+    if (route === 'web_spectator') return <SyncSpectatorReceiver />;
+    if (route === 'calc_spectator') return <MagicCalculatorSpectator />;
+    if (route === 'deck_spectator') return <MagicDeckSpectator />;
+    if (route === 'combo_spectator') return <MagicComboSpectator />;
+    if (route === 'hm_peek') return <HypermnesiaPeekScreen />;
+    if (route === 'duality_tx') return <DualityTransmitter />;
+    if (route === 'voice_spectator') return <MagicVoiceVanishSpectator />;
+    if (route === 'notes_spectator') return <MagicVoiceNotesSpectator />;
+    if (route === 'notecast_spectator') return <NoteCastSpectator />;
+    if (route === 'stranger_spectator') {
+      return (
+        <MagicStrangerSpectator
+          onOpenStudio={() => navigate('/stranger')}
+          onBackToLauncher={() => navigate('/')}
+        />
+      );
+    }
     return (
       <StrangerDoodlePad
         onBackToLauncher={() => navigate('/')}
@@ -295,54 +200,150 @@ function MagicSuiteRouter() {
     );
   }
 
-  if (route === 'stranger_cue') {
-    return <StrangerCueScreen />;
-  }
-
-  if (route === 'stranger_magician') {
-    return <MagicStrangerMagician onBackToLauncher={() => navigate('/')} />;
-  }
-
   return (
-    <TrickLauncherHome
-      onSelectTrick={(trick) =>
-        navigate(
-          trick === 'web'
-            ? '/web'
-            : trick === 'calc'
-            ? '/calc'
-            : trick === 'deck'
-            ? '/deck'
-            : trick === 'combo'
-            ? '/combo'
-            : trick === 'contacts'
-            ? '/contacts'
-            : trick === 'voice'
-            ? '/voice'
-            : trick === 'notes'
-            ? '/notes'
-            : trick === 'stranger'
-            ? '/stranger'
-            : trick === 'stranger_dialer'
-            ? '/call'
-            : trick === 'stranger_doodle'
-            ? '/doodle'
-            : trick === 'vesper'
-            ? '/vesper'
-            : trick === 'vesper_stats'
-            ? '/stats'
-            : trick === 'vesper_deck'
-            ? '/vdeck'
-            : trick === 'vesper_radio'
-            ? '/vesper/radio'
-            : trick === 'air_studio'
-            ? '/magic-air'
-            : trick === 'air_spectator'
-            ? '/air'
-            : '/video'
-        )
-      }
-    />
+    <AdminAuthGate>
+      {({ onLogout }) => {
+        if (route === 'vesper_studio') {
+          return (
+            <VesperMagicianStudio
+              onBackToLauncher={() => navigate('/')}
+              onNavigate={navigate}
+            />
+          );
+        }
+
+        if (route === 'vesper_peek') {
+          return <VesperDisguisePeek onOpenStudio={() => navigate('/vesper')} />;
+        }
+
+        if (route === 'vesper_inception') {
+          return <VesperInceptionReveal onBack={() => navigate('/vesper')} />;
+        }
+
+        if (route === 'vesper_focus') {
+          return <VesperFocusReveal onBack={() => navigate('/vesper')} />;
+        }
+
+        if (route === 'vesper_cognito') {
+          return <VesperCognitoReveal onBack={() => navigate('/vesper')} />;
+        }
+
+        if (route === 'vesper_radio') {
+          return <VesperFmRadioReveal onBack={() => navigate('/vesper')} />;
+        }
+
+        if (route === 'air_studio') {
+          return <MagicAirStudio onBackToLauncher={() => navigate('/')} onNavigate={navigate} />;
+        }
+
+        if (route === 'notecast_magician') {
+          return <NoteCastMagician onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'web_magician') {
+          return (
+            <FavoritesBrowserMagician
+              onBackToLauncher={() => navigate('/')}
+              onSwitchToCalc={() => navigate('/calc')}
+            />
+          );
+        }
+
+        if (route === 'calc_magician') {
+          return (
+            <MagicCalculatorMagician
+              onBackToLauncher={() => navigate('/')}
+              onSwitchToWeb={() => navigate('/web')}
+            />
+          );
+        }
+
+        if (route === 'deck_magician') {
+          return (
+            <MagicDeckMagician
+              onBackToLauncher={() => navigate('/')}
+              onSwitchToWeb={() => navigate('/web')}
+              onSwitchToCalc={() => navigate('/calc')}
+            />
+          );
+        }
+
+        if (route === 'combo_magician') {
+          return <MagicComboMagician onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'hm_contacts') {
+          return <HypermnesiaContactsApp onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'duality_player') {
+          return <DualityVideoPlayer onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'voice_magician') {
+          return <MagicVoiceVanishMagician onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'notes_magician') {
+          return <MagicVoiceNotesMagician onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'stranger_cue') {
+          return <StrangerCueScreen />;
+        }
+
+        if (route === 'stranger_magician') {
+          return <MagicStrangerMagician onBackToLauncher={() => navigate('/')} />;
+        }
+
+        return (
+          <TrickLauncherHome
+            onLogout={onLogout}
+            onSelectTrick={(trick) =>
+              navigate(
+                trick === 'web'
+                  ? '/web'
+                  : trick === 'calc'
+                  ? '/calc'
+                  : trick === 'deck'
+                  ? '/deck'
+                  : trick === 'combo'
+                  ? '/combo'
+                  : trick === 'contacts'
+                  ? '/contacts'
+                  : trick === 'voice'
+                  ? '/voice'
+                  : trick === 'notes'
+                  ? '/notes'
+                  : trick === 'stranger'
+                  ? '/stranger'
+                  : trick === 'stranger_dialer'
+                  ? '/call'
+                  : trick === 'stranger_doodle'
+                  ? '/doodle'
+                  : trick === 'vesper'
+                  ? '/vesper'
+                  : trick === 'vesper_stats'
+                  ? '/stats'
+                  : trick === 'vesper_deck'
+                  ? '/vdeck'
+                  : trick === 'vesper_radio'
+                  ? '/vesper/radio'
+                  : trick === 'air_studio'
+                  ? '/magic-air'
+                  : trick === 'air_spectator'
+                  ? '/air'
+                  : trick === 'notecast_studio'
+                  ? '/notecast'
+                  : trick === 'notecast_spectator'
+                  ? '/nc'
+                  : '/video'
+              )
+            }
+          />
+        );
+      }}
+    </AdminAuthGate>
   );
 }
 

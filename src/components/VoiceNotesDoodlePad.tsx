@@ -154,7 +154,7 @@ export function VoiceNotesDoodlePad({
   const buildSnapshotDataUrl = useCallback((): string => {
     const canvas = canvasRef.current;
     if (!canvas) return '';
-    const maxDim = 520;
+    const maxDim = 720;
     const scale = Math.min(1, maxDim / Math.max(canvas.width, canvas.height));
     const tmp = document.createElement('canvas');
     tmp.width = Math.max(1, Math.round(canvas.width * scale));
@@ -164,7 +164,7 @@ export function VoiceNotesDoodlePad({
     tctx.fillStyle = '#FFFFFF';
     tctx.fillRect(0, 0, tmp.width, tmp.height);
     tctx.drawImage(canvas, 0, 0, tmp.width, tmp.height);
-    return tmp.toDataURL('image/jpeg', 0.65);
+    return tmp.toDataURL('image/jpeg', 0.82);
   }, []);
 
   const emitSnapshot = useCallback(
@@ -183,10 +183,11 @@ export function VoiceNotesDoodlePad({
 
       if (!analysis.spokenSummary && trigger !== 'erase') return;
 
+      const imgUrl = buildSnapshotDataUrl();
       const payload: DoodleEmitPayload = {
-        imageDataUrl: buildSnapshotDataUrl(),
-        spokenSummary: analysis.spokenSummary,
-        primaryLabel: analysis.primaryLabel,
+        imageDataUrl: imgUrl,
+        spokenSummary: textVal || analysis.spokenSummary,
+        primaryLabel: textVal || analysis.primaryLabel,
         colorsUsed: analysis.colorsUsed,
         writtenText: textVal,
         writtenColor: getPencilColorName(textColor),
@@ -194,10 +195,12 @@ export function VoiceNotesDoodlePad({
         trigger,
       };
 
-      peakPayloadRef.current = payload;
+      if (strokes.length > 0 || textVal) {
+        peakPayloadRef.current = payload;
+      }
 
-      // Avoid duplicate rapid whispers for identical content unless erased
-      const dedupeKey = `${trigger}:${payload.spokenSummary}`;
+      // Dedupe identical snapshots so rapid strokes don't re-spam AI unless content changed or erased
+      const dedupeKey = `${trigger}:${textVal}:${strokes.length}:${imgUrl.length}`;
       if (trigger !== 'erase' && dedupeKey === lastEmittedSummaryRef.current) return;
       lastEmittedSummaryRef.current = dedupeKey;
 
@@ -208,7 +211,7 @@ export function VoiceNotesDoodlePad({
 
   const scheduleDrawEmit = useCallback(() => {
     if (emitTimerRef.current) clearTimeout(emitTimerRef.current);
-    const delayMs = triggerMode === 'live_every_stroke' ? 180 : 1050;
+    const delayMs = triggerMode === 'live_every_stroke' ? 500 : 900;
     emitTimerRef.current = setTimeout(() => {
       emitSnapshot('draw');
     }, delayMs);

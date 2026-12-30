@@ -13,6 +13,9 @@ export type VoiceNotesEarpieceTrigger =
   | 'erase_only'
   | 'live_every_stroke';
 export type VoiceNotesSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 'natural';
+export type VoiceNotesWordsMode = 'letter_by_letter' | 'word_by_word' | 'full_word';
+export type VoiceNotesNumbersMode = 'digits' | 'natural';
+export type VoiceNotesVoiceEngine = 'human_hd' | 'device';
 
 export interface VoiceNotesConfig {
   theme: CalcTheme;
@@ -23,8 +26,20 @@ export interface VoiceNotesConfig {
   revealMode: VoiceNotesRevealMode;
   /** Earpiece whisper trigger mode for doodle drawing/writing/erasing */
   earpieceTriggerMode: VoiceNotesEarpieceTrigger;
-  /** Earpiece spoken delivery mode */
+  /** Earpiece spoken delivery mode (legacy fallback) */
   speakMode: VoiceNotesSpeakMode;
+  /** Human HD studio voice or offline device speechSynthesis */
+  voiceEngine: VoiceNotesVoiceEngine;
+  /** Separate word delivery matching Magic in the Air */
+  wordsSpeakMode: VoiceNotesWordsMode;
+  /** Separate number delivery matching Magic in the Air */
+  numbersSpeakMode: VoiceNotesNumbersMode;
+  /** Speak value once or twice on final reveal */
+  repeatCount: 1 | 2;
+  /** Pause in ms between letters/digits/words */
+  chunkPauseMs: number;
+  /** Include ink color prefix in spoken audio (off = speak exact word/number/object cleanly) */
+  includeColorInVoice: boolean;
   /** Preferred browser/OS natural human voice URI (blank = auto best neural/Google voice) */
   selectedVoiceURI: string;
   /** Speech speed (0.65 - 1.35) */
@@ -57,6 +72,11 @@ export interface VoiceNotesDoodleState {
   strokesCount: number;
   trigger: 'draw' | 'text' | 'erase';
   updatedAt: number;
+  aiRecognized?: boolean;
+  aiKind?: 'number' | 'text' | 'drawing' | 'mixed';
+  aiStatus?: 'pending' | 'ready' | 'unavailable' | 'error';
+  aiProvider?: string;
+  aiError?: string;
 }
 
 export interface VoiceNotesWhisperEvent {
@@ -127,11 +147,17 @@ export const DEFAULT_VOICE_NOTES_CONFIG: VoiceNotesConfig = {
   language: 'en-IN',
   captureMode: 'all_words',
   revealMode: 'live_typewriter',
-  earpieceTriggerMode: 'on_pause_and_erase',
+  earpieceTriggerMode: 'manual_reveal',
   speakMode: 'word_by_word',
+  voiceEngine: 'human_hd',
+  wordsSpeakMode: 'full_word',
+  numbersSpeakMode: 'digits',
+  repeatCount: 1,
+  chunkPauseMs: 380,
+  includeColorInVoice: false,
   selectedVoiceURI: '',
-  speechRate: 0.9,
-  speechVolume: 0.92,
+  speechRate: 0.92,
+  speechVolume: 0.95,
   leadChime: true,
   noteTitle: 'Prediction',
   backdateMinutes: 20,
@@ -143,6 +169,7 @@ export const DEFAULT_VOICE_NOTES_CONFIG: VoiceNotesConfig = {
 
 export class VoiceNotesHub {
   private config: VoiceNotesConfig = { ...DEFAULT_VOICE_NOTES_CONFIG };
+  private persistHandler: ((cfg: VoiceNotesConfig) => void) | null = null;
   private routineLocked = true;
   private phase: VoiceNotesPhase = 'idle';
   private session: VoiceNotesSession | null = null;
@@ -150,6 +177,15 @@ export class VoiceNotesHub {
   private whisperLog: VoiceNotesWhisperEvent[] = [];
   private magicians = new Set<WebSocket>();
   private spectators = new Map<WebSocket, NotesSpectatorEntry>();
+
+  setPersistHandler(fn: (cfg: VoiceNotesConfig) => void) {
+    this.persistHandler = fn;
+  }
+
+  hydrateConfig(saved: Partial<VoiceNotesConfig>) {
+    if (!saved || typeof saved !== 'object') return;
+    this.applyConfigPatch(saved);
+  }
 
   getPublicState(): VoiceNotesPublicState {
     return {
@@ -204,7 +240,7 @@ export class VoiceNotesHub {
     }
   }
 
-  updateConfig(patch: Partial<VoiceNotesConfig>): VoiceNotesPublicState {
+  private applyConfigPatch(patch: Partial<VoiceNotesConfig>) {
     if (isValidCalcTheme(patch.theme)) {
       this.config.theme = patch.theme;
     }
@@ -229,6 +265,28 @@ export class VoiceNotesHub {
       patch.speakMode === 'natural'
     ) {
       this.config.speakMode = patch.speakMode;
+    }
+    if (patch.voiceEngine === 'human_hd' || patch.voiceEngine === 'device') {
+      this.config.voiceEngine = patch.voiceEngine;
+    }
+    if (
+      patch.wordsSpeakMode === 'letter_by_letter' ||
+      patch.wordsSpeakMode === 'word_by_word' ||
+      patch.wordsSpeakMode === 'full_word'
+    ) {
+      this.config.wordsSpeakMode = patch.wordsSpeakMode;
+    }
+    if (patch.numbersSpeakMode === 'digits' || patch.numbersSpeakMode === 'natural') {
+      this.config.numbersSpeakMode = patch.numbersSpeakMode;
+    }
+    if (patch.repeatCount === 1 || patch.repeatCount === 2) {
+      this.config.repeatCount = patch.repeatCount;
+    }
+    if (typeof patch.chunkPauseMs === 'number') {
+      this.config.chunkPauseMs = Math.round(clamp(patch.chunkPauseMs, 150, 1000));
+    }
+    if (typeof patch.includeColorInVoice === 'boolean') {
+      this.config.includeColorInVoice = patch.includeColorInVoice;
     }
     if (typeof patch.selectedVoiceURI === 'string') {
       this.config.selectedVoiceURI = patch.selectedVoiceURI.slice(0, 160);
@@ -274,6 +332,11 @@ export class VoiceNotesHub {
     if (typeof patch.vanishDelaySec === 'number') {
       this.config.vanishDelaySec = Number(clamp(patch.vanishDelaySec, 3, 30).toFixed(1));
     }
+  }
+
+  updateConfig(patch: Partial<VoiceNotesConfig>): VoiceNotesPublicState {
+    this.applyConfigPatch(patch);
+    this.persistHandler?.({ ...this.config });
 
     for (const [ws] of this.spectators.entries()) {
       this.send(ws, {
@@ -557,23 +620,30 @@ export class VoiceNotesHub {
       input.trigger === 'erase' || input.trigger === 'text' ? input.trigger : 'draw';
 
     const now = Date.now();
+    const spokenWithPreference =
+      this.config.includeColorInVoice && writtenText
+        ? `${writtenColor} ${writtenText}`
+        : writtenText || spokenSummary;
+
     this.doodle = {
       imageDataUrl: safeImg,
-      spokenSummary,
-      primaryLabel: primaryLabel || spokenSummary || 'Drawing',
+      spokenSummary: spokenWithPreference,
+      primaryLabel: writtenText || primaryLabel || spokenSummary || 'Drawing',
       colorsUsed,
       writtenText,
       writtenColor,
       strokesCount,
       trigger,
       updatedAt: now,
+      aiRecognized: false,
+      aiStatus: safeImg ? 'pending' : 'unavailable',
     };
 
     let whisperEvent: VoiceNotesWhisperEvent | null = null;
-    if (spokenSummary) {
+    if (spokenWithPreference && (trigger === 'text' || !safeImg)) {
       whisperEvent = {
         id: `vnd_${now.toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
-        text: spokenSummary,
+        text: spokenWithPreference,
         rawDetail: colorsUsed.length ? colorsUsed.join(', ') : undefined,
         trigger,
         colorsUsed,
@@ -582,6 +652,93 @@ export class VoiceNotesHub {
       this.whisperLog.unshift(whisperEvent);
       if (this.whisperLog.length > 30) this.whisperLog.length = 30;
     }
+
+    const state = this.getPublicState();
+    for (const ws of this.magicians) {
+      this.send(ws, { type: 'notes:doodle_event', event: whisperEvent, state });
+    }
+    return { event: whisperEvent, state };
+  }
+
+  /**
+   * Updates the latest doodle with the exact AI Vision recognition result
+   * (exact handwritten digits, word, name, or drawing name).
+   * Guarded by updatedAt token so stale async responses never overwrite newer drawings.
+   */
+  updateDoodleRecognition(input: {
+    updatedAt: number;
+    ok: boolean;
+    exactValue: string;
+    kind: 'number' | 'text' | 'drawing' | 'mixed';
+    color: string;
+    provider: string;
+    error?: string;
+    trigger?: 'draw' | 'text' | 'erase';
+  }): { event: VoiceNotesWhisperEvent | null; state: VoiceNotesPublicState } {
+    if (!this.doodle || this.doodle.updatedAt !== input.updatedAt) {
+      return { event: null, state: this.getPublicState() };
+    }
+
+    const now = Date.now();
+    const color = sanitizeText(input.color, 24) || this.doodle.writtenColor || 'Black';
+    const colorsUsed = this.doodle.colorsUsed.length > 0 ? this.doodle.colorsUsed : [color];
+
+    if (!input.ok || !input.exactValue.trim()) {
+      this.doodle = {
+        ...this.doodle,
+        aiRecognized: false,
+        aiStatus: input.provider === 'none' ? 'unavailable' : 'error',
+        aiProvider: input.provider,
+        aiError: sanitizeText(input.error, 140),
+      };
+      // If we have typed text fallback, still make sure magician can speak it
+      const fallbackText = this.doodle.writtenText || this.doodle.spokenSummary;
+      let fallbackEvent: VoiceNotesWhisperEvent | null = null;
+      if (fallbackText) {
+        fallbackEvent = {
+          id: `vnd_${now.toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+          text: fallbackText,
+          rawDetail: colorsUsed.join(', '),
+          trigger: input.trigger || this.doodle.trigger,
+          colorsUsed,
+          timestamp: now,
+        };
+        this.whisperLog.unshift(fallbackEvent);
+        if (this.whisperLog.length > 30) this.whisperLog.length = 30;
+      }
+      const state = this.getPublicState();
+      for (const ws of this.magicians) {
+        this.send(ws, { type: 'notes:doodle_event', event: fallbackEvent, state });
+      }
+      return { event: fallbackEvent, state };
+    }
+
+    const exact = sanitizeText(input.exactValue, 80);
+    const spokenText = this.config.includeColorInVoice ? `${color} ${exact}` : exact;
+
+    this.doodle = {
+      ...this.doodle,
+      primaryLabel: exact,
+      spokenSummary: spokenText,
+      colorsUsed: colorsUsed.includes(color) ? colorsUsed : [color, ...colorsUsed],
+      aiRecognized: true,
+      aiKind: input.kind,
+      aiStatus: 'ready',
+      aiProvider: input.provider,
+      aiError: undefined,
+    };
+
+    const whisperEvent: VoiceNotesWhisperEvent = {
+      id: `vnd_ai_${now.toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+      text: spokenText,
+      rawDetail: `${input.kind} · ${colorsUsed.join(', ')}`,
+      trigger: input.trigger || this.doodle.trigger,
+      colorsUsed: this.doodle.colorsUsed,
+      timestamp: now,
+    };
+
+    this.whisperLog.unshift(whisperEvent);
+    if (this.whisperLog.length > 30) this.whisperLog.length = 30;
 
     const state = this.getPublicState();
     for (const ws of this.magicians) {

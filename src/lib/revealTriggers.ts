@@ -45,6 +45,8 @@ export interface UseFinalRevealTriggersOptions {
   active: boolean;
   /** Also treat ArrowUp as a reveal trigger (useful during fullscreen Lock Screen). */
   allowArrowUp?: boolean;
+  /** Also treat spare Bluetooth shutter/clicker remote buttons (VolumeDown, Enter, Space) as triggers. */
+  allowSpareButton?: boolean;
   /** Callback invoked on a debounced button press. */
   onReveal: () => void;
   /** Debounce window in milliseconds to prevent double-fires. Defaults to 280ms. */
@@ -59,6 +61,7 @@ export interface UseFinalRevealTriggersOptions {
 export function useFinalRevealTriggers({
   active,
   allowArrowUp = false,
+  allowSpareButton = false,
   onReveal,
   debounceMs = 280,
 }: UseFinalRevealTriggersOptions) {
@@ -70,6 +73,9 @@ export function useFinalRevealTriggers({
 
   const allowArrowUpRef = useRef(allowArrowUp);
   allowArrowUpRef.current = allowArrowUp;
+
+  const allowSpareButtonRef = useRef(allowSpareButton);
+  allowSpareButtonRef.current = allowSpareButton;
 
   const lastTriggerAtRef = useRef(0);
   const mediaLoopAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -137,7 +143,19 @@ export function useFinalRevealTriggers({
 
       const isArrowTrigger = allowArrowUpRef.current && e.key === 'ArrowUp';
 
-      if (isDedicatedHardwareKey || isArrowTrigger) {
+      const targetTag = (e.target as HTMLElement | null)?.tagName || '';
+      const isTextField =
+        targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT';
+
+      const isSpareRemoteKey =
+        allowSpareButtonRef.current &&
+        (e.key === 'AudioVolumeDown' ||
+          e.key === 'VolumeDown' ||
+          code === 25 || // Android KEYCODE_VOLUME_DOWN
+          code === 174 || // AudioVolumeDown
+          (!isTextField && (e.key === 'Enter' || e.key === ' ' || code === 13 || code === 32)));
+
+      if (isDedicatedHardwareKey || isArrowTrigger || isSpareRemoteKey) {
         e.preventDefault();
         fireReveal();
       }

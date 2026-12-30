@@ -44,6 +44,9 @@ import { StrangerHub, type StrangerConfig } from './src/server/strangerHub.ts';
 import { MasterLinkHub } from './src/server/masterLinkHub.ts';
 import { VesperHub, type VesperConfig } from './src/server/vesperHub.ts';
 import { MagicAirHub, type MagicAirConfig } from './src/server/magicAirHub.ts';
+import { NoteCastHub, type NoteCastConfig } from './src/server/noteCastHub.ts';
+import { AdminAuthManager } from './src/server/adminAuth.ts';
+import { recognizeDoodleImage } from './src/server/doodleVision.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -129,9 +132,153 @@ async function startServer() {
     }
   });
 
+  const notesConfigPath = path.join(process.cwd(), 'data', 'voice-notes-config.json');
+  try {
+    if (fs.existsSync(notesConfigPath)) {
+      const savedNotesCfg = JSON.parse(fs.readFileSync(notesConfigPath, 'utf8')) as Partial<VoiceNotesConfig>;
+      voiceNotesHub.hydrateConfig(savedNotesCfg);
+    }
+  } catch {
+    // ignore invalid/missing config file
+  }
+  voiceNotesHub.setPersistHandler((cfg) => {
+    try {
+      fs.mkdirSync(path.dirname(notesConfigPath), { recursive: true });
+      fs.writeFileSync(notesConfigPath, JSON.stringify(cfg, null, 2), 'utf8');
+    } catch {
+      // ignore read-only disk
+    }
+  });
+
+  const noteCastHub = new NoteCastHub();
+  const noteCastConfigPath = path.join(process.cwd(), 'data', 'notecast-config.json');
+  try {
+    if (fs.existsSync(noteCastConfigPath)) {
+      const savedNoteCastCfg = JSON.parse(
+        fs.readFileSync(noteCastConfigPath, 'utf8')
+      ) as Partial<NoteCastConfig>;
+      noteCastHub.hydrateConfig(savedNoteCastCfg);
+    }
+  } catch {
+    // ignore invalid/missing config file
+  }
+  noteCastHub.setPersistHandler((cfg) => {
+    try {
+      fs.mkdirSync(path.dirname(noteCastConfigPath), { recursive: true });
+      fs.writeFileSync(noteCastConfigPath, JSON.stringify(cfg, null, 2), 'utf8');
+    } catch {
+      // ignore read-only disk
+    }
+  });
+
+  const adminAuth = new AdminAuthManager(process.cwd());
+
+  const runDoodleVisionAsync = (
+    doodleSnapshot: { imageDataUrl: string; writtenText: string; updatedAt: number; trigger: 'draw' | 'text' | 'erase' },
+    bypassCache = false
+  ) => {
+    if (!doodleSnapshot.imageDataUrl) return;
+    void recognizeDoodleImage(
+      doodleSnapshot.imageDataUrl,
+      doodleSnapshot.writtenText,
+      bypassCache
+    )
+      .then((vision) => {
+        const updated = voiceNotesHub.updateDoodleRecognition({
+          updatedAt: doodleSnapshot.updatedAt,
+          ok: vision.ok,
+          exactValue: vision.exactValue,
+          kind: vision.kind,
+          color: vision.color,
+          provider: vision.provider,
+          error: vision.error,
+          trigger: doodleSnapshot.trigger,
+        });
+        if (updated.event?.text) {
+          magicAirHub.pushEvent({
+            kind: updated.event.trigger === 'erase' ? 'erase_reveal' : 'doodle_reveal',
+            value: updated.event.text,
+            rawDetail: updated.event.rawDetail ? `Doodle AI · ${updated.event.rawDetail}` : 'Doodle AI',
+          });
+        }
+      })
+      .catch(() => {
+        voiceNotesHub.updateDoodleRecognition({
+          updatedAt: doodleSnapshot.updatedAt,
+          ok: false,
+          exactValue: '',
+          kind: 'drawing',
+          color: '',
+          provider: 'none',
+          error: 'Vision lookup failed',
+          trigger: doodleSnapshot.trigger,
+        });
+      });
+  };
+
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, timestamp: Date.now() });
+  });
+
+  // Admin authentication endpoints (protects m01.in magician/admin portal)
+  app.get('/api/admin/status', (req, res) => {
+    const session = adminAuth.getAuthenticatedSession(req);
+    res.json({
+      configured: adminAuth.isConfigured(),
+      setupRequired: adminAuth.isSetupRequired(),
+      authenticated: Boolean(session),
+      username: session?.sub,
+    });
+  });
+
+  app.post('/api/admin/setup', rateLimit(10, 60_000), (req, res) => {
+    if (!adminAuth.verifyCsrf(req)) {
+      return res.status(403).json({ ok: false, error: 'Request verification failed.' });
+    }
+    const { username, password, remember } = (req.body || {}) as {
+      username?: unknown;
+      password?: unknown;
+      remember?: unknown;
+    };
+    const result = adminAuth.setupFirstAdmin(String(username || ''), String(password || ''));
+    if (!result.ok || !result.username) {
+      return res.status(400).json({ ok: false, error: result.error || 'Could not save admin account.' });
+    }
+    const keepSignedIn = Boolean(remember);
+    const token = adminAuth.createSessionToken(result.username, keepSignedIn);
+    adminAuth.setSessionCookie(req, res, token, keepSignedIn);
+    return res.json({ ok: true, username: result.username, token });
+  });
+
+  app.post('/api/admin/login', rateLimit(10, 60_000), (req, res) => {
+    if (!adminAuth.verifyCsrf(req)) {
+      return res.status(403).json({ ok: false, error: 'Request verification failed.' });
+    }
+    if (adminAuth.isSetupRequired()) {
+      return res.status(409).json({ ok: false, error: 'Admin account setup is required first.' });
+    }
+    const { username, password, remember } = (req.body || {}) as {
+      username?: unknown;
+      password?: unknown;
+      remember?: unknown;
+    };
+    const result = adminAuth.verifyCredentials(String(username || ''), String(password || ''));
+    if (!result.ok || !result.username) {
+      return res.status(401).json({ ok: false, error: 'Invalid username or password.' });
+    }
+    const keepSignedIn = Boolean(remember);
+    const token = adminAuth.createSessionToken(result.username, keepSignedIn);
+    adminAuth.setSessionCookie(req, res, token, keepSignedIn);
+    return res.json({ ok: true, username: result.username, token });
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    if (!adminAuth.verifyCsrf(req)) {
+      return res.status(403).json({ ok: false, error: 'Request verification failed.' });
+    }
+    adminAuth.clearSessionCookie(req, res);
+    return res.json({ ok: true });
   });
 
   // Safe AI provider status (never returns any API keys)
@@ -226,6 +373,8 @@ self.addEventListener('activate', (event) => {
       p === '/air' ||
       p.startsWith('/air/') ||
       p === '/magic-air' ||
+      p === '/notecast' ||
+      p === '/nc' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
@@ -234,10 +383,12 @@ self.addEventListener('activate', (event) => {
       p.startsWith('/api/duality') ||
       p.startsWith('/api/voice') ||
       p.startsWith('/api/notes') ||
+      p.startsWith('/api/notecast') ||
       p.startsWith('/api/stranger') ||
       p.startsWith('/api/master') ||
       p.startsWith('/api/vesper') ||
-      p.startsWith('/api/air')
+      p.startsWith('/api/air') ||
+      p.startsWith('/api/admin')
     ) {
       const origSetHeader = res.setHeader.bind(res);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -780,7 +931,14 @@ self.addEventListener('activate', (event) => {
   app.post('/api/notes/doodle', rateLimit(240, 60_000), (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const result = voiceNotesHub.pushDoodle(body);
-    if (result.event?.text) {
+    if (result.state.doodle?.imageDataUrl) {
+      runDoodleVisionAsync({
+        imageDataUrl: result.state.doodle.imageDataUrl,
+        writtenText: result.state.doodle.writtenText,
+        updatedAt: result.state.doodle.updatedAt,
+        trigger: result.state.doodle.trigger,
+      });
+    } else if (result.event?.text) {
       magicAirHub.pushEvent({
         kind: result.event.trigger === 'erase' ? 'erase_reveal' : 'doodle_reveal',
         value: result.event.text,
@@ -788,6 +946,29 @@ self.addEventListener('activate', (event) => {
       });
     }
     return res.json(result);
+  });
+
+  app.post('/api/notes/recognize', rateLimit(60, 60_000), async (_req, res) => {
+    const current = voiceNotesHub.getPublicState().doodle;
+    if (!current?.imageDataUrl) {
+      return res.status(400).json({ ok: false, error: 'No doodle image captured yet.' });
+    }
+    const vision = await recognizeDoodleImage(current.imageDataUrl, current.writtenText, true);
+    const updated = voiceNotesHub.updateDoodleRecognition({
+      updatedAt: current.updatedAt,
+      ok: vision.ok,
+      exactValue: vision.exactValue,
+      kind: vision.kind,
+      color: vision.color,
+      provider: vision.provider,
+      error: vision.error,
+      trigger: current.trigger,
+    });
+    return res.json({
+      ok: vision.ok,
+      vision,
+      state: updated.state,
+    });
   });
 
   app.post('/api/notes/doodle/clear', rateLimit(120, 60_000), (_req, res) => {
@@ -878,6 +1059,43 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/master/target', rateLimit(120, 60_000), (req, res) => {
     return res.json(masterHub.setTarget(req.body?.target));
+  });
+
+  // ---------------------------------------------------------------------------
+  // TRICK 13: NOTECAST ESP (/notecast <-> /nc + ESP32 50-Value Wi-Fi Broadcaster)
+  // ---------------------------------------------------------------------------
+  app.get('/api/notecast/state', (_req, res) => {
+    return res.json(noteCastHub.getPublicState());
+  });
+
+  // Open endpoint for ESP32 hardware polling (no login required)
+  app.get('/api/notecast/esp32', rateLimit(240, 60_000), (_req, res) => {
+    return res.json(noteCastHub.getEsp32Payload());
+  });
+
+  app.post('/api/notecast/config', rateLimit(120, 60_000), (req, res) => {
+    const patch = (req.body && typeof req.body === 'object' ? req.body : {}) as Partial<NoteCastConfig>;
+    return res.json(noteCastHub.updateConfig(patch));
+  });
+
+  // Open endpoint for /nc spectator Notepad typing/erase fallback
+  app.post('/api/notecast/typed', rateLimit(240, 60_000), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    return res.json(
+      noteCastHub.recordSpectatorInput({
+        title: typeof body.title === 'string' ? body.title : undefined,
+        body: typeof body.body === 'string' ? body.body : undefined,
+        forceErase: body.forceErase === true,
+      })
+    );
+  });
+
+  app.post('/api/notecast/manual', rateLimit(120, 60_000), (req, res) => {
+    return res.json(noteCastHub.setManualValue(typeof req.body?.text === 'string' ? req.body.text : ''));
+  });
+
+  app.post('/api/notecast/reset', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(noteCastHub.resetAll());
   });
 
   // ---------------------------------------------------------------------------
@@ -2090,7 +2308,14 @@ self.addEventListener('activate', (event) => {
           strokesCount: msg.strokesCount,
           trigger: msg.trigger,
         });
-        if (result.event?.text) {
+        if (result.state.doodle?.imageDataUrl) {
+          runDoodleVisionAsync({
+            imageDataUrl: result.state.doodle.imageDataUrl,
+            writtenText: result.state.doodle.writtenText,
+            updatedAt: result.state.doodle.updatedAt,
+            trigger: result.state.doodle.trigger,
+          });
+        } else if (result.event?.text) {
           magicAirHub.pushEvent({
             kind: result.event.trigger === 'erase' ? 'erase_reveal' : 'doodle_reveal',
             value: result.event.text,
@@ -2264,6 +2489,24 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'notecast:join') {
+        if (msg.role === 'magician') {
+          noteCastHub.registerMagician(ws);
+        } else {
+          noteCastHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'notecast:typed') {
+        noteCastHub.recordSpectatorInput({
+          title: typeof msg.title === 'string' ? msg.title : undefined,
+          body: typeof msg.body === 'string' ? msg.body : undefined,
+          forceErase: msg.forceErase === true,
+        });
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -2297,6 +2540,7 @@ self.addEventListener('activate', (event) => {
       masterHub.unregister(ws);
       vesperHub.unregister(ws);
       magicAirHub.unregister(ws);
+      noteCastHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

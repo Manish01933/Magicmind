@@ -487,7 +487,7 @@ export function MagicVoiceNotesSpectator({
       if (wsOpen) {
         wsRef.current!.send(JSON.stringify({ type: 'notes:doodle', ...payload }));
       }
-      if (!wsOpen || payload.trigger === 'erase') {
+      if (!wsOpen) {
         fetch('/api/notes/doodle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
