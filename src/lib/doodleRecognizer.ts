@@ -262,12 +262,12 @@ export function recognizeDoodle(strokes: DoodleStroke[]): DoodleRecognition {
     }
   }
 
-  // Multiple separated small strokes usually indicate handwritten text or numbers
+  // Multiple separated strokes (handwritten words, digits, or complex sketches) are left blank for AI Vision OCR
   if (valid.length >= 4) {
     const avgBoxWidth =
       valid.reduce((acc, s) => acc + getBBox([s]).width, 0) / valid.length;
     if (avgBoxWidth < box.width * 0.45) {
-      return { label: 'Writing / Number', confidence: 0.72 };
+      return { label: '', confidence: 0 };
     }
   }
 

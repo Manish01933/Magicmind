@@ -16,6 +16,8 @@ export type VoiceNotesSpeakMode = 'word_by_word' | 'spell_letters' | 'digits' | 
 export type VoiceNotesWordsMode = 'letter_by_letter' | 'word_by_word' | 'full_word';
 export type VoiceNotesNumbersMode = 'digits' | 'natural';
 export type VoiceNotesVoiceEngine = 'human_hd' | 'device';
+export type VoiceNotesHumanVoice = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
+export type VoiceNotesVoiceStyle = 'calm_whisper' | 'natural_friend' | 'clear_studio';
 
 export interface VoiceNotesConfig {
   theme: CalcTheme;
@@ -30,6 +32,10 @@ export interface VoiceNotesConfig {
   speakMode: VoiceNotesSpeakMode;
   /** Human HD studio voice or offline device speechSynthesis */
   voiceEngine: VoiceNotesVoiceEngine;
+  /** Real human Gemini TTS persona */
+  humanVoice: VoiceNotesHumanVoice;
+  /** Real human delivery style */
+  voiceStyle: VoiceNotesVoiceStyle;
   /** Separate word delivery matching Magic in the Air */
   wordsSpeakMode: VoiceNotesWordsMode;
   /** Separate number delivery matching Magic in the Air */
@@ -141,6 +147,25 @@ function sanitizeLines(raw: unknown): string[] {
   return out;
 }
 
+function isGenericHeuristicLabel(raw: string): boolean {
+  const clean = raw
+    .toLowerCase()
+    .replace(/\b(black|red|blue|green|yellow|orange|purple|pink|brown|cyan|white|and)\b/g, ' ')
+    .replace(/[/,.\s-]+/g, ' ')
+    .trim();
+  if (!clean) return true;
+  return (
+    clean === 'writing number' ||
+    clean === 'writing' ||
+    clean === 'number' ||
+    clean === 'drawing' ||
+    clean === 'dot mark' ||
+    clean === 'dot' ||
+    clean === 'mark' ||
+    clean === 'line'
+  );
+}
+
 export const DEFAULT_VOICE_NOTES_CONFIG: VoiceNotesConfig = {
   theme: 'auto',
   spectatorMode: 'doodle',
@@ -150,6 +175,8 @@ export const DEFAULT_VOICE_NOTES_CONFIG: VoiceNotesConfig = {
   earpieceTriggerMode: 'manual_reveal',
   speakMode: 'word_by_word',
   voiceEngine: 'human_hd',
+  humanVoice: 'Kore',
+  voiceStyle: 'calm_whisper',
   wordsSpeakMode: 'full_word',
   numbersSpeakMode: 'digits',
   repeatCount: 1,
@@ -268,6 +295,22 @@ export class VoiceNotesHub {
     }
     if (patch.voiceEngine === 'human_hd' || patch.voiceEngine === 'device') {
       this.config.voiceEngine = patch.voiceEngine;
+    }
+    if (
+      patch.humanVoice === 'Kore' ||
+      patch.humanVoice === 'Zephyr' ||
+      patch.humanVoice === 'Puck' ||
+      patch.humanVoice === 'Charon' ||
+      patch.humanVoice === 'Fenrir'
+    ) {
+      this.config.humanVoice = patch.humanVoice;
+    }
+    if (
+      patch.voiceStyle === 'calm_whisper' ||
+      patch.voiceStyle === 'natural_friend' ||
+      patch.voiceStyle === 'clear_studio'
+    ) {
+      this.config.voiceStyle = patch.voiceStyle;
     }
     if (
       patch.wordsSpeakMode === 'letter_by_letter' ||
@@ -598,7 +641,7 @@ export class VoiceNotesHub {
     const rawImg = typeof input.imageDataUrl === 'string' ? input.imageDataUrl : '';
     const safeImg =
       /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(rawImg) &&
-      rawImg.length <= 280_000
+      rawImg.length <= 550_000
         ? rawImg
         : this.doodle?.imageDataUrl || '';
 
@@ -620,15 +663,21 @@ export class VoiceNotesHub {
       input.trigger === 'erase' || input.trigger === 'text' ? input.trigger : 'draw';
 
     const now = Date.now();
-    const spokenWithPreference =
-      this.config.includeColorInVoice && writtenText
+    // Never let generic offline guesses like "Red Writing / Number" overwrite or speak before AI reads the real word/drawing!
+    const safeHeuristic = !isGenericHeuristicLabel(spokenSummary) ? spokenSummary : '';
+    const safeHeuristicLabel = !isGenericHeuristicLabel(primaryLabel) ? primaryLabel : '';
+    const spokenWithPreference = writtenText
+      ? this.config.includeColorInVoice
         ? `${writtenColor} ${writtenText}`
-        : writtenText || spokenSummary;
+        : writtenText
+      : safeImg
+        ? ''
+        : safeHeuristic;
 
     this.doodle = {
       imageDataUrl: safeImg,
       spokenSummary: spokenWithPreference,
-      primaryLabel: writtenText || primaryLabel || spokenSummary || 'Drawing',
+      primaryLabel: writtenText || (safeImg ? '' : safeHeuristicLabel),
       colorsUsed,
       writtenText,
       writtenColor,
@@ -691,8 +740,10 @@ export class VoiceNotesHub {
         aiProvider: input.provider,
         aiError: sanitizeText(input.error, 140),
       };
-      // If we have typed text fallback, still make sure magician can speak it
-      const fallbackText = this.doodle.writtenText || this.doodle.spokenSummary;
+      // Never speak vague placeholders like "Red Writing / Number" — only fall back to real typed text or non-generic label
+      const fallbackRaw = this.doodle.writtenText || this.doodle.spokenSummary || '';
+      const fallbackText =
+        this.doodle.writtenText || (!isGenericHeuristicLabel(fallbackRaw) ? fallbackRaw : '');
       let fallbackEvent: VoiceNotesWhisperEvent | null = null;
       if (fallbackText) {
         fallbackEvent = {

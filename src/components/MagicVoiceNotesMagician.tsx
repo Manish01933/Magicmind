@@ -27,15 +27,22 @@ import {
   type VoiceNotesCaptureMode,
   type VoiceNotesConfig,
   type VoiceNotesEarpieceTrigger,
+  type VoiceNotesHumanVoice,
   type VoiceNotesNumbersMode,
   type VoiceNotesPublicState,
   type VoiceNotesVoiceEngine,
+  type VoiceNotesVoiceStyle,
   type VoiceNotesWhisperEvent,
   type VoiceNotesWordsMode,
 } from '../server/voiceNotesHub.ts';
 import {
+  MAGIC_AIR_STYLE_OPTIONS,
+  MAGIC_AIR_VOICE_OPTIONS,
+} from '../server/magicAirHub.ts';
+import {
   buildEarpieceSplitChunks,
-  fetchHumanTtsUrl,
+  buildNaturalSpeechScript,
+  fetchHumanTtsWithStatus,
   pickBestEarpieceVoice,
   playEarpieceLeadChime,
   playHumanAudioClip,
@@ -155,6 +162,8 @@ export function MagicVoiceNotesMagician({
   const [lockClock, setLockClock] = useState(() => new Date());
   const [holdingLockExit, setHoldingLockExit] = useState(false);
   const [latestWhisper, setLatestWhisper] = useState<VoiceNotesWhisperEvent | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [isListening, setIsListening] = useState(false);
   const [micStatus, setMicStatus] = useState<string>('Ready');
@@ -193,9 +202,9 @@ export function MagicVoiceNotesMagician({
     hubState.doodle?.aiRecognized && hubState.doodle?.spokenSummary
       ? hubState.doodle.spokenSummary
       : hubState.doodle?.writtenText ||
-        hubState.doodle?.spokenSummary ||
-        hubState.doodle?.primaryLabel ||
-        '';
+        (hubState.doodle?.aiStatus === 'pending'
+          ? ''
+          : hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || '');
   const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lockHoldOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -281,14 +290,19 @@ export function MagicVoiceNotesMagician({
   const speakWhisperText = useCallback(
     (rawText: string, overrideRepeat?: 1 | 2, forceNaturalPhrase = false) => {
       const cfg = configRef.current;
+      const cleanRaw = rawText.trim();
+      if (!cleanRaw) return;
+      const wordsMode = cfg.wordsSpeakMode || 'full_word';
+      const numbersMode = cfg.numbersSpeakMode || 'digits';
+      const pauseMs = Math.max(120, Math.min(1000, cfg.chunkPauseMs ?? 380));
+
       const chunks = forceNaturalPhrase
-        ? [rawText.trim()].filter(Boolean)
-        : buildEarpieceSplitChunks(
-            rawText,
-            cfg.wordsSpeakMode || 'full_word',
-            cfg.numbersSpeakMode || 'digits'
-          );
-      if (chunks.length === 0) return;
+        ? [cleanRaw]
+        : buildEarpieceSplitChunks(cleanRaw, wordsMode, numbersMode);
+      const naturalScript = forceNaturalPhrase
+        ? `${cleanRaw.replace(/[.]+$/, '')}.`
+        : buildNaturalSpeechScript(cleanRaw, wordsMode, numbersMode, pauseMs);
+      if (!naturalScript && chunks.length === 0) return;
 
       const repeat = overrideRepeat ?? (cfg.repeatCount === 2 ? 2 : 1);
       const myToken = ++queueTokenRef.current;
@@ -315,11 +329,11 @@ export function MagicVoiceNotesMagician({
         audioCtxRef.current = playEarpieceLeadChime(audioCtxRef.current, cfg.speechVolume ?? 0.95);
       }
 
-      const pauseMs = Math.max(120, Math.min(1000, cfg.chunkPauseMs ?? 380));
       const useHumanHd = (cfg.voiceEngine || 'human_hd') === 'human_hd';
-      const prefetchedUrls: Array<Promise<string | null>> = useHumanHd
-        ? chunks.map((chunk) => fetchHumanTtsUrl(chunk, cfg.language))
-        : [];
+      const ttsOptions = {
+        voice: (cfg.humanVoice || 'Kore') as VoiceNotesHumanVoice,
+        style: (cfg.voiceStyle || 'calm_whisper') as VoiceNotesVoiceStyle,
+      };
 
       const waitMs = (ms: number) =>
         new Promise<void>((resolve) => {
@@ -352,28 +366,51 @@ export function MagicVoiceNotesMagician({
         });
 
       const runQueue = async () => {
-        if (cfg.leadChime !== false) await waitMs(180);
+        if (useHumanHd && naturalScript) {
+          setVoiceBusy(true);
+          const result = await fetchHumanTtsWithStatus(naturalScript, cfg.language, ttsOptions);
+          if (queueTokenRef.current !== myToken) {
+            setVoiceBusy(false);
+            return;
+          }
+          setVoiceBusy(false);
+
+          if (result.url) {
+            setVoiceError(null);
+            if (cfg.leadChime !== false) {
+              await waitMs(140);
+              if (queueTokenRef.current !== myToken) return;
+            }
+            for (let round = 0; round < repeat; round++) {
+              if (queueTokenRef.current !== myToken) return;
+              humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+              const ok = await playHumanAudioClip(
+                humanAudioRef.current,
+                result.url,
+                cfg.speechRate || 0.92,
+                cfg.speechVolume ?? 0.95
+              );
+              if (!ok) {
+                setVoiceError('Audio playback blocked — tap Start Earbuds or Test Voice once.');
+                break;
+              }
+              if (round + 1 < repeat && queueTokenRef.current === myToken) {
+                await waitMs(650);
+              }
+            }
+            return;
+          }
+
+          if (result.error) {
+            setVoiceError(result.error);
+          }
+        }
+
+        if (cfg.leadChime !== false) await waitMs(140);
         for (let round = 0; round < repeat; round++) {
           for (let idx = 0; idx < chunks.length; idx++) {
             if (queueTokenRef.current !== myToken) return;
-            let playedHd = false;
-            if (useHumanHd) {
-              const mp3Url = await prefetchedUrls[idx];
-              if (queueTokenRef.current !== myToken) return;
-              if (mp3Url) {
-                humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
-                playedHd = await playHumanAudioClip(
-                  humanAudioRef.current,
-                  mp3Url,
-                  cfg.speechRate || 0.92,
-                  cfg.speechVolume ?? 0.95
-                );
-              }
-            }
-            if (queueTokenRef.current !== myToken) return;
-            if (!playedHd) {
-              await speakFallback(chunks[idx]);
-            }
+            await speakFallback(chunks[idx]);
             if (queueTokenRef.current !== myToken) return;
             if (idx + 1 < chunks.length) await waitMs(pauseMs);
           }
@@ -426,9 +463,26 @@ export function MagicVoiceNotesMagician({
 
       if (spokenIdsRef.current.has(ev.id)) return;
       spokenIdsRef.current.add(ev.id);
+      const cfg = configRef.current;
+      // Pre-warm natural human Gemini AI voice clip in background as soon as AI reads the exact word/drawing!
+      if ((cfg.voiceEngine || 'human_hd') === 'human_hd') {
+        const script = buildNaturalSpeechScript(
+          ev.text,
+          cfg.wordsSpeakMode || 'full_word',
+          cfg.numbersSpeakMode || 'digits',
+          cfg.chunkPauseMs ?? 380
+        );
+        if (script) {
+          void fetchHumanTtsWithStatus(script, cfg.language, {
+            voice: (cfg.humanVoice || 'Kore') as VoiceNotesHumanVoice,
+            style: (cfg.voiceStyle || 'calm_whisper') as VoiceNotesVoiceStyle,
+          });
+        }
+      }
+
       if (!earpieceArmedRef.current) return;
 
-      const trigMode = configRef.current.earpieceTriggerMode || 'on_pause_and_erase';
+      const trigMode = cfg.earpieceTriggerMode || 'on_pause_and_erase';
       if (trigMode === 'manual_reveal') return;
       if (trigMode === 'erase_only' && ev.trigger !== 'erase') return;
 
@@ -471,7 +525,10 @@ export function MagicVoiceNotesMagician({
     const { ctx, osc } = startEarpieceKeepAlive(audioCtxRef.current);
     audioCtxRef.current = ctx;
     if (osc) keepAliveOscRef.current = osc;
-    prefetchCommonHumanDigits(configRef.current.language);
+    prefetchCommonHumanDigits(configRef.current.language, {
+      voice: (configRef.current.humanVoice || 'Kore') as VoiceNotesHumanVoice,
+      style: (configRef.current.voiceStyle || 'calm_whisper') as VoiceNotesVoiceStyle,
+    });
     speakWhisperText('Ready', 1, true);
   }, [earpieceArmed, speakWhisperText, startMediaLoop, stopMediaLoop]);
 
@@ -913,11 +970,14 @@ export function MagicVoiceNotesMagician({
   const latestRevealText =
     hubState.doodle?.aiRecognized && hubState.doodle?.spokenSummary
       ? hubState.doodle.spokenSummary
-      : hubState.doodle?.writtenText ||
-        latestWhisper?.text ||
-        hubState.doodle?.spokenSummary ||
-        hubState.doodle?.primaryLabel ||
-        '';
+      : hubState.doodle?.writtenText
+        ? hubState.doodle.writtenText
+        : hubState.doodle?.aiStatus === 'pending'
+          ? ''
+          : latestWhisper?.text ||
+            hubState.doodle?.spokenSummary ||
+            hubState.doodle?.primaryLabel ||
+            '';
 
   if (lockRevealOpen) {
     const timeStr = lockClock.toLocaleTimeString([], {
@@ -1132,11 +1192,23 @@ export function MagicVoiceNotesMagician({
                   className="min-h-[42px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
-                  <span>Test Voice</span>
+                  <span>{voiceBusy ? 'Generating…' : 'Test Voice'}</span>
                 </button>
               </div>
+              {voiceError && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+                  <span>{voiceError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceError(null)}
+                    className="text-[11px] font-semibold text-amber-300 hover:text-white shrink-0"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
               <p className="text-[11px] text-slate-400 leading-snug">
-                1) <strong>Start Earbuds</strong> dabao → 2) <strong>Lock 1-Tap</strong> se screen lock karo → 3) Spectator ke confirm karne par <strong>Volume Up / Headset / Earbuds / 1-Tap</strong> dabao → halki vibration ke baad exact value bolega.
+                1) <strong>Start Earbuds</strong> dabao → 2) <strong>Lock 1-Tap</strong> se screen lock karo → 3) Spectator ke confirm karne par <strong>Volume Up / Headset / Earbuds / 1-Tap</strong> dabao → halki vibration ke baad exact value real human voice mein bolega.
               </p>
             </section>
 
@@ -1168,7 +1240,10 @@ export function MagicVoiceNotesMagician({
                     )}
                   </div>
                   <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white break-words">
-                    {latestRevealText || 'Waiting for spectator doodle…'}
+                    {latestRevealText ||
+                      (hubState.doodle?.aiStatus === 'pending'
+                        ? 'Reading exact doodle…'
+                        : 'Waiting for spectator doodle…')}
                   </h2>
                   {hubState.doodle?.colorsUsed?.length ? (
                     <p className="text-xs text-slate-400">
@@ -1377,11 +1452,51 @@ export function MagicVoiceNotesMagician({
                     }
                     className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
                   >
-                    <option value="human_hd">Human HD Voice (Natural — Recommended)</option>
+                    <option value="human_hd">Natural AI Voice (Real Human — Recommended)</option>
                     <option value="device">Device Browser Voice (Offline Backup)</option>
                   </select>
                 </label>
               </div>
+
+              {(hubState.config.voiceEngine || 'human_hd') === 'human_hd' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1.5 block">
+                    <span className="text-slate-300">Human Voice Persona</span>
+                    <select
+                      value={hubState.config.humanVoice || 'Kore'}
+                      onChange={(e) => {
+                        setVoiceError(null);
+                        updateConfig({ humanVoice: e.target.value as VoiceNotesHumanVoice });
+                      }}
+                      className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
+                    >
+                      {MAGIC_AIR_VOICE_OPTIONS.map((v) => (
+                        <option key={v.value} value={v.value}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1.5 block">
+                    <span className="text-slate-300">Voice Delivery Style</span>
+                    <select
+                      value={hubState.config.voiceStyle || 'calm_whisper'}
+                      onChange={(e) => {
+                        setVoiceError(null);
+                        updateConfig({ voiceStyle: e.target.value as VoiceNotesVoiceStyle });
+                      }}
+                      className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
+                    >
+                      {MAGIC_AIR_STYLE_OPTIONS.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <label className="space-y-1.5 block">

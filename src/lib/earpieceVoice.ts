@@ -3,6 +3,18 @@ export type EarpieceWordsMode = 'letter_by_letter' | 'word_by_word' | 'full_word
 export type EarpieceNumbersMode = 'digits' | 'natural';
 export type EarpieceLanguage = 'en-IN' | 'hi-IN' | 'en-US';
 export type EarpieceVoiceEngine = 'human_hd' | 'device';
+export type EarpieceHumanVoice = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
+export type EarpieceVoiceStyle = 'calm_whisper' | 'natural_friend' | 'clear_studio';
+
+export interface HumanTtsFetchOptions {
+  voice?: EarpieceHumanVoice;
+  style?: EarpieceVoiceStyle;
+}
+
+export interface HumanTtsFetchResult {
+  url: string | null;
+  error?: string;
+}
 
 export function scoreEarpieceVoice(v: SpeechSynthesisVoice, lang: EarpieceLanguage): number {
   let score = 0;
@@ -123,6 +135,27 @@ export function earpiecePauseMs(speakMode: EarpieceSpeakMode): number {
   return 0;
 }
 
+/**
+ * Formats a value into one seamless natural spoken script so Gemini TTS reads
+ * letters/digits/words in a single warm human take with organic pacing instead
+ * of stitching separate choppy clips together.
+ */
+export function buildNaturalSpeechScript(
+  rawValue: string,
+  wordsMode: EarpieceWordsMode,
+  numbersMode: EarpieceNumbersMode,
+  pauseMs = 380
+): string {
+  const chunks = buildEarpieceSplitChunks(rawValue, wordsMode, numbersMode);
+  if (chunks.length === 0) return '';
+  if (chunks.length === 1) {
+    const only = chunks[0];
+    return `${only}.`;
+  }
+  const sep = pauseMs >= 620 ? ' ... ... ' : pauseMs >= 320 ? ' ... ' : ', ';
+  return `${chunks.join(sep)}.`;
+}
+
 export function playEarpieceLeadChime(
   audioCtx: AudioContext | null,
   volume: number
@@ -176,35 +209,81 @@ export function startEarpieceKeepAlive(audioCtx: AudioContext | null): {
   }
 }
 
-// Client-side objectURL cache so letters A-Z and digits 0-9 replay instantaneously with ZERO latency
+// Client-side objectURL cache so repeated words/letters/numbers replay instantly with ZERO latency
 const clientTtsBlobCache = new Map<string, string>();
+const clientTtsInFlight = new Map<string, Promise<HumanTtsFetchResult>>();
 const CLIENT_TTS_CACHE_MAX = 160;
 
-export async function fetchHumanTtsUrl(text: string, lang: EarpieceLanguage): Promise<string | null> {
-  const key = `${lang}::${text.trim().toLowerCase()}`;
-  const cached = clientTtsBlobCache.get(key);
-  if (cached) return cached;
+export async function fetchHumanTtsWithStatus(
+  text: string,
+  lang: EarpieceLanguage,
+  options?: HumanTtsFetchOptions
+): Promise<HumanTtsFetchResult> {
+  const clean = text.trim();
+  if (!clean) return { url: null };
+  const voice = options?.voice || 'Kore';
+  const style = options?.style || 'calm_whisper';
+  const key = `${lang}::${voice}::${style}::${clean.toLowerCase()}`;
 
-  try {
-    const url = `/api/air/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(lang)}`;
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    if (blob.size < 256) return null;
-    const objUrl = URL.createObjectURL(blob);
-    if (clientTtsBlobCache.size >= CLIENT_TTS_CACHE_MAX) {
-      const oldest = clientTtsBlobCache.keys().next().value;
-      if (oldest) {
-        const oldUrl = clientTtsBlobCache.get(oldest);
-        if (oldUrl) URL.revokeObjectURL(oldUrl);
-        clientTtsBlobCache.delete(oldest);
+  const cached = clientTtsBlobCache.get(key);
+  if (cached) return { url: cached };
+
+  const pending = clientTtsInFlight.get(key);
+  if (pending) return pending;
+
+  const task = (async (): Promise<HumanTtsFetchResult> => {
+    try {
+      const url =
+        `/api/air/tts?text=${encodeURIComponent(clean)}` +
+        `&lang=${encodeURIComponent(lang)}` +
+        `&voice=${encodeURIComponent(voice)}` +
+        `&style=${encodeURIComponent(style)}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        let msg = `Voice error (${res.status})`;
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data?.error) msg = data.error;
+        } catch {
+          // ignore non-JSON error
+        }
+        return { url: null, error: msg };
       }
+      const blob = await res.blob();
+      if (blob.size < 128) {
+        return { url: null, error: 'Received empty voice clip.' };
+      }
+      const objUrl = URL.createObjectURL(blob);
+      if (clientTtsBlobCache.size >= CLIENT_TTS_CACHE_MAX) {
+        const oldest = clientTtsBlobCache.keys().next().value;
+        if (oldest) {
+          const oldUrl = clientTtsBlobCache.get(oldest);
+          if (oldUrl) URL.revokeObjectURL(oldUrl);
+          clientTtsBlobCache.delete(oldest);
+        }
+      }
+      clientTtsBlobCache.set(key, objUrl);
+      return { url: objUrl };
+    } catch {
+      return { url: null, error: 'Network error while generating human voice.' };
     }
-    clientTtsBlobCache.set(key, objUrl);
-    return objUrl;
-  } catch {
-    return null;
+  })();
+
+  clientTtsInFlight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    clientTtsInFlight.delete(key);
   }
+}
+
+export async function fetchHumanTtsUrl(
+  text: string,
+  lang: EarpieceLanguage,
+  options?: HumanTtsFetchOptions
+): Promise<string | null> {
+  const res = await fetchHumanTtsWithStatus(text, lang, options);
+  return res.url;
 }
 
 /**
@@ -260,11 +339,11 @@ export function playHumanAudioClip(
 }
 
 /**
- * Warm up common single digits in the background so calculator whispers hit instantly.
+ * Warm up a natural readiness cue so the first reveal plays instantaneously.
  */
-export function prefetchCommonHumanDigits(lang: EarpieceLanguage): void {
-  const items = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
-  for (const ch of items) {
-    void fetchHumanTtsUrl(ch, lang);
-  }
+export function prefetchCommonHumanDigits(
+  lang: EarpieceLanguage,
+  options?: HumanTtsFetchOptions
+): void {
+  void fetchHumanTtsUrl('Ready.', lang, options);
 }

@@ -15,19 +15,24 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_MAGIC_AIR_CONFIG,
+  MAGIC_AIR_STYLE_OPTIONS,
+  MAGIC_AIR_VOICE_OPTIONS,
   type MagicAirConfig,
   type MagicAirEvent,
+  type MagicAirHumanVoice,
   type MagicAirLanguage,
   type MagicAirNumbersMode,
   type MagicAirPublicState,
   type MagicAirSpectatorMode,
   type MagicAirTriggerMode,
   type MagicAirVoiceEngine,
+  type MagicAirVoiceStyle,
   type MagicAirWordsMode,
 } from '../server/magicAirHub.ts';
 import {
   buildEarpieceSplitChunks,
-  fetchHumanTtsUrl,
+  buildNaturalSpeechScript,
+  fetchHumanTtsWithStatus,
   pickBestEarpieceVoice,
   playEarpieceLeadChime,
   playHumanAudioClip,
@@ -100,6 +105,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
   const [finishBanner, setFinishBanner] = useState<string | null>(null);
   const [latestCandidate, setLatestCandidate] = useState<MagicAirEvent | null>(null);
   const [lastSpoken, setLastSpoken] = useState<string>('');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [publicOrigin, setPublicOrigin] = useState(() => window.location.origin);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -207,15 +214,21 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     []
   );
 
-  const speakChunks = useCallback(
-    (chunks: string[], overrideRepeat?: 1 | 2) => {
-      const cleanChunks = chunks.map((c) => c.trim()).filter(Boolean);
-      if (cleanChunks.length === 0) return;
+  const speakNaturalScript = useCallback(
+    (
+      script: string,
+      displayLabel: string,
+      fallbackChunks: string[],
+      overrideRepeat?: 1 | 2
+    ) => {
+      const cleanScript = script.trim();
+      const cleanChunks = fallbackChunks.map((c) => c.trim()).filter(Boolean);
+      if (!cleanScript && cleanChunks.length === 0) return;
 
       const cfg = configRef.current;
       const repeat = overrideRepeat ?? cfg.repeatCount;
       const myToken = ++queueTokenRef.current;
-      setLastSpoken(cleanChunks.join(' · '));
+      setLastSpoken(displayLabel || cleanScript);
 
       if (queueTimerRef.current) {
         clearTimeout(queueTimerRef.current);
@@ -242,11 +255,10 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
 
       const pauseMs = Math.max(120, Math.min(1200, cfg.chunkPauseMs ?? 380));
       const useHumanHd = (cfg.voiceEngine || 'human_hd') === 'human_hd';
-
-      // Pre-fetch the entire sequence of MP3 clips immediately so letters flow smoothly with natural timing
-      const prefetchedUrls: Array<Promise<string | null>> = useHumanHd
-        ? cleanChunks.map((word) => fetchHumanTtsUrl(word, cfg.language))
-        : [];
+      const ttsOptions = {
+        voice: (cfg.humanVoice || 'Kore') as MagicAirHumanVoice,
+        style: (cfg.voiceStyle || 'calm_whisper') as MagicAirVoiceStyle,
+      };
 
       const waitMs = (ms: number) =>
         new Promise<void>((resolve) => {
@@ -254,34 +266,54 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
         });
 
       const runQueue = async () => {
+        if (useHumanHd && cleanScript) {
+          setVoiceBusy(true);
+          const result = await fetchHumanTtsWithStatus(cleanScript, cfg.language, ttsOptions);
+          if (queueTokenRef.current !== myToken) {
+            setVoiceBusy(false);
+            return;
+          }
+          setVoiceBusy(false);
+
+          if (result.url) {
+            setVoiceError(null);
+            if (cfg.leadChime) {
+              await waitMs(140);
+              if (queueTokenRef.current !== myToken) return;
+            }
+            for (let round = 0; round < repeat; round++) {
+              if (queueTokenRef.current !== myToken) return;
+              humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
+              const ok = await playHumanAudioClip(
+                humanAudioRef.current,
+                result.url,
+                cfg.speechRate,
+                cfg.speechVolume
+              );
+              if (!ok) {
+                setVoiceError('Audio playback blocked — tap Start Listening or Test Voice once.');
+                break;
+              }
+              if (round + 1 < repeat && queueTokenRef.current === myToken) {
+                await waitMs(650);
+              }
+            }
+            return;
+          }
+
+          if (result.error) {
+            setVoiceError(result.error);
+          }
+        }
+
+        // Device browser voice (used when explicitly selected as offline backup, or if network/API fails)
         if (cfg.leadChime) {
-          await waitMs(180);
+          await waitMs(140);
         }
         for (let round = 0; round < repeat; round++) {
           for (let idx = 0; idx < cleanChunks.length; idx++) {
             if (queueTokenRef.current !== myToken) return;
-            const word = cleanChunks[idx];
-
-            let playedHd = false;
-            if (useHumanHd) {
-              const mp3Url = await prefetchedUrls[idx];
-              if (queueTokenRef.current !== myToken) return;
-              if (mp3Url) {
-                humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
-                playedHd = await playHumanAudioClip(
-                  humanAudioRef.current,
-                  mp3Url,
-                  cfg.speechRate,
-                  cfg.speechVolume
-                );
-              }
-            }
-
-            if (queueTokenRef.current !== myToken) return;
-            if (!playedHd) {
-              await speakDeviceSingle(word, cfg);
-            }
-
+            await speakDeviceSingle(cleanChunks[idx], cfg);
             if (queueTokenRef.current !== myToken) return;
             if (idx + 1 < cleanChunks.length) {
               await waitMs(pauseMs);
@@ -298,17 +330,28 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     [speakDeviceSingle]
   );
 
+  const speakChunks = useCallback(
+    (chunks: string[], overrideRepeat?: 1 | 2) => {
+      const cleanChunks = chunks.map((c) => c.trim()).filter(Boolean);
+      if (cleanChunks.length === 0) return;
+      const cfg = configRef.current;
+      const sep = (cfg.chunkPauseMs ?? 380) >= 620 ? ' ... ... ' : (cfg.chunkPauseMs ?? 380) >= 320 ? ' ... ' : ', ';
+      const script = cleanChunks.length === 1 ? `${cleanChunks[0]}.` : `${cleanChunks.join(sep)}.`;
+      speakNaturalScript(script, cleanChunks.join(' · '), cleanChunks, overrideRepeat);
+    },
+    [speakNaturalScript]
+  );
+
   const speakEvent = useCallback(
     (ev: MagicAirEvent, overrideRepeat?: 1 | 2) => {
       const cfg = configRef.current;
-      const chunks = buildEarpieceSplitChunks(
-        ev.value,
-        cfg.wordsSpeakMode || 'letter_by_letter',
-        cfg.numbersSpeakMode || 'digits'
-      );
-      speakChunks(chunks, overrideRepeat);
+      const wordsMode = cfg.wordsSpeakMode || 'letter_by_letter';
+      const numbersMode = cfg.numbersSpeakMode || 'digits';
+      const chunks = buildEarpieceSplitChunks(ev.value, wordsMode, numbersMode);
+      const script = buildNaturalSpeechScript(ev.value, wordsMode, numbersMode, cfg.chunkPauseMs ?? 380);
+      speakNaturalScript(script, chunks.join(' · '), chunks, overrideRepeat);
     },
-    [speakChunks]
+    [speakNaturalScript]
   );
 
   const triggerManualReveal = useCallback(() => {
@@ -346,6 +389,23 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
       spokenIdsRef.current.add(ev.id);
 
       const cfg = configRef.current;
+      // Pre-warm natural human Gemini TTS audio in background as soon as spectator enters a value
+      // so tapping Lock Screen 1-Tap / Earbuds / Wired headset plays with zero delay!
+      if ((cfg.voiceEngine || 'human_hd') === 'human_hd' && ev.value && ev.value.trim()) {
+        const script = buildNaturalSpeechScript(
+          ev.value,
+          cfg.wordsSpeakMode || 'letter_by_letter',
+          cfg.numbersSpeakMode || 'digits',
+          cfg.chunkPauseMs ?? 380
+        );
+        if (script) {
+          void fetchHumanTtsWithStatus(script, cfg.language, {
+            voice: (cfg.humanVoice || 'Kore') as MagicAirHumanVoice,
+            style: (cfg.voiceStyle || 'calm_whisper') as MagicAirVoiceStyle,
+          });
+        }
+      }
+
       if (!armedRef.current) return;
 
       // In Manual Final Reveal mode, wait silently for Volume Up / Earbud / Lock Screen tap
@@ -399,7 +459,10 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
     audioCtxRef.current = ctx;
     if (osc) keepAliveOscRef.current = osc;
 
-    prefetchCommonHumanDigits(configRef.current.language);
+    prefetchCommonHumanDigits(configRef.current.language, {
+      voice: (configRef.current.humanVoice || 'Kore') as MagicAirHumanVoice,
+      style: (configRef.current.voiceStyle || 'calm_whisper') as MagicAirVoiceStyle,
+    });
     speakChunks(['Ready'], 1);
   }, [voiceArmed, speakChunks, stopAllAudio, startMediaLoop, stopMediaLoop]);
 
@@ -855,10 +918,23 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 className="px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-medium text-white inline-flex items-center gap-1.5"
               >
                 <Volume2 className="w-3.5 h-3.5" />
-                Test Voice
+                {voiceBusy ? 'Generating…' : 'Test Voice'}
               </button>
             </div>
           </div>
+
+          {voiceError && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 px-3.5 py-2.5 text-xs text-amber-200 flex items-center justify-between gap-3">
+              <span>{voiceError}</span>
+              <button
+                type="button"
+                onClick={() => setVoiceError(null)}
+                className="text-[11px] font-semibold text-amber-300 hover:text-white shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {/* Latest Final Word Ready Bar */}
           <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
@@ -982,11 +1058,52 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
                 }
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
               >
-                <option value="human_hd">Human HD Voice (Natural — Recommended)</option>
+                <option value="human_hd">Natural AI Voice (Real Human — Recommended)</option>
                 <option value="device">Device Browser Voice (Offline Backup)</option>
               </select>
             </label>
           </div>
+
+          {/* Real Human Voice Persona & Delivery Style */}
+          {(config.voiceEngine || 'human_hd') === 'human_hd' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="space-y-1.5 block">
+                <span className="text-xs text-slate-300">Human Voice Persona</span>
+                <select
+                  value={config.humanVoice || 'Kore'}
+                  onChange={(e) => {
+                    setVoiceError(null);
+                    updateConfig({ humanVoice: e.target.value as MagicAirHumanVoice });
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                >
+                  {MAGIC_AIR_VOICE_OPTIONS.map((v) => (
+                    <option key={v.value} value={v.value}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1.5 block">
+                <span className="text-xs text-slate-300">Voice Delivery Style</span>
+                <select
+                  value={config.voiceStyle || 'calm_whisper'}
+                  onChange={(e) => {
+                    setVoiceError(null);
+                    updateConfig({ voiceStyle: e.target.value as MagicAirVoiceStyle });
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
+                >
+                  {MAGIC_AIR_STYLE_OPTIONS.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
 
           {/* Separate Words & Numbers One-by-One Settings */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

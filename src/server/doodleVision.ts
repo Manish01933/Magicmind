@@ -89,19 +89,23 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
 }
 
 const SYSTEM_INSTRUCTION =
-  'You are an ultra-accurate handwriting, digit, and doodle recognition engine for a live mentalism stage app. ' +
-  'Look closely at the white canvas image. Identify EXACTLY what the spectator wrote, typed, or drew. ' +
+  'You are an ultra-accurate handwriting, digit, word, shape, and doodle recognition engine for a live mentalism stage app. ' +
+  'Look closely at the white canvas image (ink may be red, blue, black, or any color, drawn with a finger on a phone screen). ' +
+  'Identify EXACTLY what the spectator wrote, typed, or drew.\n' +
   'Rules:\n' +
-  '1. If it shows handwritten or typed NUMBERS, DIGITS, DATES, PINs, or MATH (e.g. "786", "4582", "14/08", "25"), ' +
-  'output the EXACT digits/value verbatim (never guess vague words like "number" or "writing").\n' +
-  '2. If it shows handwritten or typed WORDS, NAMES, or LETTERS in English or Hindi/Devanagari (e.g. "MANISH", "LOVE", "DELHI", "PUNE"), ' +
-  'output the EXACT word/name cleanly.\n' +
-  '3. If it shows a DRAWING, SKETCH, OBJECT, ANIMAL, SHAPE, SYMBOL, or LOGO (e.g. "Heart", "Car", "Bicycle", "House", "Tree", "Star", "Sun", "Fish", "Cat", "Flower", "Smiley Face", "Umbrella", "Eye", "Clock", "Crown", "Moon", "Arrow", "Key", "Apple"), ' +
+  '1. If it shows handwritten or typed WORDS, NAMES, or LETTERS (lowercase or uppercase, English or Hindi/Devanagari — e.g. "men", "MANISH", "love", "cat", "A", "दिल्ली"), ' +
+  'read every letter carefully and output the EXACT word/name verbatim.\n' +
+  '2. If it shows handwritten or typed NUMBERS, DIGITS, DATES, PINs, or MATH (e.g. "786", "4582", "14/08", "25"), ' +
+  'output the EXACT digits/value verbatim.\n' +
+  '3. If it shows a DRAWING, SKETCH, OBJECT, ANIMAL, PERSON, FACE, SHAPE, SYMBOL, or LOGO ' +
+  '(e.g. "Heart", "Car", "Bicycle", "House", "Tree", "Star", "Sun", "Fish", "Cat", "Dog", "Flower", "Smiley Face", "Umbrella", "Eye", "Clock", "Crown", "Moon", "Arrow", "Key", "Apple", "Triangle", "Circle", "Square", "Diamond", "Stickman"), ' +
   'output the shortest exact common name (1 to 3 words).\n' +
-  '4. If both a drawing AND text/number appear, combine them briefly (e.g. "Heart 786" or "Star Manish").\n' +
-  '5. Identify the primary ink color (e.g. "Red", "Blue", "Black", "Green", "Yellow", "Orange", "Purple", "Pink").\n' +
-  '6. If the canvas is completely blank, set exactValue to "".\n' +
-  '7. Return ONLY valid JSON with keys: exactValue, kind ("number" | "text" | "drawing" | "mixed"), color.';
+  '4. If both a drawing AND text/number appear, combine them briefly (e.g. "Heart 786" or "Star men").\n' +
+  '5. Identify the primary ink color separately in the "color" field (e.g. "Red", "Blue", "Black", "Green"). ' +
+  'NEVER include the color name inside "exactValue" unless the word itself is literally a color name written on canvas.\n' +
+  '6. NEVER output vague placeholders like "Writing", "Number", "Writing / Number", "Text", "Drawing", "Sketch", or "Red color number". Always read the actual letters, digits, or object shown.\n' +
+  '7. If the canvas is completely blank, set exactValue to "".\n' +
+  '8. Return ONLY valid JSON with keys: exactValue, kind ("number" | "text" | "drawing" | "mixed"), color.';
 
 function buildPrompt(writtenTextHint: string): string {
   const hint = writtenTextHint.trim();
@@ -148,7 +152,7 @@ async function recognizeWithGemini(
         },
       ],
       generation_config: {
-        thinking_level: 'minimal',
+        thinking_level: 'low',
       },
       response_format: {
         type: 'text',
@@ -177,7 +181,11 @@ async function recognizeWithGemini(
 
     const raw = interaction.output_text?.trim() || '';
     const parsed = extractJsonObject(raw);
-    const exactValue = sanitizeShort(parsed?.exactValue ?? raw, 80);
+    let exactValue = sanitizeShort(parsed?.exactValue ?? raw, 80);
+    // Reject generic placeholder responses so the earpiece never says "writing / number"
+    if (/^(writing\s*\/\s*number|writing|number|text|drawing|sketch|doodle|unknown)$/i.test(exactValue)) {
+      exactValue = '';
+    }
     const kind = normalizeKind(parsed?.kind);
     const color = sanitizeShort(parsed?.color, 24) || 'Black';
 

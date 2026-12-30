@@ -47,6 +47,7 @@ import { MagicAirHub, type MagicAirConfig } from './src/server/magicAirHub.ts';
 import { NoteCastHub, type NoteCastConfig } from './src/server/noteCastHub.ts';
 import { AdminAuthManager } from './src/server/adminAuth.ts';
 import { recognizeDoodleImage } from './src/server/doodleVision.ts';
+import { synthesizeHumanSpeech } from './src/server/humanTts.ts';
 import { getAiProviderStatus } from './src/server/openRouterService.ts';
 import type { FlashlightHardwareCapability, FlashlightLiveState, RemoteActionType } from './src/types/remoteFlash.ts';
 import {
@@ -1177,63 +1178,26 @@ self.addEventListener('activate', (event) => {
     return res.json(magicAirHub.triggerFinish());
   });
 
-  // In-memory LRU cache for instant (~5ms) natural human MP3 playback of letters/digits/words
-  const airTtsCache = new Map<string, Buffer>();
-  const AIR_TTS_CACHE_MAX = 180;
-  const AIR_TTS_LANG_MAP: Record<string, string> = {
-    'en-IN': 'en-IN',
-    'hi-IN': 'hi',
-    'en-US': 'en-US',
-  };
-
-  app.get('/api/air/tts', rateLimit(240, 60_000), async (req, res) => {
-    const rawText = String(req.query.text ?? '').trim().slice(0, 120);
+  // Natural lifelike human TTS via Gemini 3.8 Flash Lite TTS (WAV + LRU cache + in-flight dedupe)
+  app.get('/api/air/tts', rateLimit(180, 60_000), async (req, res) => {
+    const rawText = String(req.query.text ?? '').trim();
     if (!rawText) {
       return res.status(400).json({ error: 'Missing text' });
     }
-    const rawLang = String(req.query.lang ?? 'en-IN');
-    const tl = AIR_TTS_LANG_MAP[rawLang] || 'en-IN';
-    const cacheKey = `${tl}::${rawText.toLowerCase()}`;
-
-    const cached = airTtsCache.get(cacheKey);
-    if (cached) {
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      return res.send(cached);
+    const result = await synthesizeHumanSpeech({
+      text: rawText,
+      lang: req.query.lang,
+      voice: req.query.voice,
+      style: req.query.style,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, code: result.code });
     }
-
-    try {
-      const ttsUrl =
-        `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob` +
-        `&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(rawText)}`;
-      const upstream = await fetch(ttsUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0',
-          Referer: 'https://translate.google.com/',
-        },
-        signal: AbortSignal.timeout(4500),
-      });
-      if (!upstream.ok) {
-        return res.status(502).json({ error: 'TTS upstream unavailable' });
-      }
-      const arr = await upstream.arrayBuffer();
-      const buf = Buffer.from(arr);
-      if (buf.length < 256) {
-        return res.status(502).json({ error: 'Invalid TTS audio' });
-      }
-
-      if (airTtsCache.size >= AIR_TTS_CACHE_MAX) {
-        const oldestKey = airTtsCache.keys().next().value;
-        if (oldestKey) airTtsCache.delete(oldestKey);
-      }
-      airTtsCache.set(cacheKey, buf);
-
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      return res.send(buf);
-    } catch {
-      return res.status(502).json({ error: 'TTS fetch failed' });
-    }
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('X-Voice-Engine', 'gemini-3.8-flash-lite-tts');
+    res.setHeader('X-Voice-Cache', result.cached ? 'HIT' : 'MISS');
+    return res.send(result.wav);
   });
 
   // Create new performance session (with unique token + collision-free 4-word remote path)

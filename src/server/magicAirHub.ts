@@ -19,6 +19,28 @@ export type MagicAirTriggerMode =
   | 'submit_and_erase'
   | 'live_typing';
 export type MagicAirLanguage = 'en-IN' | 'hi-IN' | 'en-US';
+export type MagicAirHumanVoice = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
+export type MagicAirVoiceStyle = 'calm_whisper' | 'natural_friend' | 'clear_studio';
+
+export const MAGIC_AIR_VOICE_OPTIONS: ReadonlyArray<{
+  value: MagicAirHumanVoice;
+  label: string;
+}> = [
+  { value: 'Kore', label: 'Kore · Warm Female (Natural)' },
+  { value: 'Zephyr', label: 'Zephyr · Soft Female (Gentle)' },
+  { value: 'Puck', label: 'Puck · Clear Male (Natural)' },
+  { value: 'Charon', label: 'Charon · Deep Calm Male (Whisper)' },
+  { value: 'Fenrir', label: 'Fenrir · Rich Warm Male (Steady)' },
+];
+
+export const MAGIC_AIR_STYLE_OPTIONS: ReadonlyArray<{
+  value: MagicAirVoiceStyle;
+  label: string;
+}> = [
+  { value: 'calm_whisper', label: 'Soft Real-Person Whisper' },
+  { value: 'natural_friend', label: 'Natural Friend Tone' },
+  { value: 'clear_studio', label: 'Clear Warm Studio' },
+];
 
 export interface MagicAirConfig {
   spectatorMode: MagicAirSpectatorMode;
@@ -30,6 +52,8 @@ export interface MagicAirConfig {
   chunkPauseMs: number;
   speakTyping: boolean;
   language: MagicAirLanguage;
+  humanVoice: MagicAirHumanVoice;
+  voiceStyle: MagicAirVoiceStyle;
   selectedVoiceURI: string;
   speechRate: number; // 0.65 - 1.35
   speechVolume: number; // 0.15 - 1.0
@@ -65,6 +89,8 @@ export const DEFAULT_MAGIC_AIR_CONFIG: MagicAirConfig = {
   chunkPauseMs: 380,
   speakTyping: false,
   language: 'en-IN',
+  humanVoice: 'Kore',
+  voiceStyle: 'calm_whisper',
   selectedVoiceURI: '',
   speechRate: 0.94,
   speechVolume: 0.95,
@@ -118,6 +144,22 @@ function sanitizeConfigPatch(base: MagicAirConfig, patch: Partial<MagicAirConfig
   }
   if (patch.language === 'en-IN' || patch.language === 'hi-IN' || patch.language === 'en-US') {
     next.language = patch.language;
+  }
+  if (
+    patch.humanVoice === 'Kore' ||
+    patch.humanVoice === 'Zephyr' ||
+    patch.humanVoice === 'Puck' ||
+    patch.humanVoice === 'Charon' ||
+    patch.humanVoice === 'Fenrir'
+  ) {
+    next.humanVoice = patch.humanVoice;
+  }
+  if (
+    patch.voiceStyle === 'calm_whisper' ||
+    patch.voiceStyle === 'natural_friend' ||
+    patch.voiceStyle === 'clear_studio'
+  ) {
+    next.voiceStyle = patch.voiceStyle;
   }
   if (typeof patch.speechRate === 'number' && Number.isFinite(patch.speechRate)) {
     next.speechRate = Math.max(0.65, Math.min(1.4, patch.speechRate));
