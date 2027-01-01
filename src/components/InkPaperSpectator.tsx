@@ -17,6 +17,7 @@ import {
   triggerGalleryDownload,
 } from '../lib/inkPaperRenderer.ts';
 import { InkPaperSurface } from './InkPaperSurface.tsx';
+import { useRoutineScreenLock } from '../hooks/useRoutineScreenLock.ts';
 
 const INITIAL_CONTENT: InkPaperContent = {
   activeTab: 'inkpad',
@@ -29,6 +30,7 @@ const INITIAL_CONTENT: InkPaperContent = {
 };
 
 export function InkPaperSpectator() {
+  useRoutineScreenLock({ locked: true, historyKey: 'inkpaperSpectatorLocked' });
   const [config, setConfig] = useState<InkPaperConfig>({ ...DEFAULT_INKPAPER_CONFIG });
   const [content, setContent] = useState<InkPaperContent>(INITIAL_CONTENT);
   const [photoUrl, setPhotoUrl] = useState<string>(DEFAULT_INKPAPER_PHOTO_URL);
@@ -214,11 +216,14 @@ export function InkPaperSpectator() {
         clearTimeout(idleSaveTimerRef.current);
         idleSaveTimerRef.current = null;
       }
+
       if (configRef.current.saveMode !== 'auto_idle') return;
       if (!hasInkPaperContent(nextContent)) {
         lastSavedSigRef.current = '';
         return;
       }
+
+      // Reset timer on every write, draw, calculate, or erase — download fires after full quiet delay
       const delayMs = Math.max(1500, Math.round(configRef.current.idleSaveDelaySec * 1000));
       idleSaveTimerRef.current = setTimeout(() => {
         void executePhotoSave(contentRef.current, false);

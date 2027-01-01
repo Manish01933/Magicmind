@@ -578,12 +578,10 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
             if (typeof msg.routineLocked === 'boolean') {
               setRoutineLocked(msg.routineLocked);
-              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
             }
             applyServerConfigs(msg.calcConfig, msg.deckConfig);
           } else if (msg.type === 'combo:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
-            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'combo:calc_teleported' && msg.teleport) {
             setRoutineLocked(true);
             handleIncomingCalcTeleport(msg.teleport as CalcTeleportPayload);
@@ -674,7 +672,6 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
         }
         if (typeof data.routineLocked === 'boolean') {
           setRoutineLocked(data.routineLocked);
-          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
         }
         applyServerConfigs(data.calcConfig, data.deckConfig);
         if (data.calcTeleport && handledCalcEventIdRef.current !== data.calcTeleport.eventId) {

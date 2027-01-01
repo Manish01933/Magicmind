@@ -671,9 +671,9 @@ export function InkPaperSettings({
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
+                { value: 'auto_idle', label: 'Auto Idle (15s)' },
+                { value: 'magician_only', label: 'Remote (Stealth)' },
                 { value: 'on_done', label: 'On Done' },
-                { value: 'auto_idle', label: 'Auto Idle' },
-                { value: 'magician_only', label: 'Remote Only' },
               ] as Array<{ value: InkPaperSaveMode; label: string }>
             ).map((m) => (
               <button
@@ -695,13 +695,13 @@ export function InkPaperSettings({
         {config.saveMode === 'auto_idle' && (
           <label className="block space-y-1 text-xs">
             <span className="flex justify-between text-slate-600">
-              <span>Auto-save delay after writing stops</span>
+              <span>Auto-save delay after last write or erase</span>
               <span className="font-mono-tabular">{config.idleSaveDelaySec.toFixed(1)}s</span>
             </span>
             <input
               type="range"
               min={2}
-              max={12}
+              max={30}
               step={0.5}
               value={config.idleSaveDelaySec}
               onChange={(e) => onUpdateConfig({ idleSaveDelaySec: Number(e.target.value) })}
@@ -721,7 +721,7 @@ export function InkPaperSettings({
             />
           </label>
           <p className="text-[11px] leading-relaxed text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
-            Auto-saves silently in the background as <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> inside the phone&apos;s <strong>Downloads</strong> folder (appears in Android Gallery &rarr; Downloads). Mobile browsers block websites from creating a custom new gallery subfolder automatically, and on Chrome make sure <em>Ask where to save files</em> is turned off. On iPhone Safari, Apple blocks silent Photos saves (downloads go to Files &rarr; Downloads).
+            Auto-downloads as <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> exactly <strong>{config.idleSaveDelaySec.toFixed(0)}s</strong> after the spectator finishes writing or erasing (zero popup on screen). Android Chrome&apos;s own &ldquo;Downloading file&rdquo; bar cannot be hidden by a website — on your own phone, turn off <em>Chrome &rarr; Notifications &rarr; Downloads</em> to hide it completely, or switch to <strong>Remote (Stealth)</strong>.
           </p>
         </div>
 

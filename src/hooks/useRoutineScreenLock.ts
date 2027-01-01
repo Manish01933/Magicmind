@@ -9,15 +9,32 @@ interface RoutineScreenLockOptions {
 
 export function requestEdgeFullscreen(): void {
   if (typeof document === 'undefined') return;
-  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    fullscreenEnabled?: boolean;
+    webkitFullscreenEnabled?: boolean;
+  };
   if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
+  if (doc.fullscreenEnabled === false && !doc.webkitFullscreenEnabled) return;
   const el = document.documentElement as HTMLElement & {
     webkitRequestFullscreen?: () => Promise<void> | void;
   };
   if (typeof el.requestFullscreen === 'function') {
-    el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {
-      el.requestFullscreen().catch(() => {});
-    });
+    try {
+      const p = el.requestFullscreen({ navigationUI: 'hide' });
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      try {
+        const p2 = el.requestFullscreen();
+        if (p2 && typeof p2.catch === 'function') {
+          p2.catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    }
   } else if (typeof el.webkitRequestFullscreen === 'function') {
     try {
       void el.webkitRequestFullscreen();
@@ -83,11 +100,13 @@ export function useRoutineScreenLock({ locked, historyKey = 'routineLocked' }: R
 
   const isKeyboardTarget = (target?: EventTarget | null) => {
     const el = target instanceof Element ? target : null;
-    if (el?.closest('input, textarea, select, [data-allow-keyboard="true"]')) {
+    if (el?.closest('input, textarea, select, [contenteditable="true"], [data-allow-keyboard="true"]')) {
       return true;
     }
     const active = typeof document !== 'undefined' ? document.activeElement : null;
-    return Boolean(active && active.matches?.('input, textarea, select'));
+    return Boolean(
+      active && active.matches?.('input, textarea, select, [contenteditable="true"]')
+    );
   };
 
   const enforceLockGesture = useCallback(
@@ -256,4 +275,97 @@ export function useTripleTapDetector(onTripleTap: () => void, maxSpanMs = 750, m
   );
 
   return { registerTap, resetTaps };
+}
+
+/**
+ * Lightweight global fullscreen & wake-lock guard for every trick route (both spectator and magician).
+ * Hides browser header/address bar and Android navigation bar with { navigationUI: 'hide' }
+ * without blocking scrolling, text inputs, modals, or settings drawers.
+ */
+export function useGlobalFullscreenGuard(enabled: boolean): void {
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+
+  useEffect(() => {
+    if (!enabled || typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    let wakeLock: { release?: () => Promise<void>; released?: boolean } | null = null;
+
+    const isTextInput = (target?: EventTarget | null) => {
+      const el = target instanceof Element ? target : null;
+      if (el?.closest('input, textarea, select, [contenteditable="true"], [data-allow-keyboard="true"]')) {
+        return true;
+      }
+      const active = document.activeElement;
+      return Boolean(
+        active && active.matches?.('input, textarea, select, [contenteditable="true"]')
+      );
+    };
+
+    const acquireWake = async () => {
+      if (!enabledRef.current || typeof navigator === 'undefined') return;
+      const navWithWake = navigator as Navigator & {
+        wakeLock?: {
+          request: (type: 'screen') => Promise<{ release?: () => Promise<void>; released?: boolean }>;
+        };
+      };
+      if (!navWithWake.wakeLock) return;
+      if (wakeLock && !wakeLock.released) return;
+      try {
+        wakeLock = await navWithWake.wakeLock.request('screen');
+      } catch {
+        // will retry on next gesture or visibility change
+      }
+    };
+
+    const enforce = (target?: EventTarget | null) => {
+      if (!enabledRef.current) return;
+      if (!isTextInput(target)) {
+        requestEdgeFullscreen();
+      }
+      void acquireWake();
+    };
+
+    const prevOverscroll = document.documentElement.style.overscrollBehavior;
+    document.documentElement.style.overscrollBehavior = 'none';
+
+    // Immediate attempt (succeeds cleanly inside installed PWA / tapped navigation)
+    enforce();
+
+    const onGesture = (ev: Event) => enforce(ev.target);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') enforce();
+    };
+    const onFocus = () => enforce();
+    const onPageShow = () => enforce();
+
+    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
+    window.addEventListener('pointerup', onGesture, { capture: true, passive: true });
+    window.addEventListener('touchend', onGesture, { capture: true, passive: true });
+    window.addEventListener('click', onGesture, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onPageShow);
+
+    const wakeTimer = setInterval(() => {
+      if (enabledRef.current && document.visibilityState === 'visible') {
+        void acquireWake();
+      }
+    }, 15_000);
+
+    return () => {
+      clearInterval(wakeTimer);
+      window.removeEventListener('pointerdown', onGesture, true);
+      window.removeEventListener('pointerup', onGesture, true);
+      window.removeEventListener('touchend', onGesture, true);
+      window.removeEventListener('click', onGesture, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
+      document.documentElement.style.overscrollBehavior = prevOverscroll;
+      if (wakeLock?.release) {
+        wakeLock.release().catch(() => {});
+      }
+    };
+  }, [enabled]);
 }

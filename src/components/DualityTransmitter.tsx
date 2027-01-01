@@ -392,7 +392,6 @@ export function DualityTransmitter({ simulated = false }: DualityTransmitterProp
       }
       if (typeof d.routineLocked === 'boolean') {
         setRoutineLocked(d.routineLocked);
-        if (!d.routineLocked && !simulated) exitEdgeFullscreen();
       }
       const incomingSeq = typeof d.predictionSeq === 'number' ? d.predictionSeq : 0;
       const isInitialSnapshot = !hasJoinedStateRef.current;

@@ -178,7 +178,7 @@ export const DEFAULT_INKPAPER_CONFIG: InkPaperConfig = {
   blurPx: 0.35,
   blendMode: 'multiply',
   saveMode: 'auto_idle',
-  idleSaveDelaySec: 2.5,
+  idleSaveDelaySec: 15,
   showSavedPreview: false,
   useCustomPhoto: false,
   photoVersion: 1,
@@ -529,7 +529,7 @@ export class InkPaperHub {
       idleSaveDelaySec: clamp(
         patch.idleSaveDelaySec ?? prev.idleSaveDelaySec,
         1.5,
-        20,
+        30,
         prev.idleSaveDelaySec
       ),
       showSavedPreview:

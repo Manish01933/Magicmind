@@ -40,6 +40,7 @@ import { InkPaperMagician } from './components/InkPaperMagician.tsx';
 import { InkPaperSpectator } from './components/InkPaperSpectator.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 import { AdminAuthGate } from './components/AdminAuthGate.tsx';
+import { useGlobalFullscreenGuard } from './hooks/useRoutineScreenLock.ts';
 
 type AppRoute =
   | 'launcher'
@@ -148,6 +149,9 @@ function MagicSuiteRouter() {
     }
     setRoute(resolveRoute(path));
   }, []);
+
+  // Enforce hidden browser header bar & system navigation bar on ALL trick routes (magician + spectator)
+  useGlobalFullscreenGuard(route !== 'launcher');
 
   const isSpectatorRoute =
     route === 'master_go' ||

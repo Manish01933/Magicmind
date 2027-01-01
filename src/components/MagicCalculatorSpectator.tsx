@@ -331,7 +331,6 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
             if (typeof msg.routineLocked === 'boolean') {
               setRoutineLocked(msg.routineLocked);
-              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
             }
             if (isValidCalcTheme(msg.theme)) setThemeMode(msg.theme);
             if (msg.activePreset) setActivePreset(msg.activePreset);
@@ -370,7 +369,6 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
             }
           } else if (msg.type === 'calc:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
-            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'calc:teleported' && msg.teleport) {
             setRoutineLocked(true);
             handleIncomingTeleport(msg.teleport);
@@ -432,7 +430,6 @@ export function MagicCalculatorSpectator({ simulated = false }: MagicCalculatorS
         };
         if (typeof data.routineLocked === 'boolean') {
           setRoutineLocked(data.routineLocked);
-          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
         }
         if (isValidCalcTheme(data.theme)) setThemeMode(data.theme);
         if (data.activePreset) setActivePreset(data.activePreset);

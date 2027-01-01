@@ -25,7 +25,7 @@ import {
 } from '../lib/inkPaperRenderer.ts';
 import { InkPaperSurface } from './InkPaperSurface.tsx';
 import { InkPaperSettings } from './InkPaperSettings.tsx';
-import { useTripleTapDetector } from '../hooks/useRoutineScreenLock.ts';
+import { useRoutineScreenLock, useTripleTapDetector } from '../hooks/useRoutineScreenLock.ts';
 
 interface InkPaperMagicianProps {
   onBackToLauncher: () => void;
@@ -56,6 +56,11 @@ export function InkPaperMagician({ onBackToLauncher }: InkPaperMagicianProps) {
   const [controlsVisible, setControlsVisible] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+
+  useRoutineScreenLock({
+    locked: !settingsOpen && !photoModalOpen,
+    historyKey: 'inkpaperMagicianLocked',
+  });
 
   const wsRef = useRef<WebSocket | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -368,6 +373,15 @@ export function InkPaperMagician({ onBackToLauncher }: InkPaperMagicianProps) {
         headerRightSlot={
           controlsVisible ? (
             <>
+              <button
+                type="button"
+                onClick={handleSendSaveToSpectator}
+                aria-label="Send photo to spectator gallery now"
+                title="Save on spectator phone now"
+                className={iconBtnCls}
+              >
+                <Send className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setPhotoModalOpen(true)}

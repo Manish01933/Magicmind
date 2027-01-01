@@ -187,7 +187,6 @@ export function SyncSpectatorReceiver({
         }
         if (typeof data.routineLocked === 'boolean') {
           setRoutineLocked(data.routineLocked);
-          if (!data.routineLocked && !simulated && !isFramed) exitEdgeFullscreen();
         }
         if (data.spectatorLook === 'favorites' || data.spectatorLook === 'chrome_google') {
           setLookMode(data.spectatorLook);
@@ -243,7 +242,6 @@ export function SyncSpectatorReceiver({
             }
             if (typeof msg.routineLocked === 'boolean') {
               setRoutineLocked(msg.routineLocked);
-              if (!msg.routineLocked && !simulated && !isFramed) exitEdgeFullscreen();
             }
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);
@@ -257,7 +255,6 @@ export function SyncSpectatorReceiver({
             }
           } else if (msg.type === 'sync:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
-            if (!msg.routineLocked && !simulated && !isFramed) exitEdgeFullscreen();
           } else if (msg.type === 'sync:look') {
             if (msg.spectatorLook === 'favorites' || msg.spectatorLook === 'chrome_google') {
               setLookMode(msg.spectatorLook);

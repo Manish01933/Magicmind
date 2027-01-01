@@ -334,7 +334,6 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
             if (typeof msg.joinedAt === 'number') joinedAtRef.current = msg.joinedAt;
             if (typeof msg.routineLocked === 'boolean') {
               setRoutineLocked(msg.routineLocked);
-              if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
             }
             if (typeof msg.shatterDelaySec === 'number') setShatterDelaySec(msg.shatterDelaySec);
             if (typeof msg.brightLightFlash === 'boolean') setBrightLightFlash(msg.brightLightFlash);
@@ -353,7 +352,6 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
             }
           } else if (msg.type === 'deck:lock_state' && typeof msg.routineLocked === 'boolean') {
             setRoutineLocked(msg.routineLocked);
-            if (!msg.routineLocked && !simulated) exitEdgeFullscreen();
           } else if (msg.type === 'deck:teleported' && msg.teleport) {
             setRoutineLocked(true);
             handleIncomingTeleport(msg.teleport);
@@ -415,7 +413,6 @@ export function MagicDeckSpectator({ simulated = false }: MagicDeckSpectatorProp
         }
         if (typeof data.routineLocked === 'boolean') {
           setRoutineLocked(data.routineLocked);
-          if (!data.routineLocked && !simulated) exitEdgeFullscreen();
         }
         if (typeof data.shatterDelaySec === 'number') setShatterDelaySec(data.shatterDelaySec);
         if (typeof data.brightLightFlash === 'boolean') setBrightLightFlash(data.brightLightFlash);
