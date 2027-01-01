@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import {
   ArrowLeft,
   Check,
@@ -713,6 +714,8 @@ export function VesperMagicianStudio({
                 className="w-5 h-5 accent-amber-400"
               />
             </label>
+
+            <TrickManualPanel trickId="vesper" variant="dark" />
           </section>
         )}
       </main>

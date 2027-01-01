@@ -30,7 +30,6 @@ export function AdminAuthGate({ children }: AdminAuthGateProps) {
   const [memoryToken, setMemoryToken] = useState<string | null>(null);
 
   const [licenseKey, setLicenseKey] = useState('');
-  const [confirmKey, setConfirmKey] = useState('');
   const [saveLogin, setSaveLogin] = useState(true);
   const [showKey, setShowKey] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -88,15 +87,9 @@ export function AdminAuthGate({ children }: AdminAuthGateProps) {
       return;
     }
 
-    if (setupRequired) {
-      if (cleanKey.length < 3) {
-        setErrorMsg('Licence key must be at least 3 characters.');
-        return;
-      }
-      if (cleanKey !== confirmKey.trim()) {
-        setErrorMsg('Licence keys do not match.');
-        return;
-      }
+    if (setupRequired && cleanKey.length < 3) {
+      setErrorMsg('Licence key must be at least 3 characters.');
+      return;
     }
 
     setSubmitting(true);
@@ -125,7 +118,6 @@ export function AdminAuthGate({ children }: AdminAuthGateProps) {
       }
       setSetupRequired(false);
       setLicenseKey('');
-      setConfirmKey('');
       if (saveLogin) {
         setSavedNotice('Licence key saved on this device.');
       }
@@ -156,7 +148,6 @@ export function AdminAuthGate({ children }: AdminAuthGateProps) {
     setMemoryToken(null);
     setAuthenticated(false);
     setLicenseKey('');
-    setConfirmKey('');
     setSavedNotice('');
   }, [memoryToken]);
 
@@ -369,23 +360,6 @@ export function AdminAuthGate({ children }: AdminAuthGateProps) {
               </button>
             </div>
           </label>
-
-          {setupRequired && (
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Confirm Licence Key</span>
-              <input
-                type={showKey ? 'text' : 'password'}
-                name="confirm-license-key"
-                autoComplete="off"
-                inputMode="text"
-                value={confirmKey}
-                onChange={(e) => setConfirmKey(e.target.value)}
-                placeholder="Re-enter licence key"
-                required
-                className="w-full min-h-[48px] rounded-xl bg-slate-950 border border-slate-700 focus:border-amber-400 px-3.5 text-base text-white placeholder:text-slate-500 tracking-widest outline-none transition"
-              />
-            </label>
-          )}
 
           {/* Save Licence Toggle */}
           <button

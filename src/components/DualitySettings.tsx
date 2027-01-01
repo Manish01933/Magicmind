@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import QRCode from 'qrcode';
 import {
   Check,
@@ -1653,6 +1654,8 @@ export function DualitySettings({
           )}
         </div>
       </section>
+
+      <TrickManualPanel trickId="duality" />
     </div>
   );
 }

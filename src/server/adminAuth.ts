@@ -69,6 +69,7 @@ export class AdminAuthManager {
   private readonly sessionSecret: Buffer;
   private readonly licensePath: string;
   private stored: StoredLicenseCredential | null = null;
+  private storedMtimeMs = -1;
 
   constructor(baseDir: string = process.cwd()) {
     const envSecret = process.env.ADMIN_SESSION_SECRET?.trim();
@@ -107,7 +108,15 @@ export class AdminAuthManager {
 
   private loadStored(): void {
     try {
-      if (!fs.existsSync(this.licensePath)) return;
+      if (!fs.existsSync(this.licensePath)) {
+        this.stored = null;
+        this.storedMtimeMs = -1;
+        return;
+      }
+      const stat = fs.statSync(this.licensePath);
+      if (this.stored && stat.mtimeMs === this.storedMtimeMs) {
+        return;
+      }
       const raw = JSON.parse(fs.readFileSync(this.licensePath, 'utf8')) as Partial<StoredLicenseCredential>;
       if (
         typeof raw.salt === 'string' &&
@@ -119,9 +128,14 @@ export class AdminAuthManager {
           hash: raw.hash,
           createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
         };
+        this.storedMtimeMs = stat.mtimeMs;
+      } else {
+        this.stored = null;
+        this.storedMtimeMs = -1;
       }
     } catch {
       this.stored = null;
+      this.storedMtimeMs = -1;
     }
   }
 
@@ -133,6 +147,7 @@ export class AdminAuthManager {
         encoding: 'utf8',
         mode: 0o600,
       });
+      this.storedMtimeMs = fs.statSync(this.licensePath).mtimeMs;
     } catch {
       // keep in-memory copy if disk is read-only
     }
@@ -144,6 +159,7 @@ export class AdminAuthManager {
   }
 
   isConfigured(): boolean {
+    this.loadStored();
     return Boolean(this.getEnvLicenseKey() || this.stored);
   }
 
@@ -181,6 +197,7 @@ export class AdminAuthManager {
       return { ok: safeEqualText(key, envKey) };
     }
 
+    this.loadStored();
     if (!this.stored) return { ok: false };
     return { ok: verifySecretHash(key, this.stored.salt, this.stored.hash) };
   }
@@ -192,6 +209,7 @@ export class AdminAuthManager {
         error: 'Licence key is managed in Settings > Secrets (ADMIN_LICENSE_KEY). Update it there.',
       };
     }
+    this.loadStored();
     if (!this.stored) {
       return { ok: false, error: 'Licence key is not set up yet.' };
     }

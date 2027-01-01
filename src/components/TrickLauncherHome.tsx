@@ -58,6 +58,7 @@ import { CalculatorForceSettings } from './CalculatorForceSettings.tsx';
 import { DeckForceSettings } from './DeckForceSettings.tsx';
 import { WebForceSettings } from './WebForceSettings.tsx';
 import { HypermnesiaSettings } from './HypermnesiaSettings.tsx';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import { DualitySettings } from './DualitySettings.tsx';
 import type {
   VoiceVanishConfig,
@@ -1389,6 +1390,8 @@ export function TrickLauncherHome({
               ))}
             </div>
           </div>
+
+          <TrickManualPanel trickId="master" variant="dark" />
         </section>
 
         <main className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
@@ -2659,6 +2662,8 @@ export function TrickLauncherHome({
             ) : (
               <DeckForceSettings config={deckConfig} onUpdate={updateDeckConfig} />
             )}
+
+            <TrickManualPanel trickId="combo" />
 
             <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
               <button

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import { Calendar, Clock, Hash, Minus, Plus, Sliders, Sparkles } from 'lucide-react';
 import {
   resolveActivePresetValue,
@@ -609,6 +610,8 @@ export function CalculatorForceSettings({
           </div>
         </div>
       </div>
+
+      <TrickManualPanel trickId="calc" />
     </div>
   );
 }

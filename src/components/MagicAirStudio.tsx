@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import {
   ArrowLeft,
   Calculator,
@@ -1347,6 +1348,8 @@ export function MagicAirStudio({ onBackToLauncher, onNavigate }: MagicAirStudioP
             </div>
           )}
         </section>
+
+        <TrickManualPanel trickId="air" variant="dark" />
       </main>
     </div>
   );

@@ -1,4 +1,5 @@
 import React from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import type { CalcTheme } from '../server/calcTeleportHub.ts';
 import type {
   VoiceNotesAfterAction,
@@ -280,6 +281,8 @@ export function VoiceNotesSettings({ config, onUpdate }: VoiceNotesSettingsProps
           </label>
         )}
       </div>
+
+      <TrickManualPanel trickId="notes" />
     </div>
   );
 }

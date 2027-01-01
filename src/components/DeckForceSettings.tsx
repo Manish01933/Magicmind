@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import { Check, Shuffle } from 'lucide-react';
 import {
   ALL_CARD_RANKS,
@@ -452,6 +453,8 @@ export function DeckForceSettings({ config, onUpdate }: DeckForceSettingsProps) 
           </div>
         </div>
       </div>
+
+      <TrickManualPanel trickId="deck" />
     </div>
   );
 }

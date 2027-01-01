@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import {
   Check,
   Download,
@@ -745,6 +746,8 @@ export function InkPaperSettings({
           </div>
         </div>
       </section>
+
+      <TrickManualPanel trickId="inkpaper" />
     </div>
   );
 }

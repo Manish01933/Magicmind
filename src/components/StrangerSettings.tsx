@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import {
   Check,
   Download,
@@ -1260,6 +1261,8 @@ export function StrangerSettings({
           className="w-full min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
         />
       </div>
+
+      <TrickManualPanel trickId="stranger" />
     </div>
   );
 }

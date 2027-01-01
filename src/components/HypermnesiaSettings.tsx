@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import { Plus, RotateCcw, Smartphone, Upload } from 'lucide-react';
 import type {
   HypermnesiaConfig,
@@ -428,6 +429,8 @@ export function HypermnesiaSettings({
 
         {showPeekPreview && <HypermnesiaPeekScreen compact />}
       </div>
+
+      <TrickManualPanel trickId="contacts" />
     </div>
   );
 }

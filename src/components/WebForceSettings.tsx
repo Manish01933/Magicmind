@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import { Hash, Power, Smartphone, Sparkles } from 'lucide-react';
 import type {
   AmazonRegion,
@@ -351,6 +352,8 @@ export function WebForceSettings({
           </div>
         )}
       </div>
+
+      <TrickManualPanel trickId="web" />
     </div>
   );
 }

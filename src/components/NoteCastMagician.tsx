@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
@@ -1389,6 +1390,8 @@ export function NoteCastMagician({ onBackToLauncher }: NoteCastMagicianProps) {
                 <NoteCastSpectator simulated />
               </div>
             )}
+
+            <TrickManualPanel trickId="notecast" variant="dark" />
           </section>
         )}
       </main>

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { TrickManualPanel } from './TrickManualPanel.tsx';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import type { CalcTheme } from '../server/calcTeleportHub.ts';
 import type { VoiceVanishAfterAction, VoiceVanishConfig } from '../server/voiceVanishHub.ts';
@@ -388,6 +389,8 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
           </div>
         </div>
       </div>
+
+      <TrickManualPanel trickId="voice" />
     </div>
   );
 }
