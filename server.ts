@@ -45,6 +45,7 @@ import { MasterLinkHub } from './src/server/masterLinkHub.ts';
 import { VesperHub, type VesperConfig } from './src/server/vesperHub.ts';
 import { MagicAirHub, type MagicAirConfig } from './src/server/magicAirHub.ts';
 import { NoteCastHub, type NoteCastConfig } from './src/server/noteCastHub.ts';
+import { InkPaperHub, type InkPaperConfig, type InkPaperSlotNumber } from './src/server/inkPaperHub.ts';
 import { AdminAuthManager } from './src/server/adminAuth.ts';
 import { recognizeDoodleImage } from './src/server/doodleVision.ts';
 import { synthesizeHumanSpeech } from './src/server/humanTts.ts';
@@ -99,7 +100,12 @@ function rateLimit(maxRequests: number, windowMs: number) {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '512kb' }));
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/inkpaper/photo') && req.method === 'POST') {
+      return express.json({ limit: '8mb' })(req, res, next);
+    }
+    return express.json({ limit: '512kb' })(req, res, next);
+  });
 
   const engine = new RealtimeMagicEngine();
   const remoteEngine = new RemoteFlashEngine();
@@ -171,6 +177,38 @@ async function startServer() {
       // ignore read-only disk
     }
   });
+
+  const inkPaperConfigPath = path.join(process.cwd(), 'data', 'inkpaper-config.json');
+  const getInkPaperSlotPhotoPath = (slot: InkPaperSlotNumber) =>
+    path.join(process.cwd(), 'data', `inkpaper-photo-${slot}.jpg`);
+  const defaultUploadedInkPaperPng = path.resolve(
+    __dirname,
+    'public',
+    'assets',
+    'aistudio',
+    'file_00000000ed889208a01a460d979870ac_e327d55c.png'
+  );
+  const inkPaperHub = new InkPaperHub({
+    onConfigChange: (cfg) => {
+      try {
+        fs.mkdirSync(path.dirname(inkPaperConfigPath), { recursive: true });
+        fs.writeFileSync(inkPaperConfigPath, JSON.stringify(cfg, null, 2), 'utf8');
+      } catch {
+        // ignore read-only disk
+      }
+    },
+  });
+  try {
+    const hasSavedCfg = fs.existsSync(inkPaperConfigPath);
+    const savedInkPaperCfg = hasSavedCfg
+      ? (JSON.parse(fs.readFileSync(inkPaperConfigPath, 'utf8')) as Partial<InkPaperConfig>)
+      : {};
+    inkPaperHub.hydrateConfig(savedInkPaperCfg, (slot) =>
+      fs.existsSync(getInkPaperSlotPhotoPath(slot))
+    );
+  } catch {
+    // ignore invalid/missing config file
+  }
 
   const adminAuth = new AdminAuthManager(process.cwd());
 
@@ -397,6 +435,8 @@ self.addEventListener('activate', (event) => {
       p === '/magic-air' ||
       p === '/notecast' ||
       p === '/nc' ||
+      p === '/inkpad' ||
+      p === '/ip' ||
       p.startsWith('/api/sync') ||
       p.startsWith('/api/calc') ||
       p.startsWith('/api/deck') ||
@@ -406,6 +446,7 @@ self.addEventListener('activate', (event) => {
       p.startsWith('/api/voice') ||
       p.startsWith('/api/notes') ||
       p.startsWith('/api/notecast') ||
+      p.startsWith('/api/inkpaper') ||
       p.startsWith('/api/stranger') ||
       p.startsWith('/api/master') ||
       p.startsWith('/api/vesper') ||
@@ -1118,6 +1159,132 @@ self.addEventListener('activate', (event) => {
 
   app.post('/api/notecast/reset', rateLimit(120, 60_000), (_req, res) => {
     return res.json(noteCastHub.resetAll());
+  });
+
+  // ---------------------------------------------------------------------------
+  // TRICK 14: INKPAPER REVEAL (/inkpad <-> /ip + Handwritten Photo Auto-Save)
+  // ---------------------------------------------------------------------------
+  app.get('/api/inkpaper/state', (_req, res) => {
+    return res.json(inkPaperHub.getPublicState());
+  });
+
+  const parseInkSlot = (raw: unknown): InkPaperSlotNumber | null => {
+    const n = Number(raw);
+    if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5) return n;
+    return null;
+  };
+
+  const serveInkSlotPhoto = (slot: InkPaperSlotNumber, res: express.Response) => {
+    const slotFile = getInkPaperSlotPhotoPath(slot);
+    try {
+      if (fs.existsSync(slotFile)) {
+        res.setHeader('Content-Type', 'image/jpeg');
+        return res.sendFile(slotFile);
+      }
+    } catch {
+      // fallback below
+    }
+    if (slot === 1 && fs.existsSync(defaultUploadedInkPaperPng)) {
+      res.setHeader('Content-Type', 'image/png');
+      return res.sendFile(defaultUploadedInkPaperPng);
+    }
+    return res.status(404).end();
+  };
+
+  const handleInkPhotoUpload = (slot: InkPaperSlotNumber, req: express.Request, res: express.Response) => {
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) {
+      return res.status(400).json({ error: 'Invalid image format. Use JPG, PNG, or WebP.' });
+    }
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length === 0 || buf.length > 6 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Image must be smaller than 6 MB.' });
+    }
+    try {
+      const targetFile = getInkPaperSlotPhotoPath(slot);
+      fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+      fs.writeFileSync(targetFile, buf);
+      return res.json(inkPaperHub.markSlotPhotoUploaded(slot));
+    } catch {
+      return res.status(500).json({ error: 'Failed to save uploaded photo.' });
+    }
+  };
+
+  app.get('/api/inkpaper/photo', (_req, res) => {
+    return serveInkSlotPhoto(inkPaperHub.getPublicState().config.activeSlot, res);
+  });
+
+  app.get('/api/inkpaper/photo/:slot', (req, res) => {
+    const slot = parseInkSlot(req.params.slot);
+    if (!slot) return res.status(400).json({ error: 'Slot must be 1 to 5.' });
+    return serveInkSlotPhoto(slot, res);
+  });
+
+  app.post('/api/inkpaper/photo', rateLimit(30, 60_000), (req, res) => {
+    const slot = parseInkSlot(req.body?.slot) ?? inkPaperHub.getPublicState().config.activeSlot;
+    return handleInkPhotoUpload(slot, req, res);
+  });
+
+  app.post('/api/inkpaper/photo/:slot', rateLimit(30, 60_000), (req, res) => {
+    const slot = parseInkSlot(req.params.slot);
+    if (!slot) return res.status(400).json({ error: 'Slot must be 1 to 5.' });
+    return handleInkPhotoUpload(slot, req, res);
+  });
+
+  app.delete('/api/inkpaper/photo', rateLimit(30, 60_000), (_req, res) => {
+    const slot = inkPaperHub.getPublicState().config.activeSlot;
+    try {
+      const target = getInkPaperSlotPhotoPath(slot);
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch {
+      // ignore
+    }
+    return res.json(inkPaperHub.clearSlotPhoto(slot));
+  });
+
+  app.delete('/api/inkpaper/photo/:slot', rateLimit(30, 60_000), (req, res) => {
+    const slot = parseInkSlot(req.params.slot);
+    if (!slot) return res.status(400).json({ error: 'Slot must be 1 to 5.' });
+    try {
+      const target = getInkPaperSlotPhotoPath(slot);
+      if (fs.existsSync(target)) fs.unlinkSync(target);
+    } catch {
+      // ignore
+    }
+    return res.json(inkPaperHub.clearSlotPhoto(slot));
+  });
+
+  app.post('/api/inkpaper/slot', rateLimit(120, 60_000), (req, res) => {
+    const slot = parseInkSlot(req.body?.slot);
+    if (!slot) return res.status(400).json({ error: 'Slot must be 1 to 5.' });
+    return res.json(inkPaperHub.selectSlot(slot));
+  });
+
+  app.post('/api/inkpaper/config', rateLimit(180, 60_000), (req, res) => {
+    const patch = (req.body && typeof req.body === 'object' ? req.body : {}) as Partial<InkPaperConfig>;
+    return res.json(inkPaperHub.updateConfig(patch));
+  });
+
+  app.post('/api/inkpaper/content', rateLimit(600, 60_000), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    return res.json(inkPaperHub.updateContent(body));
+  });
+
+  app.post('/api/inkpaper/save', rateLimit(60, 60_000), (req, res) => {
+    const src =
+      req.body?.source === 'auto_idle' || req.body?.source === 'spectator_done'
+        ? req.body.source
+        : 'magician_remote';
+    return res.json(inkPaperHub.triggerSave(src, req.body?.tab));
+  });
+
+  app.post('/api/inkpaper/saved', rateLimit(120, 60_000), (_req, res) => {
+    return res.json(inkPaperHub.markSpectatorSaved());
+  });
+
+  app.post('/api/inkpaper/reset', rateLimit(60, 60_000), (_req, res) => {
+    return res.json(inkPaperHub.resetSession());
   });
 
   // ---------------------------------------------------------------------------
@@ -2492,6 +2659,48 @@ self.addEventListener('activate', (event) => {
         return;
       }
 
+      if (type === 'inkpaper:join') {
+        if (msg.role === 'magician') {
+          inkPaperHub.registerMagician(ws);
+        } else {
+          inkPaperHub.registerSpectator(ws);
+        }
+        return;
+      }
+
+      if (type === 'inkpaper:content') {
+        inkPaperHub.updateContent(
+          {
+            activeTab: msg.activeTab,
+            strokes: msg.strokes,
+            noteText: msg.noteText,
+            calcExpression: msg.calcExpression,
+            calcValue: msg.calcValue,
+          },
+          ws
+        );
+        return;
+      }
+
+      if (type === 'inkpaper:save') {
+        const src =
+          msg.source === 'auto_idle' || msg.source === 'spectator_done'
+            ? msg.source
+            : 'magician_remote';
+        inkPaperHub.triggerSave(src, msg.tab);
+        return;
+      }
+
+      if (type === 'inkpaper:saved_ack') {
+        inkPaperHub.markSpectatorSaved();
+        return;
+      }
+
+      if (type === 'inkpaper:reset') {
+        inkPaperHub.resetSession();
+        return;
+      }
+
       if (!meta.sessionCode || !meta.role) return;
 
       if (type === 'controller:command' && (meta.role === 'magician' || meta.role === 'accomplice')) {
@@ -2526,6 +2735,7 @@ self.addEventListener('activate', (event) => {
       vesperHub.unregister(ws);
       magicAirHub.unregister(ws);
       noteCastHub.unregister(ws);
+      inkPaperHub.unregister(ws);
       if (meta.sessionCode && meta.role) {
         engine.unregisterSocket(meta.sessionCode, meta.role, ws, meta.spectatorId);
       }

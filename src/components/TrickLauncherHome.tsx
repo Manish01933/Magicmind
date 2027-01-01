@@ -14,6 +14,7 @@ import {
   Link2,
   Lock,
   NotebookPen,
+  PenLine,
   PhoneCall,
   QrCode,
   Settings,
@@ -101,6 +102,8 @@ interface TrickLauncherHomeProps {
       | 'air_spectator'
       | 'notecast_studio'
       | 'notecast_spectator'
+      | 'inkpaper_studio'
+      | 'inkpaper_spectator'
   ) => void;
   onLogout?: () => void;
   onOpenChangeLogin?: () => void;
@@ -210,6 +213,7 @@ const QUICK_TRICK_ITEMS: QuickTrickItem[] = [
   { code: '09', label: 'Stranger Call', path: '/call', side: 'right', accent: 'text-pink-600 bg-pink-50' },
   { code: '12', label: 'Master Link', path: '/go', side: 'left', accent: 'text-slate-800 bg-slate-200' },
   { code: '11', label: 'Magic in the Air', path: '/air', side: 'right', accent: 'text-cyan-600 bg-cyan-50' },
+  { code: '14', label: 'InkPaper Reveal', path: '/ip', side: 'left', accent: 'text-rose-700 bg-rose-50' },
   { code: '13', label: 'NoteCast ESP', path: '/nc', side: 'right', accent: 'text-emerald-700 bg-emerald-50' },
 ];
 
@@ -491,7 +495,7 @@ export function TrickLauncherHome({
   const [masterQrOpen, setMasterQrOpen] = useState(false);
   const [masterQrDataUrl, setMasterQrDataUrl] = useState<string>('');
   const [copiedId, setCopiedId] = useState<
-    'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | 'notecast' | null
+    'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | 'notecast' | 'inkpaper' | null
   >(null);
   const [quickCopiedPath, setQuickCopiedPath] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -1077,6 +1081,7 @@ export function TrickLauncherHome({
   const vesperStatsLink = `${publicOrigin.replace(/\/+$/, '')}/stats`;
   const airLink = `${publicOrigin.replace(/\/+$/, '')}/air`;
   const notecastLink = `${publicOrigin.replace(/\/+$/, '')}/nc`;
+  const inkpaperLink = `${publicOrigin.replace(/\/+$/, '')}/ip`;
   const activeMasterOption =
     MASTER_TARGET_OPTIONS.find((o) => o.path === masterState.target) ?? MASTER_TARGET_OPTIONS[1];
   const resolvedPreview = resolveActivePresetValue(calcConfig);
@@ -1201,7 +1206,7 @@ export function TrickLauncherHome({
 
   const copyLink = async (
     e: React.MouseEvent,
-    id: 'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | 'notecast',
+    id: 'master' | 'web' | 'calc' | 'deck' | 'combo' | 'hm' | 'duality' | 'voice' | 'notes' | 'stranger' | 'vesper' | 'air' | 'notecast' | 'inkpaper',
     url: string
   ) => {
     e.stopPropagation();
@@ -2332,6 +2337,73 @@ export function TrickLauncherHome({
                   className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
                 >
                   <span>Open Settings &amp; ESP32</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Trick 14: InkPaper Reveal (/inkpad <-> /ip) */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 p-6 flex flex-col justify-between gap-6 text-left md:col-span-2">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center">
+                  <PenLine className="w-6 h-6" />
+                </div>
+                <span className="text-xs font-medium text-slate-500">14</span>
+              </div>
+
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  InkPaper Reveal
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
+                  Spectator opens a clean InkPad with free choice to <strong className="font-semibold text-slate-800">Draw</strong>, type in <strong className="font-semibold text-slate-800">Notepad</strong>, or enter a number in <strong className="font-semibold text-slate-800">Calculator</strong>. Everything mirrors live on your identical InkPad (with Settings inside), renders realistically in handwriting on your uploaded white-paper photo, and auto-saves straight to the spectator&apos;s phone gallery.
+                </p>
+                <p className="text-xs text-slate-500 pt-0.5">
+                  Spectator InkPad: <span className="font-mono font-semibold text-slate-800">/ip</span>
+                  {' · '}Magician InkPad &amp; Settings: <span className="font-mono font-semibold text-slate-800">/inkpad</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400">Spectator InkPad Link (No Login)</p>
+                  <p className="font-mono-tabular text-xs font-semibold text-slate-800 truncate">
+                    {baseHost}/ip
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => void copyLink(e, 'inkpaper', inkpaperLink)}
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedId === 'inkpaper' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedId === 'inkpaper' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <button
+                  type="button"
+                  onClick={() => onSelectTrick('inkpaper_spectator')}
+                  className="min-h-[46px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-sm font-semibold inline-flex items-center justify-center shrink-0 whitespace-nowrap transition-colors"
+                >
+                  Preview /ip
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectTrick('inkpaper_studio')}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-between whitespace-nowrap transition-colors"
+                >
+                  <span>Open InkPad &amp; Settings</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>

@@ -36,6 +36,8 @@ import { MagicAirCalculator } from './components/MagicAirCalculator.tsx';
 import { MagicAirBrowser } from './components/MagicAirBrowser.tsx';
 import { NoteCastMagician } from './components/NoteCastMagician.tsx';
 import { NoteCastSpectator } from './components/NoteCastSpectator.tsx';
+import { InkPaperMagician } from './components/InkPaperMagician.tsx';
+import { InkPaperSpectator } from './components/InkPaperSpectator.tsx';
 import { TrickLauncherHome } from './components/TrickLauncherHome.tsx';
 import { AdminAuthGate } from './components/AdminAuthGate.tsx';
 
@@ -76,7 +78,9 @@ type AppRoute =
   | 'air_calc'
   | 'air_web'
   | 'notecast_magician'
-  | 'notecast_spectator';
+  | 'notecast_spectator'
+  | 'inkpaper_magician'
+  | 'inkpaper_spectator';
 
 function resolveRoute(pathname: string): AppRoute {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
@@ -116,6 +120,8 @@ function resolveRoute(pathname: string): AppRoute {
   if (clean === '/air') return 'air_spectator';
   if (clean === '/notecast') return 'notecast_magician';
   if (clean === '/nc') return 'notecast_spectator';
+  if (clean === '/inkpad') return 'inkpaper_magician';
+  if (clean === '/ip') return 'inkpaper_spectator';
   return 'launcher';
 }
 
@@ -160,6 +166,7 @@ function MagicSuiteRouter() {
     route === 'voice_spectator' ||
     route === 'notes_spectator' ||
     route === 'notecast_spectator' ||
+    route === 'inkpaper_spectator' ||
     route === 'stranger_spectator' ||
     route === 'stranger_doodle';
 
@@ -184,6 +191,7 @@ function MagicSuiteRouter() {
     if (route === 'voice_spectator') return <MagicVoiceVanishSpectator />;
     if (route === 'notes_spectator') return <MagicVoiceNotesSpectator />;
     if (route === 'notecast_spectator') return <NoteCastSpectator />;
+    if (route === 'inkpaper_spectator') return <InkPaperSpectator />;
     if (route === 'stranger_spectator') {
       return (
         <MagicStrangerSpectator
@@ -238,6 +246,10 @@ function MagicSuiteRouter() {
 
         if (route === 'notecast_magician') {
           return <NoteCastMagician onBackToLauncher={() => navigate('/')} />;
+        }
+
+        if (route === 'inkpaper_magician') {
+          return <InkPaperMagician onBackToLauncher={() => navigate('/')} />;
         }
 
         if (route === 'web_magician') {
@@ -338,6 +350,10 @@ function MagicSuiteRouter() {
                   ? '/notecast'
                   : trick === 'notecast_spectator'
                   ? '/nc'
+                  : trick === 'inkpaper_studio'
+                  ? '/inkpad'
+                  : trick === 'inkpaper_spectator'
+                  ? '/ip'
                   : '/video'
               )
             }
