@@ -451,7 +451,7 @@ export async function generateInkPaperImageBlob(
     String(now.getMinutes()).padStart(2, '0'),
     String(now.getSeconds()).padStart(2, '0'),
   ].join('');
-  const filename = `IMG_${stamp}.jpg`;
+  const filename = `M01_${stamp}.jpg`;
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -485,7 +485,7 @@ export function triggerGalleryDownload(blob: Blob, filename: string): {
     setTimeout(() => {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    }, 2500);
+    }, 15000);
     downloaded = true;
   } catch {
     downloaded = false;

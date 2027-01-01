@@ -50,6 +50,20 @@ export function InkPaperSpectator() {
   const saveLabelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingRef = useRef(false);
   const lastLocalEditRef = useRef<number>(0);
+  const lastSavedSigRef = useRef<string>('');
+
+  const buildContentSig = useCallback((c: InkPaperContent): string => {
+    if (c.activeTab === 'inkpad') {
+      const strokeSig = c.strokes
+        .map((s) => `${s.isEraser ? 'e' : 'p'}:${s.color}:${s.width}:${s.points.length}:${s.points[s.points.length - 1]?.x ?? 0},${s.points[s.points.length - 1]?.y ?? 0}`)
+        .join('|');
+      return `inkpad|${photoUrlRef.current}|${strokeSig}`;
+    }
+    if (c.activeTab === 'notepad') {
+      return `notepad|${photoUrlRef.current}|${c.noteText.trim()}`;
+    }
+    return `calc|${photoUrlRef.current}|${c.calcValue.trim()}`;
+  }, []);
 
   configRef.current = config;
   contentRef.current = content;
@@ -60,10 +74,13 @@ export function InkPaperSpectator() {
   }, [config.spectatorTitle]);
 
   const executePhotoSave = useCallback(
-    async (overrideContent?: InkPaperContent) => {
+    async (overrideContent?: InkPaperContent, force = false) => {
       if (isSavingRef.current) return;
       const targetContent = overrideContent ?? contentRef.current;
       if (!hasInkPaperContent(targetContent)) return;
+
+      const sig = buildContentSig(targetContent);
+      if (!force && sig === lastSavedSigRef.current) return;
 
       isSavingRef.current = true;
       try {
@@ -74,12 +91,13 @@ export function InkPaperSpectator() {
         );
 
         const { canNativeShare } = triggerGalleryDownload(blob, filename);
+        lastSavedSigRef.current = sig;
 
-        setSaveLabel('Saved');
-        if (saveLabelTimerRef.current) clearTimeout(saveLabelTimerRef.current);
-        saveLabelTimerRef.current = setTimeout(() => setSaveLabel(null), 2600);
-
+        // Only show Saved status/preview overlay when magician explicitly enables preview mode
         if (configRef.current.showSavedPreview) {
+          setSaveLabel('Saved');
+          if (saveLabelTimerRef.current) clearTimeout(saveLabelTimerRef.current);
+          saveLabelTimerRef.current = setTimeout(() => setSaveLabel(null), 2600);
           setSavedOverlay({ dataUrl, blob, filename, canNativeShare });
         }
 
@@ -95,7 +113,7 @@ export function InkPaperSpectator() {
         isSavingRef.current = false;
       }
     },
-    []
+    [buildContentSig]
   );
 
   // Real-time WebSocket connection to mirror every stroke/letter/value live to Magician's /inkpad
@@ -109,6 +127,9 @@ export function InkPaperSpectator() {
       // Only accept remote content if the spectator hasn't edited locally in the last 1.2s
       if (state.content && Date.now() - lastLocalEditRef.current > 1200) {
         setContent(state.content);
+        if (!hasInkPaperContent(state.content)) {
+          lastSavedSigRef.current = '';
+        }
       }
       if (state.lastSaveEvent && state.lastSaveEvent.id > lastSaveEventIdRef.current) {
         lastSaveEventIdRef.current = state.lastSaveEvent.id;
@@ -158,7 +179,10 @@ export function InkPaperSpectator() {
           } else if (msg.type === 'inkpaper:save_now' && msg.event) {
             if (msg.event.id > lastSaveEventIdRef.current) {
               lastSaveEventIdRef.current = msg.event.id;
-              void executePhotoSave(msg.content ?? contentRef.current);
+              void executePhotoSave(
+                msg.content ?? contentRef.current,
+                msg.event.source === 'magician_remote'
+              );
             }
           }
         } catch {
@@ -191,10 +215,13 @@ export function InkPaperSpectator() {
         idleSaveTimerRef.current = null;
       }
       if (configRef.current.saveMode !== 'auto_idle') return;
-      if (!hasInkPaperContent(nextContent)) return;
+      if (!hasInkPaperContent(nextContent)) {
+        lastSavedSigRef.current = '';
+        return;
+      }
       const delayMs = Math.max(1500, Math.round(configRef.current.idleSaveDelaySec * 1000));
       idleSaveTimerRef.current = setTimeout(() => {
-        void executePhotoSave(contentRef.current);
+        void executePhotoSave(contentRef.current, false);
       }, delayMs);
     },
     [executePhotoSave]
@@ -233,12 +260,9 @@ export function InkPaperSpectator() {
 
   const handleDone = useCallback(() => {
     if (configRef.current.saveMode === 'magician_only') {
-      setSaveLabel('Saved');
-      if (saveLabelTimerRef.current) clearTimeout(saveLabelTimerRef.current);
-      saveLabelTimerRef.current = setTimeout(() => setSaveLabel(null), 1800);
       return;
     }
-    void executePhotoSave(contentRef.current);
+    void executePhotoSave(contentRef.current, false);
   }, [executePhotoSave]);
 
   return (

@@ -710,15 +710,20 @@ export function InkPaperSettings({
           </label>
         )}
 
-        <label className="flex items-center justify-between gap-3 py-1 text-xs font-medium text-slate-800">
-          <span>Show saved photo preview + iPhone &ldquo;Save to Photos&rdquo; button</span>
-          <input
-            type="checkbox"
-            checked={config.showSavedPreview}
-            onChange={(e) => onUpdateConfig({ showSavedPreview: e.target.checked })}
-            className="w-5 h-5 accent-slate-900"
-          />
-        </label>
+        <div className="space-y-2">
+          <label className="flex items-center justify-between gap-3 py-1 text-xs font-medium text-slate-800">
+            <span>Show preview popup &amp; iPhone &ldquo;Save to Photos&rdquo; button (OFF = 100% silent)</span>
+            <input
+              type="checkbox"
+              checked={config.showSavedPreview}
+              onChange={(e) => onUpdateConfig({ showSavedPreview: e.target.checked })}
+              className="w-5 h-5 accent-slate-900 shrink-0"
+            />
+          </label>
+          <p className="text-[11px] leading-relaxed text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+            Auto-saves silently in the background as <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> inside the phone&apos;s <strong>Downloads</strong> folder (appears in Android Gallery &rarr; Downloads). Mobile browsers block websites from creating a custom new gallery subfolder automatically, and on Chrome make sure <em>Ask where to save files</em> is turned off. On iPhone Safari, Apple blocks silent Photos saves (downloads go to Files &rarr; Downloads).
+          </p>
+        </div>
 
         <div className="space-y-2 text-xs">
           <p className="text-slate-600">Calculator Theme</p>

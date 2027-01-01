@@ -625,7 +625,8 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
       ],
       tips: [
         'Triple-tap the top header on /inkpad anytime to hide/show the magician icons for clean stealth.',
-        'iPhone note: Safari blocks silent background saving into the Photos app, so iPhone users get a crisp preview with a one-tap "Save to Photos" button (Android downloads automatically).',
+        'Silent auto-save is ON by default (no popup on spectator screen). Android Chrome downloads M01_*.jpg directly in the background into Gallery → Downloads (keep Chrome "Ask where to save files" OFF).',
+        'Mobile browsers do not allow websites to create a custom new Gallery subfolder automatically, and iPhone Safari blocks silent saves into Photos (enable the optional preview toggle if performing for iPhone).',
         'You can save up to 5 different photos (different outfits/locations) and switch instantly before any show.',
       ],
     },
@@ -634,17 +635,18 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
       effect:
         'स्पेक्टेटर /ip पर अपनी मर्ज़ी से तीनों में से कोई भी ऑप्शन चुन सकता है — InkPad (ड्रॉइंग), Notepad (टाइपिंग), या Calculator (नंबर)। वह जो भी लिखेगा/बनाएगा वह लाइव आपके बिल्कुल सेम InkPad (/inkpad) पर दिखेगा, आपकी अपलोड की गई सफ़ेद पेपर वाली फोटो पर असली हैंडराइटिंग में (नीचे छोटे अक्षरों में "by mentalist manish" के साथ) बन जाएगा, और स्पेक्टेटर के फ़ोन की गैलरी में सेव हो जाएगा!',
       howItWorks:
-        '/ip और /inkpad दोनों एक जैसे 3-मोड वाले InkPad हैं जो लाइव WebSocket से जुड़े हैं। Settings में 5 फोटो स्लॉट हैं और हर फोटो की अपनी पेपर पोज़िशन अलग सेव रहती है। Done दबाने, idle टाइमर पूरे होने या मैजिशियन के रिमोट बटन से स्याही Multiply ब्लेंड के साथ फोटो के पेपर पर जुड़कर गैलरी में डाउनलोड हो जाती है।',
+        '/ip और /inkpad दोनों एक जैसे 3-मोड वाले InkPad हैं जो लाइव WebSocket से जुड़े हैं। Settings में 5 फोटो स्लॉट हैं और हर फोटो की अपनी पेपर पोज़िशन अलग सेव रहती है। डिफ़ॉल्ट रूप से Auto Idle मोड और silent सेव ऑन है — स्पेक्टेटर के लिखना बंद करते ही बिना किसी पॉपअप के स्याही Multiply ब्लेंड के साथ फोटो के पेपर पर जुड़कर Downloads में सेव हो जाती है।',
       steps: [
         'अपने फ़ोन पर /inkpad खोलें और ऊपर सेटिंग्स आइकन पर टैप करें।',
         '5 फोटो स्लॉट में से कोई फोटो चुनें (Photo 1 पर आपकी फोटो पहले से सेट है) या नई फोटो अपलोड करें।',
         'नीले बॉक्स को ड्रैग करके सफ़ेद काग़ज़ पर सेट करें और हैंडराइटिंग स्टाइल, स्याही का रंग और नीचे वाला सिग्नेचर चेक करें।',
         'स्पेक्टेटर को /ip लिंक दें — वह अपनी मर्ज़ी से InkPad, Notepad या Calculator कुछ भी चुन सकता है।',
-        'उसकी चॉइस लाइव /inkpad पर दिखती रहेगी। Done दबाते ही (या आपके "Save to Spectator Gallery" बटन से) हैंडराइटिंग वाली फोटो उसके फ़ोन में सेव हो जाएगी।',
+        'उसकी चॉइस लाइव /inkpad पर दिखती रहेगी। लिखना रुकते ही (या Done / आपके "Save to Spectator Gallery" बटन से) फोटो बैकग्राउंड में चुपचाप सेव हो जाएगी।',
       ],
       tips: [
         'मैजिशियन वाले आइकन छुपाने/दिखाने के लिए /inkpad के हेडर पर ट्रिपल-टैप करें।',
-        'iPhone पर Safari सिक्योरिटी की वजह से चुपचाप Photos ऐप में सेव नहीं करने देता, इसलिए iPhone पर एक-टैप "Save to Photos" बटन मिलता है (Android में सीधा ऑटो-डाउनलोड हो जाता है)।',
+        'Silent auto-save डिफ़ॉल्ट रूप से ON है — स्पेक्टेटर की स्क्रीन पर कोई सेव पॉपअप नहीं आता। Android Chrome में फोटो चुपचाप M01_*.jpg नाम से Gallery → Downloads में सेव होती है (Chrome में "Ask where to save files" OFF रखें)।',
+        'मोबाइल ब्राउज़र वेबसाइट को गैलरी में अलग से नया फ़ोल्डर बनाने या iPhone Safari में चुपचाप Photos ऐप में सेव करने की अनुमति नहीं देते। iPhone पर चाहिए तो Settings में preview वाला ऑप्शन ऑन कर सकते हैं।',
         'आप 5 अलग-अलग फोटो (अलग कपड़े/जगह) पहले से सेव करके शो के पहले एक टैप में बदल सकते हैं।',
       ],
     },

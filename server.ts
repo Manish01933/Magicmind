@@ -181,13 +181,12 @@ async function startServer() {
   const inkPaperConfigPath = path.join(process.cwd(), 'data', 'inkpaper-config.json');
   const getInkPaperSlotPhotoPath = (slot: InkPaperSlotNumber) =>
     path.join(process.cwd(), 'data', `inkpaper-photo-${slot}.jpg`);
-  const defaultUploadedInkPaperPng = path.resolve(
-    __dirname,
-    'public',
-    'assets',
-    'aistudio',
-    'file_00000000ed889208a01a460d979870ac_e327d55c.png'
-  );
+  const defaultInkPaperSlotPngs: Partial<Record<InkPaperSlotNumber, string>> = {
+    1: path.resolve(__dirname, 'public', 'assets', 'aistudio', 'file_00000000ed889208a01a460d979870ac_e327d55c.png'),
+    2: path.resolve(__dirname, 'public', 'assets', 'aistudio', 'file_00000000fa5c9211a9cdb818f262c476_96ed33fd.png'),
+    3: path.resolve(__dirname, 'public', 'assets', 'aistudio', 'file_00000000792892118d4fd6ba20eb373a_65f35307.png'),
+    4: path.resolve(__dirname, 'public', 'assets', 'aistudio', 'file_000000008e409208b2502f9517238e77_386605b3.png'),
+  };
   const inkPaperHub = new InkPaperHub({
     onConfigChange: (cfg) => {
       try {
@@ -1184,9 +1183,10 @@ self.addEventListener('activate', (event) => {
     } catch {
       // fallback below
     }
-    if (slot === 1 && fs.existsSync(defaultUploadedInkPaperPng)) {
+    const defaultPng = defaultInkPaperSlotPngs[slot];
+    if (defaultPng && fs.existsSync(defaultPng)) {
       res.setHeader('Content-Type', 'image/png');
-      return res.sendFile(defaultUploadedInkPaperPng);
+      return res.sendFile(defaultPng);
     }
     return res.status(404).end();
   };

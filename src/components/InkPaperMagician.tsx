@@ -296,7 +296,7 @@ export function InkPaperMagician({ onBackToLauncher }: InkPaperMagicianProps) {
       if (res.ok) {
         const d = (await res.json()) as InkPaperPublicState;
         applyServerState(d);
-        showToast(slot === 1 ? 'Default photo restored' : `Photo ${slot} removed`);
+        showToast(slot <= 4 ? `Default Photo ${slot} restored` : `Photo ${slot} removed`);
       }
     },
     [applyServerState, showToast]

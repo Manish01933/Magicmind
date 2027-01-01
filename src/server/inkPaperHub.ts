@@ -77,7 +77,20 @@ export const DEFAULT_INKPAPER_PHOTO_URL =
 
 export const DEFAULT_INKPAPER_FOOTER = 'by mentalist manish';
 
-// Calibrated directly onto the vertical white A4 sheet held by the man in the uploaded default photo (1082x1454)
+export interface InkPaperDefaultSlotMeta {
+  url: string | null;
+  label: string;
+  alignment: {
+    paperX: number;
+    paperY: number;
+    paperWidth: number;
+    paperHeight: number;
+    paperRotationDeg: number;
+    paperSkewDeg: number;
+  };
+}
+
+// Calibrated directly onto each uploaded white paper / whiteboard / laptop screen
 export const DEFAULT_SLOT1_ALIGNMENT = {
   paperX: 0.548,
   paperY: 0.498,
@@ -87,20 +100,67 @@ export const DEFAULT_SLOT1_ALIGNMENT = {
   paperSkewDeg: 0,
 };
 
+export const DEFAULT_INKPAPER_SLOT_META: Record<InkPaperSlotNumber, InkPaperDefaultSlotMeta> = {
+  1: {
+    url: DEFAULT_INKPAPER_PHOTO_URL,
+    label: 'Paper Photo',
+    alignment: DEFAULT_SLOT1_ALIGNMENT,
+  },
+  2: {
+    url: '/assets/aistudio/file_00000000fa5c9211a9cdb818f262c476_96ed33fd.png',
+    label: 'Tripod Board',
+    alignment: {
+      paperX: 0.726,
+      paperY: 0.408,
+      paperWidth: 0.39,
+      paperHeight: 0.38,
+      paperRotationDeg: -1.5,
+      paperSkewDeg: -3.5,
+    },
+  },
+  3: {
+    url: '/assets/aistudio/file_00000000792892118d4fd6ba20eb373a_65f35307.png',
+    label: 'Laptop Screen',
+    alignment: {
+      paperX: 0.76,
+      paperY: 0.535,
+      paperWidth: 0.355,
+      paperHeight: 0.138,
+      paperRotationDeg: 0,
+      paperSkewDeg: 0,
+    },
+  },
+  4: {
+    url: '/assets/aistudio/file_000000008e409208b2502f9517238e77_386605b3.png',
+    label: 'Garden Board',
+    alignment: {
+      paperX: 0.634,
+      paperY: 0.304,
+      paperWidth: 0.422,
+      paperHeight: 0.41,
+      paperRotationDeg: 0,
+      paperSkewDeg: 0,
+    },
+  },
+  5: {
+    url: null,
+    label: 'Photo 5',
+    alignment: DEFAULT_SLOT1_ALIGNMENT,
+  },
+};
+
 export function createDefaultPhotoSlots(): InkPaperPhotoSlot[] {
-  return ([1, 2, 3, 4, 5] as InkPaperSlotNumber[]).map((slot) => ({
-    slot,
-    label: `Photo ${slot}`,
-    hasCustomPhoto: false,
-    defaultUrl: slot === 1 ? DEFAULT_INKPAPER_PHOTO_URL : null,
-    version: 1,
-    paperX: DEFAULT_SLOT1_ALIGNMENT.paperX,
-    paperY: DEFAULT_SLOT1_ALIGNMENT.paperY,
-    paperWidth: DEFAULT_SLOT1_ALIGNMENT.paperWidth,
-    paperHeight: DEFAULT_SLOT1_ALIGNMENT.paperHeight,
-    paperRotationDeg: slot === 1 ? DEFAULT_SLOT1_ALIGNMENT.paperRotationDeg : 0,
-    paperSkewDeg: 0,
-  }));
+  return ([1, 2, 3, 4, 5] as InkPaperSlotNumber[]).map((slot) => {
+    const meta = DEFAULT_INKPAPER_SLOT_META[slot];
+    return {
+      slot,
+      label: meta.label,
+      hasCustomPhoto: false,
+      defaultUrl: meta.url,
+      version: 1,
+      ...meta.alignment,
+    };
+  });
 }
 
 export const DEFAULT_INKPAPER_CONFIG: InkPaperConfig = {
@@ -117,9 +177,9 @@ export const DEFAULT_INKPAPER_CONFIG: InkPaperConfig = {
   opacity: 0.92,
   blurPx: 0.35,
   blendMode: 'multiply',
-  saveMode: 'on_done',
-  idleSaveDelaySec: 3.5,
-  showSavedPreview: true,
+  saveMode: 'auto_idle',
+  idleSaveDelaySec: 2.5,
+  showSavedPreview: false,
   useCustomPhoto: false,
   photoVersion: 1,
   calcTheme: 'auto',
@@ -239,11 +299,25 @@ export class InkPaperHub {
   ): void {
     const merged = this.mergeConfig(patch);
     if (customPhotoExists) {
-      merged.photoSlots = merged.photoSlots.map((s) => ({
-        ...s,
-        hasCustomPhoto: customPhotoExists(s.slot),
-        defaultUrl: s.slot === 1 ? DEFAULT_INKPAPER_PHOTO_URL : null,
-      }));
+      merged.photoSlots = merged.photoSlots.map((s) => {
+        const meta = DEFAULT_INKPAPER_SLOT_META[s.slot];
+        const hasCustom = customPhotoExists(s.slot);
+        // Apply freshly calibrated built-in alignment when a slot has no custom photo and matches old Slot 1 fallback
+        const looksUntouchedFallback =
+          !hasCustom &&
+          s.slot !== 1 &&
+          meta.url !== null &&
+          Math.abs(s.paperX - DEFAULT_SLOT1_ALIGNMENT.paperX) < 0.001 &&
+          Math.abs(s.paperY - DEFAULT_SLOT1_ALIGNMENT.paperY) < 0.001 &&
+          Math.abs(s.paperWidth - DEFAULT_SLOT1_ALIGNMENT.paperWidth) < 0.001;
+        return {
+          ...s,
+          label: !hasCustom && meta.url && s.label === `Photo ${s.slot}` ? meta.label : s.label,
+          hasCustomPhoto: hasCustom,
+          defaultUrl: meta.url,
+          ...(looksUntouchedFallback ? meta.alignment : {}),
+        };
+      });
     }
     // Sync top-level photo box with active slot
     const active = merged.photoSlots.find((s) => s.slot === merged.activeSlot) ?? merged.photoSlots[0];
@@ -263,11 +337,12 @@ export class InkPaperHub {
 
   getSlotPhotoUrl(slot: InkPaperSlotNumber): string | null {
     const entry = this.config.photoSlots.find((s) => s.slot === slot);
-    if (!entry) return slot === 1 ? DEFAULT_INKPAPER_PHOTO_URL : null;
+    const defaultUrl = DEFAULT_INKPAPER_SLOT_META[slot]?.url ?? null;
+    if (!entry) return defaultUrl;
     if (entry.hasCustomPhoto) {
       return `/api/inkpaper/photo/${slot}?v=${entry.version}`;
     }
-    return entry.defaultUrl;
+    return entry.defaultUrl ?? defaultUrl;
   }
 
   getPhotoUrl(): string {
@@ -342,7 +417,7 @@ export class InkPaperHub {
             : existing.label,
         hasCustomPhoto:
           typeof inc.hasCustomPhoto === 'boolean' ? inc.hasCustomPhoto : existing.hasCustomPhoto,
-        defaultUrl: existing.slot === 1 ? DEFAULT_INKPAPER_PHOTO_URL : null,
+        defaultUrl: DEFAULT_INKPAPER_SLOT_META[existing.slot]?.url ?? null,
         version:
           typeof inc.version === 'number' && Number.isFinite(inc.version)
             ? Math.max(1, Math.floor(inc.version))
@@ -513,13 +588,15 @@ export class InkPaperHub {
     const slot = sanitizeSlot(rawSlot, this.config.activeSlot);
     const nextSlots = this.config.photoSlots.map((s) => {
       if (s.slot !== slot) return { ...s };
-      if (slot === 1) {
+      const meta = DEFAULT_INKPAPER_SLOT_META[slot];
+      if (meta.url) {
         return {
           ...s,
+          label: meta.label,
           hasCustomPhoto: false,
-          defaultUrl: DEFAULT_INKPAPER_PHOTO_URL,
+          defaultUrl: meta.url,
           version: s.version + 1,
-          ...DEFAULT_SLOT1_ALIGNMENT,
+          ...meta.alignment,
         };
       }
       return {
