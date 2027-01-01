@@ -361,7 +361,7 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
         'Open /n on the spectator phone (they see Doodle/Notes—never the magician panel).',
         'Open /notes on your phone (only Reveal & Settings views appear).',
         'Let the spectator draw, write, or speak anything freely.',
-        'Lock your screen or press your earbud/remote button to hear the exact doodle/word spoken in a natural human voice.',
+        'Tap "Lock Screen" to arm Bluetooth earbuds, then either (1) double-tap the locked black display OR (2) touch your Bluetooth earbud button to hear the exact written/drawn value in a genuine human voice.',
       ],
       tips: [
         'Make sure your Bluetooth earbud is paired before starting so voice reveals stay completely private.',
@@ -380,7 +380,7 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
         'स्पेक्टेटर के फ़ोन में /n खोलें (उन्हें सिर्फ़ डूडल/नोट्स दिखेगा)।',
         'अपने फ़ोन में /notes खोलें (आपको सिर्फ़ रिवील स्क्रीन और सेटिंग्स मिलेंगी)।',
         'स्पेक्टेटर से फ्री चॉइस से कुछ भी ड्रॉ करवाएँ या लिखवाएँ।',
-        'स्क्रीन लॉक करें या इयरबड/स्पेयर बटन दबाएँ — कान में तुरंत असली आवाज़ में वही शब्द/आकृति सुनाई देगी।',
+        '"Lock Screen" दबाएँ — फिर (1) लॉक ब्लैक स्क्रीन पर 2 बार टच (Double-Tap) करें या (2) ब्लूटूथ इयरबड बटन टच करें, तुरंत असली इंसान जैसी आवाज़ में वही शब्द/आकृति कान में सुनाई देगी।',
       ],
       tips: [
         'शो से पहले ब्लूटूथ इयरबड कनेक्ट करके एक बार आवाज़ की वॉल्यूम चेक कर लें।',

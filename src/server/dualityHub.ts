@@ -124,17 +124,23 @@ export interface DualityPublicState {
 export const DUALITY_GARDEN_VIDEO_URL = '/assets/aistudio/gemini_generated_video__5__6a7f55a1.mp4';
 export const DUALITY_MARKER_VIDEO_URL = '/assets/aistudio/gemini_generated_video__4__555c3454.mp4';
 export const DUALITY_STUDIO_VIDEO_URL = '/assets/aistudio/gemini_generated_video__3__637b9062.mp4';
+export const DUALITY_NOTEBOOK_VIDEO_URL = '/assets/aistudio/gemini_generated_video__6__e7f37c5e.mp4';
+export const DUALITY_GARDEN_TRIPOD_VIDEO_URL = '/assets/aistudio/gemini_generated_video__9__fcf8bad1.mp4';
 
 export type DualityPresetId =
   | 'garden_marker'
   | 'studio_marker'
   | 'studio_board'
+  | 'notebook_punjabi'
+  | 'garden_tripod'
   | 'shelf_static'
   | 'hand_held';
 export const VALID_DUALITY_PRESET_IDS: DualityPresetId[] = [
   'garden_marker',
   'studio_marker',
   'studio_board',
+  'notebook_punjabi',
+  'garden_tripod',
   'shelf_static',
   'hand_held',
 ];
@@ -242,6 +248,98 @@ export const DUALITY_STUDIO_CONFIG: DualityConfig = {
   useCustomVideo: true,
   customVideoUrl: DUALITY_STUDIO_VIDEO_URL,
   customVideoName: 'Studio Easel Board (Locked)',
+  videoDurationSec: 10.03,
+  secondaryTextEnabled: false,
+  headerLabel: 'THIS IS YOUR NUMBER',
+  transmitterVibration: 'strong',
+  spectatorMode: 'calculator',
+  calculatorTheme: 'auto',
+  afterVanishAction: 'google_replace',
+  shatterAfterVideoEndSec: 0.7,
+  showFakeGallery: true,
+  galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  openerMode: 'calculator',
+  mirrorCalcToSpectator: true,
+  hiddenPresetIds: [],
+  keyframes: [],
+};
+
+export const DUALITY_NOTEBOOK_CONFIG: DualityConfig = {
+  revealStartSec: 0,
+  revealEndSec: 10.03,
+  overlayX: 0.855,
+  overlayY: 0.775,
+  overlayWidth: 0.23,
+  overlayRotationDeg: -4.2,
+  overlaySkewDeg: 0,
+  fontSize: 92,
+  fontStyle: 'handwriting',
+  inkColor: '#162547',
+  blendMode: 'multiply',
+  opacity: 0.88,
+  blurPx: 0.3,
+  revealAnimation: 'instant',
+  drawDurationSec: 0.9,
+  aspectMode: 'portrait',
+  playerSkin: 'gallery',
+  autoPlayOnStart: false,
+  loopVideo: false,
+  useCustomVideo: true,
+  customVideoUrl: DUALITY_NOTEBOOK_VIDEO_URL,
+  customVideoName: 'Notebook (Punjabi)',
+  videoDurationSec: 10.03,
+  secondaryTextEnabled: false,
+  headerLabel: 'THIS IS YOUR NUMBER',
+  transmitterVibration: 'strong',
+  spectatorMode: 'calculator',
+  calculatorTheme: 'auto',
+  afterVanishAction: 'google_replace',
+  shatterAfterVideoEndSec: 0.7,
+  showFakeGallery: true,
+  galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  openerMode: 'calculator',
+  mirrorCalcToSpectator: true,
+  hiddenPresetIds: [],
+  keyframes: [
+    { timeSec: 0.0, x: 0.814, y: 0.659, rotationDeg: -5.5, scale: 0.88, scaleX: 1 },
+    { timeSec: 1.0, x: 0.831, y: 0.68, rotationDeg: -5.2, scale: 0.93, scaleX: 1 },
+    { timeSec: 2.0, x: 0.853, y: 0.705, rotationDeg: -4.8, scale: 0.98, scaleX: 1 },
+    { timeSec: 3.0, x: 0.861, y: 0.741, rotationDeg: -4.5, scale: 1.02, scaleX: 1 },
+    { timeSec: 4.0, x: 0.858, y: 0.773, rotationDeg: -4.2, scale: 1.04, scaleX: 1 },
+    { timeSec: 5.0, x: 0.864, y: 0.791, rotationDeg: -4.0, scale: 1.05, scaleX: 1 },
+    { timeSec: 6.0, x: 0.864, y: 0.795, rotationDeg: -4.0, scale: 1.05, scaleX: 1 },
+    { timeSec: 7.0, x: 0.864, y: 0.791, rotationDeg: -4.0, scale: 1.05, scaleX: 1 },
+    { timeSec: 8.0, x: 0.858, y: 0.785, rotationDeg: -4.1, scale: 1.04, scaleX: 1 },
+    { timeSec: 9.0, x: 0.85, y: 0.772, rotationDeg: -4.2, scale: 1.03, scaleX: 1 },
+    { timeSec: 10.03, x: 0.85, y: 0.758, rotationDeg: -4.2, scale: 1.02, scaleX: 1 },
+  ],
+};
+
+export const DUALITY_GARDEN_TRIPOD_CONFIG: DualityConfig = {
+  revealStartSec: 0,
+  revealEndSec: 10.03,
+  overlayX: 0.78,
+  overlayY: 0.408,
+  overlayWidth: 0.32,
+  overlayRotationDeg: 0.8,
+  overlaySkewDeg: 0,
+  fontSize: 112,
+  fontStyle: 'marker',
+  inkColor: '#162547',
+  blendMode: 'multiply',
+  opacity: 0.9,
+  blurPx: 0.35,
+  revealAnimation: 'instant',
+  drawDurationSec: 0.9,
+  aspectMode: 'portrait',
+  playerSkin: 'gallery',
+  autoPlayOnStart: false,
+  loopVideo: false,
+  useCustomVideo: true,
+  customVideoUrl: DUALITY_GARDEN_TRIPOD_VIDEO_URL,
+  customVideoName: 'Garden Tripod (Hindi)',
   videoDurationSec: 10.03,
   secondaryTextEnabled: false,
   headerLabel: 'THIS IS YOUR NUMBER',
@@ -521,6 +619,8 @@ export const DUALITY_VIDEO_PRESETS: DualityVideoPresetItem[] = [
   { id: 'garden_marker', label: 'Garden', config: DUALITY_GARDEN_CONFIG },
   { id: 'studio_marker', label: 'Studio Marker', config: DUALITY_MARKER_CONFIG },
   { id: 'studio_board', label: 'Studio Board', config: DUALITY_STUDIO_CONFIG },
+  { id: 'notebook_punjabi', label: 'Notebook (PA)', config: DUALITY_NOTEBOOK_CONFIG },
+  { id: 'garden_tripod', label: 'Garden Tripod', config: DUALITY_GARDEN_TRIPOD_CONFIG },
   { id: 'shelf_static', label: 'Shelf Video', config: DUALITY_STATIC_CONFIG },
   { id: 'hand_held', label: 'Hand-Held', config: DUALITY_BOARD_CONFIG },
 ];

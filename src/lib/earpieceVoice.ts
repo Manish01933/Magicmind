@@ -286,14 +286,38 @@ export async function fetchHumanTtsUrl(
   return res.url;
 }
 
+const TINY_SILENT_WAV =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 /**
  * Unlocks HTML5 audio playback inside a user gesture so subsequent Bluetooth/wired/earbud
- * MP3 whispers never get blocked by mobile browser autoplay policies.
+ * WAV whispers never get blocked by mobile browser autoplay policies.
  */
 export function primeHumanAudioElement(existing: HTMLAudioElement | null): HTMLAudioElement {
   const audio = existing || new Audio();
   audio.preload = 'auto';
   audio.setAttribute('playsinline', 'true');
+  if (!audio.dataset.unlocked) {
+    audio.dataset.unlocked = '1';
+    try {
+      const prevSrc = audio.getAttribute('src');
+      if (!prevSrc) {
+        audio.src = TINY_SILENT_WAV;
+        audio.volume = 0.01;
+        const p = audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            audio.pause();
+            audio.currentTime = 0;
+          }).catch(() => {
+            delete audio.dataset.unlocked;
+          });
+        }
+      }
+    } catch {
+      delete audio.dataset.unlocked;
+    }
+  }
   return audio;
 }
 
@@ -317,8 +341,9 @@ export function playHumanAudioClip(
       audio.pause();
       audio.src = src;
       audio.volume = Math.max(0.05, Math.min(1, volume));
-      audio.playbackRate = Math.max(0.7, Math.min(1.35, rate));
-      // Keep natural human vocal pitch when slowing down or speeding up
+      // Keep natural 1.0x rate near default so mobile Bluetooth stacks never add robotic phase warp
+      const safeRate = Math.abs(rate - 1.0) <= 0.08 ? 1.0 : Math.max(0.75, Math.min(1.3, rate));
+      audio.playbackRate = safeRate;
       const pitchAudio = audio as HTMLAudioElement & {
         preservesPitch?: boolean;
         webkitPreservesPitch?: boolean;

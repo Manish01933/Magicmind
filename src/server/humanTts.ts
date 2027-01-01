@@ -20,11 +20,11 @@ export const HUMAN_TTS_STYLES: ReadonlyArray<HumanTtsStyle> = [
 
 const STYLE_PROMPTS: Record<HumanTtsStyle, string> = {
   calm_whisper:
-    'Speak very naturally, softly, warmly, and clearly like a real human gently whispering right into a close friend’s ear. Use a relaxed, intimate tone with organic pacing and natural pauses wherever dots or commas appear. Never sound robotic, stiff, or like an announcer.',
+    'Speak like a real person talking very softly and privately right beside a close friend—low, calm, intimate, warm, and completely natural with crisp consonants so every word is easy to hear in an earbud. Do not force harsh breathy hiss or robotic flatness.',
   natural_friend:
-    'Speak warmly, casually, and effortlessly like a real friend quietly telling you an answer in person. Keep natural human inflection, soft breathiness, and relaxed pauses at dots or commas. Never sound robotic or scripted.',
+    'Speak like an ordinary real human quietly telling a friend an answer in person. Warm, relaxed, everyday conversational tone with natural chest resonance, gentle inflection, and clear pacing at commas or dots. Sound completely authentic, never like a narrator, AI, or announcer.',
   clear_studio:
-    'Speak with crisp, warm, lifelike human clarity and smooth conversational intonation. Pause cleanly where dots or commas appear. Sound completely human and approachable, never robotic.',
+    'Speak with warm, lifelike, relaxed human clarity and smooth conversational intonation. Pause naturally where dots or commas appear. Sound genuinely human and calm, never stiff or robotic.',
 };
 
 const LANG_LABEL: Record<HumanTtsLanguage, string> = {
@@ -124,12 +124,14 @@ async function callGeminiTts(params: {
   style: HumanTtsStyle;
 }): Promise<Buffer> {
   const styleInstruction = STYLE_PROMPTS[params.style];
+  const hasDevanagari = /[\u0900-\u097F]/.test(params.text);
+  const effectiveLang: HumanTtsLanguage = hasDevanagari ? 'hi-IN' : params.lang;
   const langAccentHint =
-    params.lang === 'hi-IN'
-      ? 'Use a natural, warm Indian Hindi / Hinglish accent.'
-      : params.lang === 'en-IN'
-        ? 'Use a natural, warm, soft Indian English accent.'
-        : 'Use a natural, warm neutral American English accent.';
+    effectiveLang === 'hi-IN'
+      ? 'Use a genuine, warm, everyday Indian Hindi / Hinglish speaking voice.'
+      : effectiveLang === 'en-IN'
+        ? 'Use a genuine, warm, everyday Indian English speaking voice.'
+        : 'Use a genuine, warm, relaxed conversational English speaking voice.';
 
   const interaction = await params.ai.interactions.create({
     model: 'gemini-3.8-flash-lite-tts',
@@ -149,7 +151,7 @@ async function callGeminiTts(params: {
     generation_config: {
       speech_config: [
         {
-          language: LANG_LABEL[params.lang],
+          language: LANG_LABEL[effectiveLang],
           voice: params.voice,
         },
       ],

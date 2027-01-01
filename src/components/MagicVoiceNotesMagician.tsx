@@ -130,7 +130,22 @@ function loadSavedNotesConfig(): VoiceNotesConfig {
     const raw = window.localStorage.getItem(SAVED_NOTES_CONFIG_KEY);
     if (!raw) return { ...DEFAULT_VOICE_NOTES_CONFIG };
     const parsed = JSON.parse(raw) as Partial<VoiceNotesConfig>;
-    return { ...DEFAULT_VOICE_NOTES_CONFIG, ...parsed };
+    return {
+      ...DEFAULT_VOICE_NOTES_CONFIG,
+      ...parsed,
+      // Keep real human Gemini HD voice cleanly tuned if user previously had default device/0.92 settings
+      voiceEngine: parsed.voiceEngine === 'device' ? 'device' : 'human_hd',
+      voiceStyle:
+        parsed.voiceStyle === 'calm_whisper' ||
+        parsed.voiceStyle === 'natural_friend' ||
+        parsed.voiceStyle === 'clear_studio'
+          ? parsed.voiceStyle
+          : 'natural_friend',
+      speechRate:
+        typeof parsed.speechRate === 'number' && Number.isFinite(parsed.speechRate)
+          ? parsed.speechRate
+          : 1.0,
+    };
   } catch {
     return { ...DEFAULT_VOICE_NOTES_CONFIG };
   }
@@ -198,17 +213,26 @@ export function MagicVoiceNotesMagician({
   earpieceArmedRef.current = earpieceArmed;
   const latestWhisperRef = useRef<VoiceNotesWhisperEvent | null>(null);
   const hubDoodleTextRef = useRef<string>('');
+  const typedNoteText =
+    hubState.session?.magicianPeakNote?.trim() ||
+    hubState.session?.spectatorTyped?.trim() ||
+    hubState.session?.lines?.join(', ').trim() ||
+    '';
   hubDoodleTextRef.current =
     hubState.doodle?.aiRecognized && hubState.doodle?.spokenSummary
       ? hubState.doodle.spokenSummary
       : hubState.doodle?.writtenText ||
         (hubState.doodle?.aiStatus === 'pending'
           ? ''
-          : hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || '');
+          : hubState.doodle?.spokenSummary || hubState.doodle?.primaryLabel || '') ||
+        typedNoteText;
   const revealDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lockHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lockHoldOriginRef = useRef<{ x: number; y: number } | null>(null);
   const lockDidLongPressRef = useRef<boolean>(false);
+  const lockLastTapAtRef = useRef<number>(0);
+  const lockDoubleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prefetchedTextRef = useRef<string>('');
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   voicesRef.current = availableVoices;
 
@@ -332,7 +356,7 @@ export function MagicVoiceNotesMagician({
       const useHumanHd = (cfg.voiceEngine || 'human_hd') === 'human_hd';
       const ttsOptions = {
         voice: (cfg.humanVoice || 'Kore') as VoiceNotesHumanVoice,
-        style: (cfg.voiceStyle || 'calm_whisper') as VoiceNotesVoiceStyle,
+        style: (cfg.voiceStyle || 'natural_friend') as VoiceNotesVoiceStyle,
       };
 
       const waitMs = (ms: number) =>
@@ -354,7 +378,7 @@ export function MagicVoiceNotesMagician({
             const u = new SpeechSynthesisUtterance(chunk);
             u.lang = voice?.lang || cfg.language;
             if (voice) u.voice = voice;
-            u.rate = cfg.speechRate || 0.92;
+            u.rate = cfg.speechRate || 1.0;
             u.pitch = 1.0;
             u.volume = cfg.speechVolume ?? 0.95;
             u.onend = () => resolve();
@@ -364,6 +388,18 @@ export function MagicVoiceNotesMagician({
             resolve();
           }
         });
+
+      const keepMediaSessionAlive = () => {
+        if (earpieceArmedRef.current) {
+          try {
+            if (typeof navigator !== 'undefined' && navigator.mediaSession) {
+              navigator.mediaSession.playbackState = 'playing';
+            }
+          } catch {
+            // ignore
+          }
+        }
+      };
 
       const runQueue = async () => {
         if (useHumanHd && naturalScript) {
@@ -378,7 +414,7 @@ export function MagicVoiceNotesMagician({
           if (result.url) {
             setVoiceError(null);
             if (cfg.leadChime !== false) {
-              await waitMs(140);
+              await waitMs(120);
               if (queueTokenRef.current !== myToken) return;
             }
             for (let round = 0; round < repeat; round++) {
@@ -387,17 +423,18 @@ export function MagicVoiceNotesMagician({
               const ok = await playHumanAudioClip(
                 humanAudioRef.current,
                 result.url,
-                cfg.speechRate || 0.92,
+                cfg.speechRate || 1.0,
                 cfg.speechVolume ?? 0.95
               );
               if (!ok) {
-                setVoiceError('Audio playback blocked — tap Start Earbuds or Test Voice once.');
+                setVoiceError('Audio playback blocked — tap Start Earbuds or Lock Screen once.');
                 break;
               }
               if (round + 1 < repeat && queueTokenRef.current === myToken) {
                 await waitMs(650);
               }
             }
+            keepMediaSessionAlive();
             return;
           }
 
@@ -406,7 +443,7 @@ export function MagicVoiceNotesMagician({
           }
         }
 
-        if (cfg.leadChime !== false) await waitMs(140);
+        if (cfg.leadChime !== false) await waitMs(120);
         for (let round = 0; round < repeat; round++) {
           for (let idx = 0; idx < chunks.length; idx++) {
             if (queueTokenRef.current !== myToken) return;
@@ -418,6 +455,7 @@ export function MagicVoiceNotesMagician({
             await waitMs(650);
           }
         }
+        keepMediaSessionAlive();
       };
 
       void runQueue();
@@ -438,20 +476,23 @@ export function MagicVoiceNotesMagician({
     }
     humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
     try {
-      navigator.vibrate?.(55);
+      navigator.vibrate?.([45, 30, 45]);
     } catch {
       // ignore
     }
     if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
     revealDelayTimerRef.current = setTimeout(() => {
       speakWhisperText(text);
-    }, 220);
+    }, 60);
   }, [speakWhisperText]);
 
   const { startMediaLoop, stopMediaLoop } = useFinalRevealTriggers({
     active: earpieceArmed || lockRevealOpen,
     allowArrowUp: lockRevealOpen,
-    onReveal: triggerManualDoodleReveal,
+    onReveal: () => {
+      triggerManualDoodleReveal();
+      startMediaLoop();
+    },
   });
 
   const handleIncomingDoodleWhisper = useCallback(
@@ -475,14 +516,14 @@ export function MagicVoiceNotesMagician({
         if (script) {
           void fetchHumanTtsWithStatus(script, cfg.language, {
             voice: (cfg.humanVoice || 'Kore') as VoiceNotesHumanVoice,
-            style: (cfg.voiceStyle || 'calm_whisper') as VoiceNotesVoiceStyle,
+            style: (cfg.voiceStyle || 'natural_friend') as VoiceNotesVoiceStyle,
           });
         }
       }
 
       if (!earpieceArmedRef.current) return;
 
-      const trigMode = cfg.earpieceTriggerMode || 'on_pause_and_erase';
+      const trigMode = cfg.earpieceTriggerMode || 'manual_reveal';
       if (trigMode === 'manual_reveal') return;
       if (trigMode === 'erase_only' && ev.trigger !== 'erase') return;
 
@@ -490,6 +531,27 @@ export function MagicVoiceNotesMagician({
     },
     [speakWhisperText]
   );
+
+  // Pre-warm natural human Gemini TTS whenever typed note or doodle text updates so earbud/double-tap fires with zero delay
+  useEffect(() => {
+    const clean = (hubDoodleTextRef.current || '').trim();
+    if (!clean || clean === prefetchedTextRef.current) return;
+    const cfg = configRef.current;
+    if ((cfg.voiceEngine || 'human_hd') !== 'human_hd') return;
+    prefetchedTextRef.current = clean;
+    const script = buildNaturalSpeechScript(
+      clean,
+      cfg.wordsSpeakMode || 'full_word',
+      cfg.numbersSpeakMode || 'digits',
+      cfg.chunkPauseMs ?? 380
+    );
+    if (script) {
+      void fetchHumanTtsWithStatus(script, cfg.language, {
+        voice: (cfg.humanVoice || 'Kore') as VoiceNotesHumanVoice,
+        style: (cfg.voiceStyle || 'natural_friend') as VoiceNotesVoiceStyle,
+      });
+    }
+  }, [hubState.doodle, hubState.session]);
 
   const toggleEarpieceArmed = useCallback(() => {
     if (earpieceArmed) {
@@ -527,7 +589,7 @@ export function MagicVoiceNotesMagician({
     if (osc) keepAliveOscRef.current = osc;
     prefetchCommonHumanDigits(configRef.current.language, {
       voice: (configRef.current.humanVoice || 'Kore') as VoiceNotesHumanVoice,
-      style: (configRef.current.voiceStyle || 'calm_whisper') as VoiceNotesVoiceStyle,
+      style: (configRef.current.voiceStyle || 'natural_friend') as VoiceNotesVoiceStyle,
     });
     speakWhisperText('Ready', 1, true);
   }, [earpieceArmed, speakWhisperText, startMediaLoop, stopMediaLoop]);
@@ -675,6 +737,7 @@ export function MagicVoiceNotesMagician({
       if (queueTimerRef.current) clearTimeout(queueTimerRef.current);
       if (revealDelayTimerRef.current) clearTimeout(revealDelayTimerRef.current);
       if (lockHoldTimerRef.current) clearTimeout(lockHoldTimerRef.current);
+      if (lockDoubleTapTimerRef.current) clearTimeout(lockDoubleTapTimerRef.current);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (configDebounceRef.current) clearTimeout(configDebounceRef.current);
       listeningRef.current = false;
@@ -977,6 +1040,7 @@ export function MagicVoiceNotesMagician({
           : latestWhisper?.text ||
             hubState.doodle?.spokenSummary ||
             hubState.doodle?.primaryLabel ||
+            typedNoteText ||
             '';
 
   if (lockRevealOpen) {
@@ -1003,11 +1067,11 @@ export function MagicVoiceNotesMagician({
           setHoldingLockExit(true);
           lockHoldTimerRef.current = setTimeout(() => {
             lockDidLongPressRef.current = true;
+            lockLastTapAtRef.current = 0;
             clearLockExitHold();
             vibratePocket([60, 40, 90], true);
             setLockRevealOpen(false);
-            exitEdgeFullscreen();
-          }, 650);
+          }, 700);
         }}
         onPointerMove={(e) => {
           if (!lockHoldOriginRef.current) return;
@@ -1023,8 +1087,22 @@ export function MagicVoiceNotesMagician({
         onPointerUp={() => {
           const hadValidTap = Boolean(lockHoldOriginRef.current) && !lockDidLongPressRef.current;
           clearLockExitHold();
-          if (hadValidTap) {
+          if (!hadValidTap) return;
+          const now = Date.now();
+          if (now - lockLastTapAtRef.current <= 480) {
+            // Double-tap on Lock Screen -> Activate trick & speak to Bluetooth earbud!
+            lockLastTapAtRef.current = 0;
+            if (lockDoubleTapTimerRef.current) {
+              clearTimeout(lockDoubleTapTimerRef.current);
+              lockDoubleTapTimerRef.current = null;
+            }
             triggerManualDoodleReveal();
+          } else {
+            lockLastTapAtRef.current = now;
+            if (lockDoubleTapTimerRef.current) clearTimeout(lockDoubleTapTimerRef.current);
+            lockDoubleTapTimerRef.current = setTimeout(() => {
+              lockLastTapAtRef.current = 0;
+            }, 520);
           }
         }}
         onPointerCancel={clearLockExitHold}
@@ -1176,19 +1254,44 @@ export function MagicVoiceNotesMagician({
                 <button
                   type="button"
                   onClick={() => {
+                    // Auto-arm Bluetooth earbud & unlock real human audio playback inside user gesture
+                    if (!earpieceArmedRef.current) {
+                      setEarpieceArmed(true);
+                      earpieceArmedRef.current = true;
+                    }
                     humanAudioRef.current = primeHumanAudioElement(humanAudioRef.current);
                     startMediaLoop();
+                    if (!keepAliveOscRef.current) {
+                      const { ctx, osc } = startEarpieceKeepAlive(audioCtxRef.current);
+                      audioCtxRef.current = ctx;
+                      if (osc) keepAliveOscRef.current = osc;
+                    }
+                    const currentVal = (hubDoodleTextRef.current || '').trim();
+                    if (currentVal && (configRef.current.voiceEngine || 'human_hd') === 'human_hd') {
+                      const script = buildNaturalSpeechScript(
+                        currentVal,
+                        configRef.current.wordsSpeakMode || 'full_word',
+                        configRef.current.numbersSpeakMode || 'digits',
+                        configRef.current.chunkPauseMs ?? 380
+                      );
+                      if (script) {
+                        void fetchHumanTtsWithStatus(script, configRef.current.language, {
+                          voice: (configRef.current.humanVoice || 'Kore') as VoiceNotesHumanVoice,
+                          style: (configRef.current.voiceStyle || 'natural_friend') as VoiceNotesVoiceStyle,
+                        });
+                      }
+                    }
                     requestEdgeFullscreen();
                     setLockRevealOpen(true);
                   }}
                   className="min-h-[42px] px-2.5 rounded-xl bg-slate-950 border border-slate-600 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
                 >
                   <Lock className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Lock 1-Tap</span>
+                  <span>Lock Screen</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => speakWhisperText('786', 1)}
+                  onClick={() => speakWhisperText(latestRevealText || 'Manish', 1)}
                   className="min-h-[42px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white inline-flex items-center justify-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
@@ -1208,7 +1311,7 @@ export function MagicVoiceNotesMagician({
                 </div>
               )}
               <p className="text-[11px] text-slate-400 leading-snug">
-                1) <strong>Start Earbuds</strong> dabao → 2) <strong>Lock 1-Tap</strong> se screen lock karo → 3) Spectator ke confirm karne par <strong>Volume Up / Headset / Earbuds / 1-Tap</strong> dabao → halki vibration ke baad exact value real human voice mein bolega.
+                2 Activate Triggers: 1) <strong>Lock Screen</strong> par <strong>2 baar touch (Double-Tap)</strong> → 2) <strong>Bluetooth Earbud button touch</strong> karein → spectator ne jo bhi likha/draw kiya hai, genuine real human voice mein seedha aapke earbud tak jayega! (Unlock: screen ko press-hold karein.)
               </p>
             </section>
 
@@ -1436,10 +1539,10 @@ export function MagicVoiceNotesMagician({
                     }
                     className="w-full min-h-[38px] rounded-xl bg-slate-950 border border-slate-800 px-3 text-xs text-white"
                   >
-                    <option value="manual_reveal">Final Reveal Only (+ 1-Tap / Headset / Earbuds)</option>
-                    <option value="on_pause_and_erase">After Pause &amp; On Erase (+ 1-Tap / Headset / Earbuds)</option>
-                    <option value="erase_only">Erase Only (+ 1-Tap / Headset / Earbuds)</option>
-                    <option value="live_every_stroke">Live Every Stroke (+ 1-Tap / Headset / Earbuds)</option>
+                    <option value="manual_reveal">Final Reveal Only (Double-Tap Lock / Earbud Touch)</option>
+                    <option value="on_pause_and_erase">After Pause &amp; On Erase (+ Double-Tap / Earbud)</option>
+                    <option value="erase_only">Erase Only (+ Double-Tap / Earbud)</option>
+                    <option value="live_every_stroke">Live Every Stroke (+ Double-Tap / Earbud)</option>
                   </select>
                 </label>
 
@@ -1481,7 +1584,7 @@ export function MagicVoiceNotesMagician({
                   <label className="space-y-1.5 block">
                     <span className="text-slate-300">Voice Delivery Style</span>
                     <select
-                      value={hubState.config.voiceStyle || 'calm_whisper'}
+                      value={hubState.config.voiceStyle || 'natural_friend'}
                       onChange={(e) => {
                         setVoiceError(null);
                         updateConfig({ voiceStyle: e.target.value as VoiceNotesVoiceStyle });
@@ -1610,9 +1713,9 @@ export function MagicVoiceNotesMagician({
               </div>
 
               <p className="text-[11px] text-amber-300/90 leading-snug">
-                Sabhi options mein final reveal ke liye <strong>Lock 1-Tap</strong>,{' '}
-                <strong>Bluetooth headset / earbuds</strong>, ya <strong>wired headphone button</strong>{' '}
-                (ya Volume Up) dabate hi halki vibration ke baad exact AI value bolega.
+                Sabhi options mein final reveal ke liye <strong>Lock Screen par Double-Tap (2 baar touch)</strong>{' '}
+                ya <strong>Bluetooth earbud / headset button</strong> dabate hi genuine human voice mein seedha
+                aapke earbud par bolega (jo bhi spectator ne likha ya draw kiya hai).
               </p>
 
               {(hubState.config.voiceEngine || 'human_hd') === 'device' && (
