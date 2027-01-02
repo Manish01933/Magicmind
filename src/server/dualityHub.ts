@@ -126,6 +126,7 @@ export const DUALITY_MARKER_VIDEO_URL = '/assets/aistudio/gemini_generated_video
 export const DUALITY_STUDIO_VIDEO_URL = '/assets/aistudio/gemini_generated_video__3__637b9062.mp4';
 export const DUALITY_NOTEBOOK_VIDEO_URL = '/assets/aistudio/gemini_generated_video__6__e7f37c5e.mp4';
 export const DUALITY_GARDEN_TRIPOD_VIDEO_URL = '/assets/aistudio/gemini_generated_video__9__fcf8bad1.mp4';
+export const DUALITY_VELVET_REVEAL_VIDEO_URL = '/assets/aistudio/gemini_generated_video__10__77633177.mp4';
 
 export type DualityPresetId =
   | 'garden_marker'
@@ -133,6 +134,7 @@ export type DualityPresetId =
   | 'studio_board'
   | 'notebook_punjabi'
   | 'garden_tripod'
+  | 'velvet_reveal'
   | 'shelf_static'
   | 'hand_held';
 export const VALID_DUALITY_PRESET_IDS: DualityPresetId[] = [
@@ -141,6 +143,7 @@ export const VALID_DUALITY_PRESET_IDS: DualityPresetId[] = [
   'studio_board',
   'notebook_punjabi',
   'garden_tripod',
+  'velvet_reveal',
   'shelf_static',
   'hand_held',
 ];
@@ -355,6 +358,55 @@ export const DUALITY_GARDEN_TRIPOD_CONFIG: DualityConfig = {
   mirrorCalcToSpectator: true,
   hiddenPresetIds: [],
   keyframes: [],
+};
+
+export const DUALITY_VELVET_REVEAL_CONFIG: DualityConfig = {
+  revealStartSec: 3.18,
+  revealEndSec: 10.0,
+  overlayX: 0.258,
+  overlayY: 0.402,
+  overlayWidth: 0.36,
+  overlayRotationDeg: 0.25,
+  overlaySkewDeg: 0,
+  fontSize: 118,
+  fontStyle: 'handwriting',
+  inkColor: '#162547',
+  blendMode: 'multiply',
+  opacity: 0.9,
+  blurPx: 0.35,
+  revealAnimation: 'instant',
+  drawDurationSec: 0.9,
+  aspectMode: 'portrait',
+  playerSkin: 'gallery',
+  autoPlayOnStart: false,
+  loopVideo: false,
+  useCustomVideo: true,
+  customVideoUrl: DUALITY_VELVET_REVEAL_VIDEO_URL,
+  customVideoName: 'Velvet Reveal (Night)',
+  videoDurationSec: 10.0,
+  secondaryTextEnabled: false,
+  headerLabel: '',
+  transmitterVibration: 'strong',
+  spectatorMode: 'calculator',
+  calculatorTheme: 'auto',
+  afterVanishAction: 'google_replace',
+  shatterAfterVideoEndSec: 0.7,
+  showFakeGallery: true,
+  galleryFolderName: 'Prediction Box',
+  startOnCalculator: true,
+  openerMode: 'calculator',
+  mirrorCalcToSpectator: true,
+  hiddenPresetIds: [],
+  keyframes: [
+    { timeSec: 0.0, x: 0.262, y: 0.402, rotationDeg: 0.25, scale: 1, scaleX: 1 },
+    { timeSec: 3.25, x: 0.262, y: 0.402, rotationDeg: 0.25, scale: 1, scaleX: 1 },
+    { timeSec: 4.0, x: 0.255, y: 0.404, rotationDeg: 0.25, scale: 1, scaleX: 1 },
+    { timeSec: 5.0, x: 0.242, y: 0.406, rotationDeg: 0.25, scale: 1, scaleX: 1 },
+    { timeSec: 6.0, x: 0.232, y: 0.406, rotationDeg: 0.35, scale: 1, scaleX: 1 },
+    { timeSec: 7.0, x: 0.225, y: 0.406, rotationDeg: 0.4, scale: 1, scaleX: 1 },
+    { timeSec: 8.5, x: 0.225, y: 0.406, rotationDeg: 0.35, scale: 1, scaleX: 1 },
+    { timeSec: 10.0, x: 0.225, y: 0.405, rotationDeg: 0.35, scale: 1, scaleX: 1 },
+  ],
 };
 
 export const DUALITY_STATIC_CONFIG: DualityConfig = {
@@ -621,6 +673,7 @@ export const DUALITY_VIDEO_PRESETS: DualityVideoPresetItem[] = [
   { id: 'studio_board', label: 'Studio Board', config: DUALITY_STUDIO_CONFIG },
   { id: 'notebook_punjabi', label: 'Notebook (PA)', config: DUALITY_NOTEBOOK_CONFIG },
   { id: 'garden_tripod', label: 'Garden Tripod', config: DUALITY_GARDEN_TRIPOD_CONFIG },
+  { id: 'velvet_reveal', label: 'Velvet Reveal', config: DUALITY_VELVET_REVEAL_CONFIG },
   { id: 'shelf_static', label: 'Shelf Video', config: DUALITY_STATIC_CONFIG },
   { id: 'hand_held', label: 'Hand-Held', config: DUALITY_BOARD_CONFIG },
 ];

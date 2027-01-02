@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_DUALITY_CONFIG,
+  DUALITY_VELVET_REVEAL_VIDEO_URL,
   resolveOverlayTransform,
   type DualityConfig,
   type DualityPhase,
@@ -1636,7 +1637,8 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
             preload="auto"
             style={{ transform: 'translateZ(0)' }}
             className={
-              config.aspectMode === 'landscape'
+              config.aspectMode === 'landscape' ||
+              config.customVideoUrl === DUALITY_VELVET_REVEAL_VIDEO_URL
                 ? 'w-full h-full object-contain bg-black'
                 : 'w-full h-full object-cover'
             }
@@ -1677,7 +1679,8 @@ export function DualityVideoPlayer({ onBackToLauncher }: DualityVideoPlayerProps
           }
           className={
             activeVideoSrc
-              ? config.aspectMode === 'landscape'
+              ? config.aspectMode === 'landscape' ||
+                config.customVideoUrl === DUALITY_VELVET_REVEAL_VIDEO_URL
                 ? 'absolute inset-0 w-full h-full object-contain pointer-events-none'
                 : 'absolute inset-0 w-full h-full object-cover pointer-events-none'
               : config.aspectMode === 'landscape'
