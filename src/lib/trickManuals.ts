@@ -181,14 +181,15 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
       howItWorks:
         'Combo Hub links your existing Calculator Settings (/calc) and Deck Settings (/deck) into a single synchronized flow on /combo ↔ /x so you never have to switch links mid-performance.',
       steps: [
-        'Configure both the Calc tab and Card tab right inside Combo Settings.',
+        'Configure both the Calc tab and Card tab (select your Force Card) right inside Combo Settings.',
         'Open /x on the spectator phone once and keep it there for the whole act.',
         'Open /combo on your phone.',
-        'Perform Phase 1 (Calculator force) and seamlessly move into Phase 2 (Card reveal/teleport).',
-        'Use triple-tap on header if you need hidden controls or reset.',
+        'Perform Phase 1 (Calculator force). Once it vanishes to a pure black screen, double-tap anywhere on the black screen to bring up the card.',
+        'Tap the card to flip it and reveal the exact selected Force Card (it then shatters automatically after the set delay).',
       ],
       tips: [
         'Great for stage/close-up openers where one spectator phone handles two hits back-to-back.',
+        'You can also throw the card remotely from /combo, or activate it directly with 2 taps on the /x black screen.',
         'Test both tabs together before performing so delays and vanish actions match smoothly.',
       ],
     },
@@ -199,14 +200,15 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
       howItWorks:
         'Combo Hub आपकी Calculator Settings और Deck Settings दोनों को जोड़कर /combo ↔ /x पर एक साथ चलाता है ताकि शो के बीच लिंक बदलने की ज़रूरत न पड़े।',
       steps: [
-        'Combo Settings में जाकर Calc टैब और Card टैब दोनों को पहले सेट कर लें।',
+        'Combo Settings में जाकर Calc टैब और Card टैब (अपना Force Card चुनें) दोनों को पहले सेट कर लें।',
         'स्पेक्टेटर के फ़ोन में केवल एक बार /x खोलें।',
         'अपने फ़ोन में /combo खोलें।',
-        'पहले कैलकुलेटर फ़ेज़ और फिर कार्ड टेलीपोर्ट फ़ेज़ पूरा करें।',
-        'हिडन कंट्रोल या रीसेट के लिए हेडर पर ट्रिपल-टैप करें।',
+        'पहले कैलकुलेटर फ़ेज़ पूरा करें। जब कैलकुलेटर गायब होकर ब्लैक स्क्रीन आ जाए, तो स्क्रीन पर 2 बार टच (डबल-टैप) करने पर कार्ड तुरंत आ जाएगा।',
+        'कार्ड को टैप करके पलटने पर वही कार्ड रिवील होगा जो आपने सिलेक्ट किया है (फिर तय सेकंड बाद शटर होकर गायब हो जाएगा)।',
       ],
       tips: [
         'क्लोज़-अप शो में एक ही फ़ोन पर बैक-टू-बैक दो इफ़ेक्ट देने के लिए बेस्ट है।',
+        'कार्ड को आप /combo से भी भेज सकते हैं या /x की ब्लैक स्क्रीन पर सीधे 2 बार टच करके भी ला सकते हैं।',
         'शो से पहले दोनों टैब की टाइमिंग और वैनिश सेटिंग एक साथ टेस्ट कर लें।',
       ],
     },

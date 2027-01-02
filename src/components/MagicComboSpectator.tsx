@@ -141,6 +141,9 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
   const hapticsPrimedRef = useRef<boolean>(false);
   const dragonAudioRef = useRef<HTMLAudioElement | null>(null);
   const dragonAudioUnlockedRef = useRef<boolean>(false);
+  const blackDoubleTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
+  const cardDoubleTapFiredRef = useRef<boolean>(false);
+  const cardArrivedAtRef = useRef<number>(0);
 
   const calcShatterDelayRef = useRef<number>(5);
   calcShatterDelayRef.current = calcShatterDelaySec;
@@ -450,6 +453,7 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
         setFlashActive(false);
       }, 920);
 
+      cardArrivedAtRef.current = Date.now();
       stageRef.current = 'card_arriving';
       setStage('card_arriving');
       cardArrivalTimerRef.current = setTimeout(() => {
@@ -460,10 +464,77 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
     [triggerHaptic, stopDragonAudio]
   );
 
+  // Double-tap anywhere on the black screen brings up the magician's selected force card
+  const handleBlackScreenPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      primeSpectatorSession();
+
+      if (stageRef.current !== 'black_waiting_card' || cardDoubleTapFiredRef.current) {
+        return;
+      }
+
+      const now = Date.now();
+      const prev = blackDoubleTapRef.current;
+      const gap = now - prev.lastTs;
+
+      if (prev.count === 1 && gap >= 45 && gap <= 900) {
+        blackDoubleTapRef.current = { count: 0, lastTs: 0 };
+        cardDoubleTapFiredRef.current = true;
+
+        if (simulated) {
+          handleIncomingCardTeleport({
+            eventId: `sim_dt_${now}`,
+            rank,
+            suit,
+            throwDirection: 'up',
+            shatterDelaySec: cardShatterDelayRef.current || 5,
+            brightLightFlash,
+            spectatorVibration: cardVibrationRef.current,
+            afterVanishAction: cardAfterVanish,
+            triggeredAt: now,
+          });
+          return;
+        }
+
+        fetch('/api/combo/teleport-card', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ throwDirection: 'up' }),
+        })
+          .then(async (res) => {
+            if (!res.ok) throw new Error('card teleport failed');
+            const data = (await res.json()) as { teleport?: DeckTeleportPayload };
+            if (data?.teleport) {
+              handleIncomingCardTeleport(data.teleport);
+            } else {
+              cardDoubleTapFiredRef.current = false;
+            }
+          })
+          .catch(() => {
+            cardDoubleTapFiredRef.current = false;
+          });
+      } else {
+        blackDoubleTapRef.current = { count: 1, lastTs: now };
+      }
+    },
+    [
+      primeSpectatorSession,
+      simulated,
+      handleIncomingCardTeleport,
+      rank,
+      suit,
+      brightLightFlash,
+      cardAfterVanish,
+    ]
+  );
+
   // Spectator taps the appeared Bicycle card -> flips face-up -> shatterDelaySec later shatters with dragon.mp3
   const handleSpectatorCardTouch = useCallback(() => {
     primeSpectatorSession();
     if (stageRef.current !== 'card_waiting_flip') return;
+    // Ignore trailing click emitted by the double-tap that just summoned the card
+    if (Date.now() - cardArrivedAtRef.current < 380) return;
 
     stageRef.current = 'card_revealed';
     setStage('card_revealed');
@@ -596,6 +667,8 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
             setRoutineLocked(true);
             // If Calculator wasn't thrown yet, quietly settle into black screen waiting for the card throw
             if (stageRef.current === 'calc_standby') {
+              blackDoubleTapRef.current = { count: 0, lastTs: 0 };
+              cardDoubleTapFiredRef.current = false;
               stageRef.current = 'black_waiting_card';
               setStage('black_waiting_card');
             }
@@ -619,6 +692,8 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
             handledCalcShatterTsRef.current = null;
             handledCardEventIdRef.current = null;
             handledCardShatterTsRef.current = null;
+            blackDoubleTapRef.current = { count: 0, lastTs: 0 };
+            cardDoubleTapFiredRef.current = false;
             waitingForFlipUpRef.current = false;
             if (calcArrivalTimerRef.current) clearTimeout(calcArrivalTimerRef.current);
             if (calcShatterTimerRef.current) clearTimeout(calcShatterTimerRef.current);
@@ -729,6 +804,8 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
 
   // After Calculator shatters in Combo mode: ALWAYS stay pitch-black waiting for Card trick!
   const handleCalcShatterComplete = useCallback(() => {
+    blackDoubleTapRef.current = { count: 0, lastTs: 0 };
+    cardDoubleTapFiredRef.current = false;
     stageRef.current = 'black_waiting_card';
     setStage('black_waiting_card');
     if (!simulated) {
@@ -834,28 +911,30 @@ export function MagicComboSpectator({ simulated = false }: MagicComboSpectatorPr
     );
   }
 
-  // Pure Pitch-Black Screen (after Calculator dissolves -> silently waiting for Card throw, OR after Card vanishes)
+  // Pure Pitch-Black Screen (after Calculator dissolves -> double-tap reveals selected Card, OR after Card vanishes)
   if (stage === 'black_waiting_card' || stage === 'card_vanished') {
     return (
       <div
         className={containerClass}
-        onPointerDown={primeSpectatorSession}
-        onClick={primeSpectatorSession}
+        onPointerDown={handleBlackScreenPointerDown}
         onContextMenu={(e) => e.preventDefault()}
       >
         {simulated && (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center space-y-3">
             <p className="text-xs text-slate-400">
               {stage === 'black_waiting_card'
-                ? 'Calculator disappeared cleanly. Screen stays black & armed for Card arrival...'
+                ? 'Calculator disappeared cleanly. Double-tap the black screen to bring up the selected card.'
                 : 'Both Calculator & Card vanished cleanly.'}
             </p>
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 handledCalcEventIdRef.current = null;
                 handledCardEventIdRef.current = null;
+                blackDoubleTapRef.current = { count: 0, lastTs: 0 };
+                cardDoubleTapFiredRef.current = false;
                 setDisplayValue('0');
                 setExpression('');
                 stageRef.current = 'calc_standby';
