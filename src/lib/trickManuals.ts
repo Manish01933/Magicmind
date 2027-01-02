@@ -310,37 +310,37 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
     en: {
       title: 'Voice Vanish',
       effect:
-        'The spectator says numbers out loud or enters them on a disguised calculator (/v). One by one, the predicted numbers appear inside their calculator with timed pocket vibrations, hold briefly, and then shatter away in drifting smoke—leaving zero trace behind.',
+        'The spectator enters their number on Phone 1 (/voice) and erases it completely on your cue. Exactly 10 seconds later Phone 1 vibrates, and right after the vibration the first digit appears on Phone 2 (/v)—followed by each next digit every 2 seconds. Once all digits appear, after 5 seconds the screen shatters, dissolves into smoke, and turns pure black until the spectator taps 3 times to reopen.',
       howItWorks:
-        '/voice listens and pushes spoken/entered numbers in real time to /v. Configurable timers control the first reveal delay, interval between numbers, long vibration cue, break interval, and smoke vanish duration.',
+        'Auto-Start on Full Erase captures the entered number right before AC/C or Backspace clears it to 0. It silently waits 10s, fires the strong vibration on Phone 1, reveals digits one by one every 2s on /v, holds 5s after the last digit, plays shatter + smoke into pure black, and unlocks back to the calculator after 3 taps.',
       steps: [
-        'Open Settings to tune reveal delays, vibration cue timing, and smoke duration.',
-        'Open /v on the spectator phone (looks like a normal calculator).',
-        'Open /voice on your phone and run the routine.',
-        'As numbers lock in, they reveal one-by-one on /v with pocket vibration cues.',
-        'After the hold timer, the calculator breaks apart in smoke and exits to Google or blank black.',
+        'Open /v on the second (spectator) phone and /voice on the first phone.',
+        'Ask the spectator to type their number on /voice, then erase the whole number completely (AC/C or Backspace to 0).',
+        'Wait 10 seconds silently—Phone 1 vibrates strongly.',
+        'Right after the vibration, the 1st digit appears on /v, then each next digit appears every 2 seconds.',
+        '5 seconds after all digits are visible, the screen breaks into smoke and turns completely black; tapping 3 times reopens it.',
       ],
       tips: [
-        'Keep vibration enabled so you can time your spoken reveal effortlessly without looking down.',
-        'Test your interval speed once in rehearsal so every number feels naturally paced.',
+        'You can adjust every delay (10s vibration, 2s digit gap, 5s hold, smoke duration) inside Settings.',
+        'Manual center long-press and MacroDroid URL still work anytime if you toggle off Auto-Start on Full Erase.',
       ],
     },
     hi: {
       title: 'वॉइस वैनिश',
       effect:
-        'स्पेक्टेटर बोलकर या कैलकुलेटर (/v) पर नंबर चुनता है। तय टाइमिंग पर एक-एक करके नंबर उसके कैलकुलेटर पर आते हैं, पॉकेट वाइब्रेशन मिलती है, और आख़िर में स्क्रीन धुएँ में बिखरकर पूरी तरह गायब हो जाती है।',
+        'स्पेक्टेटर पहले फ़ोन (/voice) में अपना नंबर डालता है और आपके कहने पर पूरा नंबर मिटा (erase) देता है। मिटाने के ठीक 10 सेकंड बाद फ़ोन में ज़ोरदार वाइब्रेशन होता है और उसके बाद दूसरे फ़ोन (/v) पर पहला डिजिट दिखता है — फिर हर 2 सेकंड बाद अगला डिजिट एक-एक करके आता है। सभी डिजिट आने के ठीक 5 सेकंड बाद स्क्रीन टूटकर धुआँ (smoke) बन जाती है और पूरी ब्लैक हो जाती है। स्पेक्टेटर जब स्क्रीन पर 3 बार टच करता है तभी वह दोबारा खुलती है।',
       howItWorks:
-        '/voice आपके फ़ोन से लाइव /v पर नंबर और टाइमिंग भेजता है। Settings से आप पहला रिवील डिले, हर नंबर के बीच का गैप, लंबी वाइब्रेशन और स्मोक वैनिश की अवधि तय कर सकते हैं।',
+        'Auto-Start on Full Erase ऑन होने पर AC/C या Backspace से पूरा नंबर मिटते ही वही नंबर चुपचाप लॉक हो जाता है। 10s बाद वाइब्रेशन होता है, /v पर 2-2 सेकंड के गैप से हर डिजिट आता है, 5s बाद स्क्रीन टूटकर धुएँ में ब्लैक हो जाती है और 3 बार टैप करने पर नॉर्मल कैलकुलेटर खुल जाता है।',
       steps: [
-        'Settings में रिवील डिले, वाइब्रेशन टाइमिंग और स्मोक ड्यूरेशन सेट करें।',
-        'स्पेक्टेटर के फ़ोन में /v (सामान्य कैलकुलेटर जैसा) खोलें।',
-        'अपने फ़ोन में /voice खोलकर रूटीन शुरू करें।',
-        'नंबर तय टाइमिंग पर एक-एक करके /v पर दिखेंगे और वाइब्रेशन सिग्नल मिलेगा।',
-        'आख़िरी नंबर के बाद स्क्रीन धुएँ के साथ टूटकर Google या ब्लैक स्क्रीन पर चली जाएगी।',
+        'दूसरे (स्पेक्टेटर) फ़ोन में /v और पहले फ़ोन में /voice खोलें।',
+        'स्पेक्टेटर से /voice में नंबर डलवाएँ और फिर पूरा नंबर erase (AC/C या Backspace से 0) करवा दें।',
+        '10 सेकंड बाद फ़ोन में वाइब्रेशन महसूस होगा।',
+        'वाइब्रेशन के तुरंत बाद /v पर पहला डिजिट दिखेगा और फिर हर 2-2 सेकंड में बाकी डिजिट एक-एक करके आएंगे।',
+        'सारे डिजिट आने के 5 सेकंड बाद स्क्रीन टूटकर धुएँ में पूरी ब्लैक हो जाएगी; 3 बार टच करने पर दोबारा खुलेगी।',
       ],
       tips: [
-        'फ़ोन देखे बिना सही टाइमिंग पकड़ने के लिए Vibration ऑन रखें।',
-        'शो से पहले एक बार अपनी बोलने की स्पीड के हिसाब से इंटरवल चेक कर लें।',
+        'Settings से आप 10s वाइब्रेशन, 2s गैप, 5s होल्ड और स्मोक ड्यूरेशन बदल सकते हैं।',
+        'ज़रूरत हो तो सेंटर लॉन्ग-प्रेस या MacroDroid ट्रिगर भी हमेशा काम करता है।',
       ],
     },
   },
@@ -615,18 +615,18 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
       effect:
         'A spectator freely chooses between Drawing on an InkPad, typing in a Notepad, or entering a number in a Calculator (/ip). Everything mirrors live onto your identical InkPad (/inkpad), gets written realistically in handwriting (with your small lowercase signature "by mentalist manish" underneath) onto the white paper in your photo—and automatically saves to their mobile gallery!',
       howItWorks:
-        'Both /ip and /inkpad render the exact same 3-mode InkPad connected via WebSockets. Magician Settings holds 5 photo slots (Slots 1–4 are pre-loaded with your photos and calibrated boxes). Auto Idle (15s) is ON by default: every write or erase resets the 15s timer, and once the spectator stops for 15 seconds, the photo downloads silently with zero app popup.',
+        'Both /ip and /inkpad render the exact same 3-mode InkPad connected via WebSockets. Magician Settings holds 5 photo slots (Slots 1–4 are pre-loaded with your photos and calibrated boxes). Save modes include Ulta / Face-Down (downloads only while the phone is placed screen-down or screen turns off), Auto Idle (15s after last write/erase), Remote (Stealth), and On Done.',
       steps: [
         'Open /inkpad on your phone and tap the Settings gear icon in the top bar.',
         'Pick one of the 5 Photo Slots (Slots 1–4 are already pre-loaded) or upload a new photo.',
-        'Drag the blue guide box onto the blank paper/board/screen and adjust handwriting style, ink color, and footer signature.',
+        'Drag the blue guide box onto the blank paper/board/screen and adjust handwriting style, ink color, footer signature, and save mode (Ulta / Face-Down, Auto Idle 15s, Remote Stealth, or On Done).',
         'Share /ip with the spectator—let them freely pick InkPad (Draw), Notepad (Type), or Calculator (Number) and edit or erase freely.',
-        'Exactly 15 seconds after their last write or erase, M01_*.jpg downloads automatically to their Downloads/Gallery (or tap the top-bar Send icon anytime).',
+        'In Ulta / Face-Down mode, M01_*.jpg downloads only while the phone is flipped face-down (~1.6s) or screen turns off (~0.4s); in Auto Idle mode it fires after the quiet countdown (default 15s).',
       ],
       tips: [
         'Triple-tap the top header on /inkpad anytime to hide/show the magician icons for clean stealth.',
-        'Each write/erase resets the 15-second countdown (adjustable 2–30s in Settings). Zero app popup or "Saved" label appears on the spectator screen.',
-        'Browser limit: No website can disable Android Chrome’s system "Downloading file" bar—on your own phone turn off Chrome → Notifications → Downloads, or use Remote (Stealth) mode.',
+        'Use Ulta / Face-Down mode so the download never fires mid-typing right in front of the spectator.',
+        'Browser limit: No website can hide or auto-dismiss Android Chrome’s native "File downloaded … Open" banner. For zero banner on the spectator’s browser, use Remote (Stealth) + Download Here on your phone, turn off Chrome → Notifications → Downloads on your own phone, or wrap the app as a native Android APK.',
         'You can switch between the 4 pre-loaded photos (Paper, Tripod Board, Laptop, Garden Board) or upload a 5th anytime.',
       ],
     },
@@ -635,18 +635,18 @@ export const TRICK_MANUALS: Record<TrickManualId, TrickManual> = {
       effect:
         'स्पेक्टेटर /ip पर अपनी मर्ज़ी से तीनों में से कोई भी ऑप्शन चुन सकता है — InkPad (ड्रॉइंग), Notepad (टाइपिंग), या Calculator (नंबर)। वह जो भी लिखेगा/बनाएगा वह लाइव आपके बिल्कुल सेम InkPad (/inkpad) पर दिखेगा, आपकी फोटो के सफ़ेद पेपर/बोर्ड/लैपटॉप स्क्रीन पर असली हैंडराइटिंग में (नीचे छोटे अक्षरों में "by mentalist manish" के साथ) बन जाएगा, और स्पेक्टेटर के फ़ोन में सेव हो जाएगा!',
       howItWorks:
-        '/ip और /inkpad दोनों एक जैसे 3-मोड वाले InkPad हैं जो लाइव WebSocket से जुड़े हैं। Settings में 5 फोटो स्लॉट हैं (Photo 1–4 पहले से सेट हैं)। डिफ़ॉल्ट रूप से Auto Idle (15s) मोड ON है — हर लिखने या मिटाने (erase) के बाद 15 सेकंड का टाइमर रीसेट होता है और चुपचाप बिना किसी ऐप पॉपअप के फोटो डाउनलोड हो जाती है।',
+        '/ip और /inkpad दोनों एक जैसे 3-मोड वाले InkPad हैं जो लाइव WebSocket से जुड़े हैं। Settings में 5 फोटो स्लॉट हैं (Photo 1–4 पहले से सेट हैं)। सेव मोड में Ulta / Face-Down (फ़ोन उल्टा रखने या स्क्रीन बंद होने पर ही डाउनलोड), Auto Idle (15s), Remote (Stealth), और On Done शामिल हैं।',
       steps: [
         'अपने फ़ोन पर /inkpad खोलें और ऊपर सेटिंग्स आइकन पर टैप करें।',
         '5 फोटो स्लॉट में से कोई फोटो चुनें (Photo 1–4 पहले से लोड हैं) या नई फोटो अपलोड करें।',
-        'नीले बॉक्स को ड्रैग करके सफ़ेद काग़ज़/बोर्ड/स्क्रीन पर सेट करें और हैंडराइटिंग स्टाइल, स्याही का रंग और नीचे वाला सिग्नेचर चेक करें।',
+        'नीले बॉक्स को ड्रैग करके सफ़ेद काग़ज़/बोर्ड/स्क्रीन पर सेट करें और हैंडराइटिंग स्टाइल, स्याही का रंग, सिग्नेचर और सेव मोड (Ulta / Face-Down, Auto Idle 15s, Remote Stealth, या On Done) चुनें।',
         'स्पेक्टेटर को /ip लिंक दें — वह आराम से लिखे, बनाए या मिटाए।',
-        'उसकी आखिरी लिखने या erase की हरकत के ठीक 15 सेकंड बाद फोटो M01_*.jpg नाम से Downloads/Gallery में अपने आप डाउनलोड हो जाएगी (या आप कभी भी ऊपर Send आइकन दबा सकते हैं)।',
+        'Ulta / Face-Down मोड में फ़ोन उल्टा (~1.6s) या स्क्रीन बंद (~0.4s) होते ही M01_*.jpg डाउनलोड होता है; Auto Idle में आखिरी लिखने/मिटाने के 15 सेकंड बाद अपने आप डाउनलोड होता है।',
       ],
       tips: [
         'मैजिशियन वाले आइकन छुपाने/दिखाने के लिए /inkpad के हेडर पर ट्रिपल-टैप करें।',
-        'हर बार लिखने या मिटाने पर 15 सेकंड का टाइमर दोबारा शुरू होता है (Settings में 2–30s बदल सकते हैं)। ऐप स्क्रीन पर कोई पॉपअप या "Saved" नहीं दिखता।',
-        'ब्राउज़र लिमिट: कोई भी वेबसाइट Android Chrome का "Downloading file" बार खुद बंद नहीं कर सकती। अपने फ़ोन में Chrome → Notifications → Downloads OFF कर दें, या Remote (Stealth) मोड चुनें।',
+        'Ulta / Face-Down मोड चुनने से डाउनलोड टाइपिंग करते वक्त सामने नहीं चलता — सिर्फ़ फ़ोन उल्टा या लॉक होने पर चलता है।',
+        'ब्राउज़र लिमिट: Android Chrome का "File downloaded … Open" बार Chrome खुद दिखाता है, कोई भी वेबसाइट इसे छुपा या अपने आप बंद नहीं कर सकती। बिना किसी बैनर के लिए Remote (Stealth) + अपने फ़ोन पर Download Here इस्तेमाल करें, अपने फ़ोन में Chrome → Notifications → Downloads बंद करें, या Android APK में पैक करें।',
         'आप 4 पहले से लोड फोटो (Paper, Tripod Board, Laptop, Garden Board) में से तुरंत बदल सकते हैं या 5वीं अपलोड कर सकते हैं।',
       ],
     },

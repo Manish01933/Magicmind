@@ -156,14 +156,15 @@ const PRESET_LABEL: Record<CalcConfig['activePreset'], string> = {
 
 const DEFAULT_VOICE_CONFIG: VoiceVanishConfig = {
   theme: 'auto',
-  firstRevealDelaySec: 2,
+  firstRevealDelaySec: 1,
   perNumberIntervalSec: 2,
-  longVibDelaySec: 5,
-  holdBeforeBreakSec: 3,
+  longVibDelaySec: 10,
+  holdBeforeBreakSec: 5,
   breakIntervalSec: 1.0,
   smokeDurationSec: 2.8,
   vibrationEnabled: true,
-  afterVanishAction: 'google_replace',
+  eraseAutoTrigger: true,
+  afterVanishAction: 'blank',
 };
 
 async function copyTextSafely(text: string): Promise<boolean> {

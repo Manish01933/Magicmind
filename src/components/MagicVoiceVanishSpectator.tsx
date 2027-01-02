@@ -133,14 +133,15 @@ export function MagicVoiceVanishSpectator({
 }: MagicVoiceVanishSpectatorProps) {
   const [config, setConfig] = useState<VoiceVanishConfig>({
     theme: 'auto',
-    firstRevealDelaySec: 2,
+    firstRevealDelaySec: 1,
     perNumberIntervalSec: 2,
-    longVibDelaySec: 5,
-    holdBeforeBreakSec: 3,
+    longVibDelaySec: 10,
+    holdBeforeBreakSec: 5,
     breakIntervalSec: 1.0,
     smokeDurationSec: 2.8,
     vibrationEnabled: true,
-    afterVanishAction: 'google_replace',
+    eraseAutoTrigger: true,
+    afterVanishAction: 'blank',
   });
   const [detectedTheme, setDetectedTheme] = useState<ResolvedCalcTheme>(() =>
     detectDeviceCalcThemeSync()
@@ -169,6 +170,7 @@ export function MagicVoiceVanishSpectator({
   });
   const hapticsPrimedRef = useRef<boolean>(false);
   const shatterSoundPlayedRef = useRef<boolean>(false);
+  const blackTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
 
   useEffect(() => {
     let active = true;
@@ -226,9 +228,10 @@ export function MagicVoiceVanishSpectator({
     };
   }, [simulated]);
 
-  // Keep spectator phone strictly locked fullscreen from page load all the way until smoke vanish finishes
+  // Keep spectator phone strictly locked fullscreen from page load through smoke vanish & black screen
+  // (reopens cleanly to normal calculator after 3 taps on the black screen).
   const { enforceLockGesture } = useRoutineScreenLock({
-    locked: !simulated && stage !== 'vanished',
+    locked: !simulated && !(stage === 'vanished' && config.afterVanishAction === 'google_replace'),
     historyKey: 'voiceVanishSpecLocked',
   });
 
@@ -439,6 +442,7 @@ export function MagicVoiceVanishSpectator({
   }, [handleIncomingSession, simulated]);
 
   const handleSmokeComplete = useCallback(() => {
+    blackTapRef.current = { count: 0, lastTs: 0 };
     setStage('vanished');
     if (!simulated) {
       fetch('/api/voice/vanished', { method: 'POST' }).catch(() => {});
@@ -450,6 +454,36 @@ export function MagicVoiceVanishSpectator({
       }
     }
   }, [config.afterVanishAction, simulated]);
+
+  const handleBlackScreenTap = useCallback(() => {
+    const now = Date.now();
+    if (now - blackTapRef.current.lastTs > 1500) {
+      blackTapRef.current = { count: 1, lastTs: now };
+      return;
+    }
+    const nextCount = blackTapRef.current.count + 1;
+    if (nextCount >= 3) {
+      blackTapRef.current = { count: 0, lastTs: 0 };
+      if (!simulated && config.vibrationEnabled && typeof navigator !== 'undefined' && navigator.vibrate) {
+        try {
+          navigator.vibrate(25);
+        } catch {
+          // ignore
+        }
+      }
+      // Keep handledEventIdRef intact so polling does not replay the finished vanished session
+      setSession(null);
+      setVisibleCount(0);
+      setBrokenCount(0);
+      setDisplayValue('0');
+      setLocalAcc(null);
+      setLocalOp(null);
+      setLocalFresh(true);
+      setStage('standby');
+      return;
+    }
+    blackTapRef.current = { count: nextCount, lastTs: now };
+  }, [config.vibrationEnabled, simulated]);
 
   const handleStandbyKey = (k: CalcKey) => {
     if (stage !== 'standby') return;
@@ -526,24 +560,36 @@ export function MagicVoiceVanishSpectator({
 
   if (stage === 'vanished') {
     return (
-      <div className={containerClass}>
+      <div
+        className={containerClass}
+        style={containerStyle}
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={() => {
+          if (!simulated) enforceLockGesture();
+          handleBlackScreenTap();
+        }}
+      >
         {simulated && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center space-y-3">
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center space-y-3 pointer-events-none">
             <p className="text-xs text-slate-400">
-              Calculator dissolved into smoke &amp; vanished.
-              {config.afterVanishAction === 'google_replace' ? ' (Live phone exits to Google)' : ''}
+              Calculator broke into smoke &amp; screen is pitch black.
+              {config.afterVanishAction === 'google_replace'
+                ? ' (Live phone exits to Google)'
+                : ' Tap 3 times anywhere to reopen.'}
             </p>
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
                 handledEventIdRef.current = null;
+                blackTapRef.current = { count: 0, lastTs: 0 };
                 setSession(null);
                 setVisibleCount(0);
                 setBrokenCount(0);
                 setDisplayValue('0');
                 setStage('standby');
               }}
-              className="px-4 py-2 rounded-lg bg-white/10 text-white text-xs font-medium"
+              className="pointer-events-auto px-4 py-2 rounded-lg bg-white/10 text-white text-xs font-medium"
             >
               Reset Preview
             </button>

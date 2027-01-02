@@ -668,9 +668,10 @@ export function InkPaperSettings({
 
         <div className="space-y-2 text-xs">
           <p className="text-slate-600">When to save photo on spectator mobile</p>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {(
               [
+                { value: 'face_down', label: 'Ulta / Face-Down' },
                 { value: 'auto_idle', label: 'Auto Idle (15s)' },
                 { value: 'magician_only', label: 'Remote (Stealth)' },
                 { value: 'on_done', label: 'On Done' },
@@ -680,7 +681,7 @@ export function InkPaperSettings({
                 key={m.value}
                 type="button"
                 onClick={() => onUpdateConfig({ saveMode: m.value })}
-                className={`min-h-[40px] rounded-xl font-semibold ${
+                className={`min-h-[40px] rounded-xl font-semibold px-2 ${
                   config.saveMode === m.value
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-700'
@@ -721,7 +722,24 @@ export function InkPaperSettings({
             />
           </label>
           <p className="text-[11px] leading-relaxed text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
-            Auto-downloads as <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> exactly <strong>{config.idleSaveDelaySec.toFixed(0)}s</strong> after the spectator finishes writing or erasing (zero popup on screen). Android Chrome&apos;s own &ldquo;Downloading file&rdquo; bar cannot be hidden by a website — on your own phone, turn off <em>Chrome &rarr; Notifications &rarr; Downloads</em> to hide it completely, or switch to <strong>Remote (Stealth)</strong>.
+            {config.saveMode === 'face_down' ? (
+              <>
+                <strong>Ulta / Face-Down:</strong> Downloads <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> only while the spectator&apos;s phone is placed screen-down (~1.6s) or screen turns off (~0.4s) — never while they are typing.{' '}
+              </>
+            ) : config.saveMode === 'auto_idle' ? (
+              <>
+                Auto-downloads <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> exactly <strong>{config.idleSaveDelaySec.toFixed(0)}s</strong> after the last write or erase.{' '}
+              </>
+            ) : config.saveMode === 'magician_only' ? (
+              <>
+                <strong>Remote (Stealth):</strong> Nothing downloads automatically on the spectator&apos;s phone (zero banner). Save on your phone with <em>Download Here</em> or tap <em>Send</em> when ready.{' '}
+              </>
+            ) : (
+              <>
+                Downloads <span className="font-mono font-semibold text-slate-700">M01_*.jpg</span> when the spectator taps Done.{' '}
+              </>
+            )}
+            Android Chrome&apos;s native &ldquo;File downloaded &hellip; Open&rdquo; bar is controlled by Chrome itself and cannot be hidden or auto-dismissed by any website. For zero banner on the spectator&apos;s browser, use <strong>Remote (Stealth)</strong> + <em>Download Here</em> on your phone, turn off <em>Chrome &rarr; Settings &rarr; Notifications &rarr; Downloads</em> (your own phone), or use a native Android APK wrapper.
           </p>
         </div>
 

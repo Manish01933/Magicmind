@@ -7,21 +7,23 @@ export type VoiceVanishPhase = 'idle' | 'active' | 'vanished';
 
 export interface VoiceVanishConfig {
   theme: CalcTheme;
-  /** Seconds after magician long-press before 1st number appears on spectator's phone */
+  /** Seconds after erase/trigger before 1st digit appears (after the vibration cue) */
   firstRevealDelaySec: number;
-  /** Seconds between each subsequent number appearing on spectator's phone */
+  /** Seconds between each subsequent digit/number appearing on spectator's phone */
   perNumberIntervalSec: number;
-  /** Seconds after magician long-press when magician's pocket phone gives a LONG strong vibration */
+  /** Seconds after erase/trigger when Phone 1 gives a LONG strong vibration */
   longVibDelaySec: number;
-  /** Seconds to wait after ALL numbers are visible before breaking them one by one */
+  /** Seconds to wait after ALL digits/numbers are visible before screen breaks into smoke */
   holdBeforeBreakSec: number;
   /** Seconds between each number breaking & vanishing */
   breakIntervalSec: number;
   /** Duration of the final full-calculator smoke dissolve animation */
   smokeDurationSec: number;
-  /** Pocket vibration cues on magician's phone */
+  /** Pocket vibration cues on Phone 1 */
   vibrationEnabled: boolean;
-  /** Clean exit after smoke vanishes completely */
+  /** Automatically trigger the sequence when the spectator erases their entire number */
+  eraseAutoTrigger: boolean;
+  /** Clean exit after smoke vanishes completely ('blank' stays pure black until triple-tap) */
   afterVanishAction: VoiceVanishAfterAction;
 }
 
@@ -97,8 +99,8 @@ export function computeVoiceVanishTimeline(
 ): VoiceVanishTimeline {
   const safeCount = Math.max(1, count);
   const longVibAtMs = Math.max(1000, cfg.longVibDelaySec * 1000);
-  const firstGapMs = Math.max(1000, cfg.firstRevealDelaySec * 1000);
-  const stepMs = Math.max(1000, cfg.perNumberIntervalSec * 1000);
+  const firstGapMs = Math.max(500, cfg.firstRevealDelaySec * 1000);
+  const stepMs = Math.max(800, cfg.perNumberIntervalSec * 1000);
   const holdBreakMs = Math.max(1000, cfg.holdBeforeBreakSec * 1000);
 
   const revealTimesMs: number[] = [];
@@ -133,14 +135,15 @@ export function computeVoiceVanishTimeline(
 export class VoiceVanishHub {
   private config: VoiceVanishConfig = {
     theme: 'auto',
-    firstRevealDelaySec: 2,
+    firstRevealDelaySec: 1,
     perNumberIntervalSec: 2,
-    longVibDelaySec: 5,
-    holdBeforeBreakSec: 3,
+    longVibDelaySec: 10,
+    holdBeforeBreakSec: 5,
     breakIntervalSec: 1.0,
     smokeDurationSec: 2.8,
     vibrationEnabled: true,
-    afterVanishAction: 'google_replace',
+    eraseAutoTrigger: true,
+    afterVanishAction: 'blank',
   };
 
   private routineLocked = true;
@@ -250,7 +253,7 @@ export class VoiceVanishHub {
       this.config.theme = patch.theme;
     }
     if (typeof patch.firstRevealDelaySec === 'number') {
-      this.config.firstRevealDelaySec = Number(clamp(patch.firstRevealDelaySec, 1, 20).toFixed(1));
+      this.config.firstRevealDelaySec = Number(clamp(patch.firstRevealDelaySec, 0.5, 20).toFixed(1));
     }
     if (typeof patch.perNumberIntervalSec === 'number') {
       this.config.perNumberIntervalSec = Number(clamp(patch.perNumberIntervalSec, 0.8, 12).toFixed(1));
@@ -269,6 +272,9 @@ export class VoiceVanishHub {
     }
     if (typeof patch.vibrationEnabled === 'boolean') {
       this.config.vibrationEnabled = patch.vibrationEnabled;
+    }
+    if (typeof patch.eraseAutoTrigger === 'boolean') {
+      this.config.eraseAutoTrigger = patch.eraseAutoTrigger;
     }
     if (patch.afterVanishAction === 'google_replace' || patch.afterVanishAction === 'blank') {
       this.config.afterVanishAction = patch.afterVanishAction;

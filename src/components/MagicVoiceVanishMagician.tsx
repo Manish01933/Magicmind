@@ -60,14 +60,15 @@ export function MagicVoiceVanishMagician({
   const [hubState, setHubState] = useState<VoiceVanishPublicState>({
     config: {
       theme: 'auto',
-      firstRevealDelaySec: 2,
+      firstRevealDelaySec: 1,
       perNumberIntervalSec: 2,
-      longVibDelaySec: 5,
-      holdBeforeBreakSec: 3,
+      longVibDelaySec: 10,
+      holdBeforeBreakSec: 5,
       breakIntervalSec: 1.0,
       smokeDurationSec: 2.8,
       vibrationEnabled: true,
-      afterVanishAction: 'google_replace',
+      eraseAutoTrigger: true,
+      afterVanishAction: 'blank',
     },
     spectatorCount: 0,
     routineLocked: true,
@@ -106,6 +107,8 @@ export function MagicVoiceVanishMagician({
   const displayRef = useRef<string>('0');
   displayRef.current = displayValue;
   const lastOpWasEqualsRef = useRef<boolean>(false);
+  const lastNonZeroEntryRef = useRef<string>('');
+  const pendingBkspEraseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sequenceArmedRef = useRef<boolean>(false);
 
   // Hold & pocket vibration cue timers
@@ -241,6 +244,7 @@ export function MagicVoiceVanishMagician({
     syncRemoteLock(true);
     return () => {
       clearPocketTimers();
+      if (pendingBkspEraseTimerRef.current) clearTimeout(pendingBkspEraseTimerRef.current);
       if (suppressResetTimerRef.current) clearTimeout(suppressResetTimerRef.current);
       document.body.style.backgroundColor = prevBg;
       themeMeta?.setAttribute('content', prevTheme);
@@ -407,8 +411,13 @@ export function MagicVoiceVanishMagician({
 
   const resetLocal = useCallback(() => {
     clearPocketTimers();
+    if (pendingBkspEraseTimerRef.current) {
+      clearTimeout(pendingBkspEraseTimerRef.current);
+      pendingBkspEraseTimerRef.current = null;
+    }
     sequenceArmedRef.current = false;
     lastOpWasEqualsRef.current = false;
+    lastNonZeroEntryRef.current = '';
     setDisplayValue('0');
     setExpression('');
     setRunningTotal(null);
@@ -460,47 +469,102 @@ export function MagicVoiceVanishMagician({
     [clearPocketTimers, vibratePocket]
   );
 
-  // Trigger the full Magical Voice Vanish sequence on center long-press
-  const activateVoiceVanish = useCallback(() => {
-    const existing = capturedRef.current;
-    let list = [...existing];
-    const current = displayRef.current.replace(/[^0-9.\-]/g, '').trim();
+  // Trigger the full Magical Voice Vanish sequence (on full erase OR manual center long-press)
+  const activateVoiceVanish = useCallback(
+    (opts?: { overrideNumbers?: string[]; skipStartBuzz?: boolean }) => {
+      const existing = capturedRef.current;
+      let list = opts?.overrideNumbers ? [...opts.overrideNumbers] : [...existing];
+      const current = (lastNonZeroEntryRef.current || displayRef.current)
+        .replace(/[^0-9.\-]/g, '')
+        .trim();
 
-    // If user typed a final number without pressing = yet, include it
-    if (!lastOpWasEqualsRef.current && current && current !== '0' && list[list.length - 1] !== current) {
-      list.push(current);
-    }
-    if (list.length === 0) {
-      // Fallback sample if magician tests immediately without typing numbers
-      list = ['12', '27', '45', '63', '89'];
-    } else if (list.length === 1) {
-      // If spectator typed ONE multi-digit number (e.g. 7896) without pressing +,
-      // split into digits so each digit still appears & breaks ONE BY ONE after vibration!
-      const digits = list[0].split('').filter((ch) => /[0-9.\-]/.test(ch));
-      if (digits.length > 1) {
-        list = digits.slice(0, 12);
+      if (!opts?.overrideNumbers) {
+        // If user typed a final number without pressing = yet, include it
+        if (
+          !lastOpWasEqualsRef.current &&
+          current &&
+          current !== '0' &&
+          list[list.length - 1] !== current
+        ) {
+          list.push(current);
+        }
       }
-    }
 
-    sequenceArmedRef.current = true;
-    // Strong unmistakable double confirmation buzz so magician KNOWS trick is active before pocketing
-    vibratePocket([500, 90, 300], true);
-    schedulePocketCues(list.length, configRef.current);
+      if (list.length === 0) {
+        // Fallback sample if magician tests immediately without typing numbers
+        list = ['12', '27', '45', '63', '89'];
+      } else if (list.length === 1) {
+        // If spectator typed ONE multi-digit number (e.g. 7896) without pressing +,
+        // split into individual digits so each digit appears one-by-one every 2s after the vibration!
+        const digits = list[0].split('').filter((ch) => /[0-9.\-]/.test(ch));
+        if (digits.length > 1) {
+          list = digits.slice(0, 12);
+        }
+      }
 
-    if (!controlsUnlockedRef.current) {
-      window.history.pushState({ voiceVanishLocked: true }, '', window.location.pathname);
-      requestEdgeFullscreen();
-    }
+      sequenceArmedRef.current = true;
+      // Silent start on auto-erase so Phone 1 vibrates strictly at longVibDelaySec (10s).
+      // Manual center long-press keeps instant confirmation buzz.
+      if (!opts?.skipStartBuzz) {
+        vibratePocket([500, 90, 300], true);
+      }
+      schedulePocketCues(list.length, configRef.current);
 
-    if (wsRef.current && wsRef.current.readyState === 1) {
-      wsRef.current.send(JSON.stringify({ type: 'voice:activate', numbers: list }));
+      if (!controlsUnlockedRef.current) {
+        window.history.pushState({ voiceVanishLocked: true }, '', window.location.pathname);
+        requestEdgeFullscreen();
+      }
+
+      if (wsRef.current && wsRef.current.readyState === 1) {
+        wsRef.current.send(JSON.stringify({ type: 'voice:activate', numbers: list }));
+      }
+      fetch('/api/voice/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ numbers: list }),
+      }).catch(() => {});
+    },
+    [schedulePocketCues, vibratePocket]
+  );
+
+  const collectEraseSnapshot = useCallback((): string[] => {
+    const list = [...capturedRef.current];
+    const candidate = (
+      displayRef.current !== '0' && displayRef.current.trim() !== ''
+        ? displayRef.current
+        : lastNonZeroEntryRef.current
+    )
+      .replace(/[^0-9.\-]/g, '')
+      .trim();
+    if (
+      candidate &&
+      candidate !== '0' &&
+      (!lastOpWasEqualsRef.current || list.length === 0) &&
+      list[list.length - 1] !== candidate
+    ) {
+      list.push(candidate);
     }
-    fetch('/api/voice/activate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ numbers: list }),
-    }).catch(() => {});
-  }, [schedulePocketCues, vibratePocket]);
+    return list;
+  }, []);
+
+  const fireEraseAutoTrigger = useCallback(
+    (snapshot: string[]) => {
+      if (!configRef.current.eraseAutoTrigger) return;
+      if (snapshot.length === 0) return;
+      // Clean calculator face immediately while keeping the sequence running silently for 10s
+      lastNonZeroEntryRef.current = '';
+      lastOpWasEqualsRef.current = false;
+      setDisplayValue('0');
+      setExpression('');
+      setRunningTotal(null);
+      setPendingOp(null);
+      setFreshEntry(true);
+      setCapturedNumbers([]);
+      pushDraftNumbers([], true);
+      activateVoiceVanish({ overrideNumbers: snapshot, skipStartBuzz: true });
+    },
+    [activateVoiceVanish, pushDraftNumbers]
+  );
 
   const triggerRemoteReset = useCallback(() => {
     resetLocal();
@@ -523,7 +587,7 @@ export function MagicVoiceVanishMagician({
     return String(Number(n.toPrecision(12)));
   };
 
-  // 100% genuine calculator — records every operand added by spectator
+  // 100% genuine calculator — records every number added and auto-triggers on full erase (AC/C or Backspace to 0)
   const handleKeyPress = (k: CalcKey) => {
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
@@ -531,12 +595,36 @@ export function MagicVoiceVanishMagician({
     }
     if (!controlsUnlocked) enforceLockGesture();
 
+    // Cancel any pending Backspace-to-zero auto-trigger if the spectator immediately types again
+    if (k !== 'BKSP' && pendingBkspEraseTimerRef.current) {
+      clearTimeout(pendingBkspEraseTimerRef.current);
+      pendingBkspEraseTimerRef.current = null;
+    }
+
     if (k === 'AC') {
-      resetLocal();
+      const snapshot = collectEraseSnapshot();
+      if (configRef.current.eraseAutoTrigger && snapshot.length > 0) {
+        fireEraseAutoTrigger(snapshot);
+      } else {
+        resetLocal();
+      }
       return;
     }
     if (k === 'BKSP') {
-      setDisplayValue((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
+      if (displayValue.length <= 1) {
+        const snapshot = collectEraseSnapshot();
+        setDisplayValue('0');
+        setFreshEntry(true);
+        if (configRef.current.eraseAutoTrigger && snapshot.length > 0) {
+          if (pendingBkspEraseTimerRef.current) clearTimeout(pendingBkspEraseTimerRef.current);
+          pendingBkspEraseTimerRef.current = setTimeout(() => {
+            pendingBkspEraseTimerRef.current = null;
+            fireEraseAutoTrigger(snapshot);
+          }, 420);
+        }
+      } else {
+        setDisplayValue(displayValue.slice(0, -1));
+      }
       return;
     }
     if (k === 'NEG') {
@@ -581,7 +669,9 @@ export function MagicVoiceVanishMagician({
         setExpression(
           `${formatNumClean(runningTotal)} ${opSymbol(pendingOp)} ${formatNumClean(currentVal)} =`
         );
-        setDisplayValue(formatNumClean(out));
+        const outStr = formatNumClean(out);
+        setDisplayValue(outStr);
+        if (outStr !== '0') lastNonZeroEntryRef.current = outStr;
         setRunningTotal(out);
         setPendingOp(null);
         setFreshEntry(true);
@@ -593,22 +683,30 @@ export function MagicVoiceVanishMagician({
     }
     if (k === 'DOT') {
       lastOpWasEqualsRef.current = false;
+      sequenceArmedRef.current = false;
       if (freshEntry) {
         setDisplayValue('0.');
+        lastNonZeroEntryRef.current = '0.';
         setFreshEntry(false);
       } else if (!displayValue.includes('.')) {
-        setDisplayValue(`${displayValue}.`);
+        const nextVal = `${displayValue}.`;
+        setDisplayValue(nextVal);
+        lastNonZeroEntryRef.current = nextVal;
       }
       return;
     }
 
     // Normal digit
     lastOpWasEqualsRef.current = false;
+    sequenceArmedRef.current = false;
     if (freshEntry || displayValue === '0') {
       setDisplayValue(k);
+      if (k !== '0') lastNonZeroEntryRef.current = k;
       setFreshEntry(false);
     } else if (displayValue.length < 13) {
-      setDisplayValue(`${displayValue}${k}`);
+      const nextVal = `${displayValue}${k}`;
+      setDisplayValue(nextVal);
+      lastNonZeroEntryRef.current = nextVal;
     }
   };
 
@@ -847,7 +945,7 @@ export function MagicVoiceVanishMagician({
                 Captured numbers: <span className="font-mono-tabular font-semibold text-slate-800">
                   {capturedNumbers.length > 0 ? capturedNumbers.join(' → ') : 'None yet'}
                 </span>
-                . Long-press the <span className="font-semibold text-slate-700">center</span> of the calculator and slip your phone into your pocket!
+                . When the spectator erases the full number (AC/C or ⌫ to 0), it silently waits 10s → vibrates → reveals digits every 2s on /v → breaks into smoke &amp; pure black (3 taps to reopen).
               </p>
             </div>
 

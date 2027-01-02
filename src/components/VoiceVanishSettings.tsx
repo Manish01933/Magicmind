@@ -212,11 +212,11 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
       {/* Exact Timeline Sliders */}
       <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
         <div className="space-y-1">
-          <p className="text-xs font-semibold text-slate-900">Sequence Timing (After Center Long-Press)</p>
+          <p className="text-xs font-semibold text-slate-900">Sequence Timing (After Erase / Trigger)</p>
           <p className="text-[11px] text-slate-500 font-mono-tabular leading-relaxed">
-            Strong buzz {config.longVibDelaySec}s → #1 at{' '}
+            Erase → buzz {config.longVibDelaySec}s → #1 at{' '}
             {(config.longVibDelaySec + config.firstRevealDelaySec).toFixed(1).replace(/\.0$/, '')}s
-            → buzz → #2 at{' '}
+            → #2 at{' '}
             {(
               config.longVibDelaySec +
               config.firstRevealDelaySec +
@@ -224,13 +224,13 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
             )
               .toFixed(1)
               .replace(/\.0$/, '')}
-            s → +{config.holdBeforeBreakSec}s → Shatter + Sound + Smoke
+            s → +{config.holdBeforeBreakSec}s → Break + Smoke + Black
           </p>
         </div>
 
         <label className="block space-y-1">
           <div className="flex justify-between text-[11px] text-slate-600">
-            <span>Pocket LONG vibration cue</span>
+            <span>Vibration delay after full erase</span>
             <span className="font-mono-tabular font-semibold text-slate-900">
               {config.longVibDelaySec.toFixed(1)}s
             </span>
@@ -248,14 +248,14 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
 
         <label className="block space-y-1">
           <div className="flex justify-between text-[11px] text-slate-600">
-            <span>1st number appears after long buzz</span>
+            <span>1st digit appears after vibration</span>
             <span className="font-mono-tabular font-semibold text-slate-900">
               {config.firstRevealDelaySec.toFixed(1)}s
             </span>
           </div>
           <input
             type="range"
-            min={1}
+            min={0.5}
             max={15}
             step={0.5}
             value={config.firstRevealDelaySec}
@@ -337,13 +337,33 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
         </label>
       </div>
 
-      {/* Vibration & After Vanish */}
+      {/* Auto-Erase Trigger, Vibration & After Vanish */}
       <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold text-slate-800">Auto-Start on Full Erase</p>
+            <p className="text-[11px] text-slate-500">
+              Starts silently when spectator erases their number (AC/C or Backspace to 0)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onUpdate({ eraseAutoTrigger: !config.eraseAutoTrigger })}
+            className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+              config.eraseAutoTrigger
+                ? 'bg-slate-900 border-slate-900 text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}
+          >
+            {config.eraseAutoTrigger ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-slate-800">Pocket Vibration Cues</p>
             <p className="text-[11px] text-slate-500">
-              Strong buzz at {config.longVibDelaySec}s + strong buzz {config.perNumberIntervalSec}s before each next value
+              Strong buzz at {config.longVibDelaySec}s + short buzz {config.perNumberIntervalSec}s before each next digit
             </p>
           </div>
           <button
@@ -363,14 +383,14 @@ export function VoiceVanishSettings({ config, onUpdate }: VoiceVanishSettingsPro
           <div>
             <p className="text-xs font-semibold text-slate-800">After Smoke Vanishes</p>
             <p className="text-[11px] text-slate-500">
-              Clean exit with zero back history (open /v in Incognito)
+              Pure black screen reopens after 3 taps anywhere
             </p>
           </div>
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
             {(
               [
+                { id: 'blank', label: 'Black (3-Tap)' },
                 { id: 'google_replace', label: 'Exit Google' },
-                { id: 'blank', label: 'Stay Blank' },
               ] as { id: VoiceVanishAfterAction; label: string }[]
             ).map((opt) => (
               <button

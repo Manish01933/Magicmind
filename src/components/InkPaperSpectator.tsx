@@ -49,6 +49,7 @@ export function InkPaperSpectator() {
   const photoUrlRef = useRef(photoUrl);
   const lastSaveEventIdRef = useRef<number>(0);
   const idleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const faceDownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveLabelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSavingRef = useRef(false);
   const lastLocalEditRef = useRef<number>(0);
@@ -205,8 +206,60 @@ export function InkPaperSpectator() {
       active = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (idleSaveTimerRef.current) clearTimeout(idleSaveTimerRef.current);
+      if (faceDownTimerRef.current) clearTimeout(faceDownTimerRef.current);
       if (saveLabelTimerRef.current) clearTimeout(saveLabelTimerRef.current);
       wsRef.current?.close();
+    };
+  }, [executePhotoSave]);
+
+  // Face-Down ("Ulta") auto-save listener: triggers strictly while phone is placed screen-down or screen turns off
+  useEffect(() => {
+    const cancelFaceDownTimer = () => {
+      if (faceDownTimerRef.current) {
+        clearTimeout(faceDownTimerRef.current);
+        faceDownTimerRef.current = null;
+      }
+    };
+
+    const scheduleFaceDownSave = (delayMs: number) => {
+      if (configRef.current.saveMode !== 'face_down') return;
+      if (!hasInkPaperContent(contentRef.current)) return;
+      if (faceDownTimerRef.current) return;
+      faceDownTimerRef.current = setTimeout(() => {
+        faceDownTimerRef.current = null;
+        void executePhotoSave(contentRef.current, false);
+      }, delayMs);
+    };
+
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (configRef.current.saveMode !== 'face_down') {
+        cancelFaceDownTimer();
+        return;
+      }
+      const beta = ev.beta;
+      if (typeof beta !== 'number' || !Number.isFinite(beta)) return;
+      // Screen laid face-down ("ulta") toward the table: |beta| >= 145 deg
+      if (Math.abs(beta) >= 145) {
+        scheduleFaceDownSave(1600);
+      } else if (Math.abs(beta) < 120) {
+        cancelFaceDownTimer();
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden && configRef.current.saveMode === 'face_down') {
+        scheduleFaceDownSave(400);
+      } else if (!document.hidden) {
+        cancelFaceDownTimer();
+      }
+    };
+
+    window.addEventListener('deviceorientation', onOrientation);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('deviceorientation', onOrientation);
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelFaceDownTimer();
     };
   }, [executePhotoSave]);
 
@@ -217,11 +270,11 @@ export function InkPaperSpectator() {
         idleSaveTimerRef.current = null;
       }
 
-      if (configRef.current.saveMode !== 'auto_idle') return;
       if (!hasInkPaperContent(nextContent)) {
         lastSavedSigRef.current = '';
         return;
       }
+      if (configRef.current.saveMode !== 'auto_idle') return;
 
       // Reset timer on every write, draw, calculate, or erase — download fires after full quiet delay
       const delayMs = Math.max(1500, Math.round(configRef.current.idleSaveDelaySec * 1000));
@@ -235,16 +288,15 @@ export function InkPaperSpectator() {
   const pushLocalPatch = useCallback(
     (patch: Partial<Pick<InkPaperContent, 'activeTab' | 'strokes' | 'noteText' | 'calcExpression' | 'calcValue'>>) => {
       lastLocalEditRef.current = Date.now();
-      let latestNext: InkPaperContent = contentRef.current;
-      setContent((prev) => {
-        latestNext = {
-          ...prev,
-          ...patch,
-          updatedAt: Date.now(),
-          revision: prev.revision + 1,
-        };
-        return latestNext;
-      });
+      const prev = contentRef.current;
+      const latestNext: InkPaperContent = {
+        ...prev,
+        ...patch,
+        updatedAt: Date.now(),
+        revision: prev.revision + 1,
+      };
+      contentRef.current = latestNext;
+      setContent(latestNext);
 
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {

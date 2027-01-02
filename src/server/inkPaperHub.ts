@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 export type InkPaperTab = 'inkpad' | 'notepad' | 'calculator';
 export type InkPaperFontStyle = 'handwriting' | 'marker' | 'chalk' | 'serif' | 'mono';
 export type InkPaperBlendMode = 'multiply' | 'normal';
-export type InkPaperSaveMode = 'on_done' | 'auto_idle' | 'magician_only';
+export type InkPaperSaveMode = 'on_done' | 'auto_idle' | 'face_down' | 'magician_only';
 export type InkPaperCalcTheme = 'auto' | 'ios' | 'android' | 'samsung' | 'xiaomi' | 'oneplus';
 export type InkPaperSlotNumber = 1 | 2 | 3 | 4 | 5;
 
@@ -484,6 +484,7 @@ export class InkPaperHub {
     const saveMode: InkPaperSaveMode =
       patch.saveMode === 'on_done' ||
       patch.saveMode === 'auto_idle' ||
+      patch.saveMode === 'face_down' ||
       patch.saveMode === 'magician_only'
         ? patch.saveMode
         : prev.saveMode;
